@@ -230,7 +230,7 @@ func init() {
 			},
 		},
 		writeCase{
-			// A replace, not a merge: the list sent is the list the project ends up with.
+			// Adds or updates the project bindings by key.
 			route: "PATCH /api/v2/projects/:id/tag-bindings",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/projects/:id/tag-bindings"), map[string]any{
@@ -239,6 +239,18 @@ func init() {
 						map[string]any{"type": "tag-bindings", "attributes": map[string]any{"key": "owner", "value": "platform-engineering"}},
 					},
 				})
+			},
+		},
+		writeCase{
+			route: "POST /api/v2/projects/:id/relationships/tag-bindings",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return projectTagRelationshipRequest(t, w, http.MethodPost)
+			},
+		},
+		writeCase{
+			route: "PATCH /api/v2/projects/:id/relationships/tag-bindings",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return projectTagRelationshipRequest(t, w, http.MethodPatch)
 			},
 		},
 		writeCase{
@@ -259,6 +271,12 @@ func init() {
 			requestSecrets: []string{"data.attributes.token"},
 		},
 	)
+}
+
+func projectTagRelationshipRequest(t *testing.T, w *writeRun, method string) *http.Request {
+	return w.jsonRequest(t, method, w.path("/api/v2/projects/:id/relationships/tag-bindings"), map[string]any{"data": []any{
+		map[string]any{"type": "tag-bindings", "attributes": map[string]any{"key": "environment", "value": "production"}},
+	}})
 }
 
 // Teams, who is in them, and what a team is told about.

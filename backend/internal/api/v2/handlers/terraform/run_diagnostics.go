@@ -28,6 +28,17 @@ func ProtectedPlanDeliveryEnabled() bool {
 	return runtask.ProtectedPlanDeliveryEnabled()
 }
 
+// WithholdWorkItemDiagnostics hides private text after the caller's access has been checked.
+// Pass nil for output when it is served separately.
+func WithholdWorkItemDiagnostics(output, errorMessage *string) {
+	if output != nil {
+		*output = ""
+	}
+	if *errorMessage != "" {
+		*errorMessage = runtask.PrivateDiagnosticsNotice
+	}
+}
+
 const applyLogOpening = logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
 
 // Allow for the launcher's 60-second stop grace, plus time to notice the

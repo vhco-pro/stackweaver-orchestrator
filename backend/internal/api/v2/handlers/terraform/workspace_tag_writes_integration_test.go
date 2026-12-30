@@ -14,10 +14,11 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // The three writes of a workspace store the tag bindings of the request with the rest of it, or
-// nothing at all. PostgreSQL refuses a NUL in a text, which stands for any failing tag write.
+// nothing at all. Inject a value that PostgreSQL refuses at the insert, after request validation.
 func TestWorkspaceWritesStoreTagBindings(t *testing.T) {
 	f := setupWorkspaceNames(t)
 	t.Cleanup(func() {
@@ -51,7 +52,20 @@ func TestWorkspaceWritesStoreTagBindings(t *testing.T) {
 		}
 		return found
 	}
-	unstorable := map[string]any{"env": "\x00"}
+	const failInsert = "reject-at-insert"
+	const hook = "test:reject_tag_binding_insert"
+	callbacks := f.db.Callback().Create()
+	require.NoError(t, callbacks.Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.(*[]models.TagBinding); ok {
+			for i := range *rows {
+				if (*rows)[i].Value == failInsert {
+					(*rows)[i].Value = "\x00"
+				}
+			}
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, callbacks.Remove(hook)) })
+	unstorable := map[string]any{"env": failInsert}
 	collection := "/organizations/" + f.org.Name + "/workspaces"
 
 	for name, path := range map[string]func(name, id string) string{

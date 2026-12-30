@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/notification-configurations/:id/actions/verify",
+  "case": "run-email-budget-exhausted",
+  "summary": "The organization has used its hourly run email allowance.",
+  "status": 429,
+  "body": {
+    "errors": [
+      {
+        "detail": "the organization has reached its hourly run email limit of 60 attempts",
+        "status": "429",
+        "title": "Too Many Requests"
+      }
+    ]
+  }
+}

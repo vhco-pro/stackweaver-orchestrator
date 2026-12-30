@@ -22,6 +22,9 @@
         },
         "run_type": {
           "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
         }
       }
     },

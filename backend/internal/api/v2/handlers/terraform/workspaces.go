@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -851,7 +851,8 @@ type CreateWorkspaceRequestV2 struct {
 					Type string `json:"type"`
 				} `json:"data"`
 			} `json:"project,omitempty"`
-			TagBindings *wsTagBindingsRel `json:"tag-bindings,omitempty"`
+			Tags        *WorkspaceTagsRequest `json:"tags,omitempty"`
+			TagBindings *wsTagBindingsRel     `json:"tag-bindings,omitempty"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -869,7 +870,7 @@ type wsTagBindingsRel struct {
 }
 
 func (t *wsTagBindingsRel) bindings() []models.TagBinding {
-	if t == nil {
+	if t == nil || t.Data == nil {
 		return nil
 	}
 	out := make([]models.TagBinding, 0, len(t.Data))
@@ -920,19 +921,6 @@ func wsTagBindingLinkage(bindings []models.TagBinding, resourceType string) *jso
 	return &jsonapi.ManyRelationship{Data: data}
 }
 
-func wsTagBindingIncluded(bindings []models.TagBinding, resourceType string) []jsonapi.Resource[TagBindingAttributes] {
-	out := make([]jsonapi.Resource[TagBindingAttributes], 0, len(bindings))
-	for i := range bindings {
-		b := bindings[i]
-		out = append(out, jsonapi.Resource[TagBindingAttributes]{
-			Type:       resourceType,
-			ID:         tagBindingID(&b),
-			Attributes: TagBindingAttributes{Key: b.Key, Value: b.Value},
-		})
-	}
-	return out
-}
-
 // workspaceOutputsType is the resource type of the outputs a workspace read sideloads.
 const workspaceOutputsType = "workspace-outputs"
 
@@ -941,13 +929,13 @@ const workspaceOutputsType = "workspace-outputs"
 // tfe_outputs reads them. A sensitive value is null there and its ID reads the value through
 // GET /state-version-outputs/:id. A caller who may not read outputs is refused, because leaving them
 // out would look like a workspace without any. One who may read the outputs and not the workspace
-// gets the workspace's name and organization with them, and none of its settings. On a refusal it
-// writes the error and returns false.
-func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *models.Workspace) (jsonapi.Document, bool) {
+// gets the workspace's name and organization with them, and none of its settings. Projection
+// errors that need to leave the transaction are returned, with the version when outputs were requested.
+func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *models.Workspace, retryProjection bool) (jsonapi.Document, *models.StateVersion, error) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return jsonapi.Document{}, false
+		return jsonapi.Document{}, nil, nil
 	}
 	if !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
 		ctx := c.Request.Context()
@@ -958,56 +946,62 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		}
 		if err != nil || !readable && !plan {
 			apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to read this workspace", "Workspace not found")
-			return jsonapi.Document{}, false
+			return jsonapi.Document{}, nil, nil
 		}
 		if !readable {
 			data := h.workspaceResponse(c, workspace)
 			data.Attributes.TagNames = []string{}
-			return jsonapi.Document{Data: data}, true
+			return jsonapi.Document{Data: data}, nil, nil
 		}
-		if !h.processWorkspaceState(c, workspace, false) {
-			return jsonapi.Document{}, false
+		if ok, err := h.processWorkspaceState(c, workspace, false, retryProjection); !ok {
+			return jsonapi.Document{}, nil, err
 		}
-		return h.workspaceResponseWithTags(c, workspace), true
+		return h.workspaceResponseWithTags(c, workspace), nil, nil
 	}
 	allowed, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil {
 		apierror.Internal(c, "Failed to check permissions", err)
-		return jsonapi.Document{}, false
+		return jsonapi.Document{}, nil, nil
 	}
 	if !allowed {
 		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view outputs", "Workspace not found")
-		return jsonapi.Document{}, false
+		return jsonapi.Document{}, nil, nil
 	}
 	var rows []models.StateVersionOutput
 	version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
 	if err == nil && version != nil {
-		if !processVersion(c, h.stateRecoveryService, version, nil) {
-			return jsonapi.Document{}, false
+		if err := ensureProcessed(c, h.stateRecoveryService, version, h.db); err != nil {
+			return jsonapi.Document{}, version, err
 		}
 		rows, err = repository.NewStateVersionOutputRepository(h.db).ListByStateVersion(version.ID)
 		if err != nil {
+			if retryableWorkspaceRead(err) {
+				return jsonapi.Document{}, nil, err
+			}
 			apierror.Internal(c, "Reading workspace outputs", err)
-			return jsonapi.Document{}, false
+			return jsonapi.Document{}, nil, nil
 		}
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if retryableWorkspaceRead(err) {
+			return jsonapi.Document{}, nil, err
+		}
 		apierror.Internal(c, "Failed to read the workspace outputs", err)
-		return jsonapi.Document{}, false
+		return jsonapi.Document{}, nil, nil
 	}
 
 	readable, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
 	if err != nil {
 		apierror.Internal(c, "Failed to check permissions", err)
-		return jsonapi.Document{}, false
+		return jsonapi.Document{}, nil, nil
 	}
 	identity := &jsonapi.Resource[WorkspaceIdentityAttributes]{
 		ID: workspace.ID, Type: "workspaces", Attributes: WorkspaceIdentityAttributes{Name: workspace.Name},
 	}
 	doc := jsonapi.Document{Data: identity}
 	if readable {
-		if !h.processWorkspaceState(c, workspace, true) {
-			return jsonapi.Document{}, false
+		if ok, err := h.processWorkspaceState(c, workspace, true, retryProjection); !ok {
+			return jsonapi.Document{}, nil, err
 		}
 		doc = h.workspaceResponseWithTags(c, workspace)
 	}
@@ -1035,7 +1029,7 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		organization := jsonapi.ToOne(workspace.Project.Organization.Name, "organizations")
 		identity.Relationships = &WorkspaceRelationships{Organization: &organization, Outputs: outputs}
 	}
-	return doc, true
+	return doc, nil, nil
 }
 
 // workspaceResponseWithTags builds the workspace read response, adding the effective-tag-bindings
@@ -1054,11 +1048,17 @@ func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace
 		}
 	}
 	if wsEffectiveTagBindingsRequested(c) {
-		eff, _ := repository.NewTagBindingRepository(h.db).EffectiveForWorkspace(workspace.ID)
+		tags := repository.NewTagBindingRepository(h.db).WithContext(c.Request.Context())
+		project, projectErr := tags.ListByProject(workspace.ProjectID)
+		own, ownErr := tags.ListByWorkspaceInProject(workspace)
+		var eff []models.TagBinding
+		if projectErr == nil && ownErr == nil {
+			eff = repository.MergeTagBindings(project, own)
+		}
 		data.Relationships.EffectiveTagBindings = wsTagBindingLinkage(eff, "effective-tag-bindings")
 		data.Relationships.TagBindings = wsTagBindingLinkage(eff, "tag-bindings")
-		for _, r := range wsTagBindingIncluded(eff, "effective-tag-bindings") {
-			included = append(included, r)
+		for _, b := range eff {
+			included = append(included, EffectiveTagBindingResource(b, tagBindingID(&b)))
 		}
 	}
 	if len(included) > 0 {
@@ -1154,7 +1154,7 @@ func versionWrite(v jsonapi.Nullable[string]) (string, bool) {
 
 // wsTagsPresent reports whether an update request manages tag bindings.
 func (r *UpdateWorkspaceRequestV2) wsTagsPresent() bool {
-	return r.Data.Relationships != nil && r.Data.Relationships.TagBindings != nil
+	return r.Data.Relationships != nil && r.Data.Relationships.TagBindings != nil && r.Data.Relationships.TagBindings.Data != nil
 }
 
 // tagBindings is nil when the update request does not manage tag bindings.
@@ -1344,13 +1344,11 @@ func parseWorkspaceSearch(c *gin.Context) (repository.WorkspaceSearchFilter, boo
 // wsEffectiveTagsBatch computes each workspace's effective tags (project-inherited + own, own wins on a
 // key conflict) for a set of loaded workspaces using two batch queries. Returns workspaceID → sorted
 // bindings. Mirrors TagBindingRepository.EffectiveForWorkspace without the per-workspace N+1.
-func wsEffectiveTagsBatch(db *gorm.DB, workspaces []models.Workspace) (map[string][]models.TagBinding, error) {
+func wsEffectiveTagsBatch(db *gorm.DB, workspaces []models.Workspace, ownTags map[string][]models.TagBinding) (map[string][]models.TagBinding, error) {
 	tagRepo := repository.NewTagBindingRepository(db)
 
 	projectIDSet := map[uuid.UUID]struct{}{}
-	wsIDs := make([]string, 0, len(workspaces))
 	for i := range workspaces {
-		wsIDs = append(wsIDs, workspaces[i].ID)
 		if workspaces[i].ProjectID != uuid.Nil {
 			projectIDSet[workspaces[i].ProjectID] = struct{}{}
 		}
@@ -1364,33 +1362,10 @@ func wsEffectiveTagsBatch(db *gorm.DB, workspaces []models.Workspace) (map[strin
 	if err != nil {
 		return nil, fmt.Errorf("loading project tag bindings in a batch: %w", err)
 	}
-	ownTags, err := tagRepo.ListByWorkspaces(wsIDs)
-	if err != nil {
-		return nil, fmt.Errorf("loading workspace tag bindings in a batch: %w", err)
-	}
-
 	result := make(map[string][]models.TagBinding, len(workspaces))
 	for i := range workspaces {
 		ws := &workspaces[i]
-		merged := map[string]string{}
-		if ws.ProjectID != uuid.Nil {
-			for _, t := range projTags[ws.ProjectID] {
-				merged[t.Key] = t.Value
-			}
-		}
-		for _, t := range ownTags[ws.ID] {
-			merged[t.Key] = t.Value
-		}
-		keys := make([]string, 0, len(merged))
-		for k := range merged {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		out := make([]models.TagBinding, 0, len(keys))
-		for _, k := range keys {
-			out = append(out, models.TagBinding{Key: k, Value: merged[k]})
-		}
-		result[ws.ID] = out
+		result[ws.ID] = repository.MergeTagBindings(projTags[ws.ProjectID], ownTags[ws.ID])
 	}
 	return result, nil
 }
@@ -1404,11 +1379,7 @@ func wsEffTagRelation(wsID string, eff []models.TagBinding) (*jsonapi.ManyRelati
 	for _, b := range eff {
 		id := wsID + "." + b.Key
 		data = append(data, jsonapi.ResourceID{Type: "effective-tag-bindings", ID: id})
-		included = append(included, jsonapi.Resource[TagBindingAttributes]{
-			Type:       "effective-tag-bindings",
-			ID:         id,
-			Attributes: TagBindingAttributes{Key: b.Key, Value: b.Value},
-		})
+		included = append(included, EffectiveTagBindingResource(b, id))
 	}
 	return &jsonapi.ManyRelationship{Data: data}, included
 }
@@ -1451,7 +1422,7 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 	meta.FleetSearch = native
 	var rows []repository.WorkspaceSearchRow
 	var latestRuns, assessments map[string]*repository.LatestRunSummary
-	var effByWs map[string][]models.TagBinding
+	var ownTags, effByWs map[string][]models.TagBinding
 	var installationVersion string
 	err = h.readWorkspaceFleet(ctx, func(tx *gorm.DB) error {
 		repo := repository.NewWorkspaceRepository(tx)
@@ -1482,12 +1453,16 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 		if err != nil {
 			return fmt.Errorf("reading latest workspace assessments: %w", err)
 		}
+		ownTags, err = repository.NewTagBindingRepository(tx).ListByWorkspaces(ids)
+		if err != nil {
+			return fmt.Errorf("reading workspace tag names: %w", err)
+		}
 		if includeEff {
 			workspaces := make([]models.Workspace, len(rows))
 			for i := range rows {
 				workspaces[i] = rows[i].Workspace
 			}
-			effByWs, err = wsEffectiveTagsBatch(tx, workspaces)
+			effByWs, err = wsEffectiveTagsBatch(tx, workspaces, ownTags)
 			if err != nil {
 				return err
 			}
@@ -1516,6 +1491,7 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 			conn = nil
 		}
 		resource := formatWorkspaceWithConnection(ws, conn)
+		resource.Attributes.TagNames = workspaceTagNames(ws, ownTags[ws.ID])
 		resource.Attributes.LatestChangeAt = jsonapi.FormatTime(rows[i].LatestChangeAt)
 		resource.Attributes.TerraformVersion = settings.EffectiveTofuVersion(ws, installationVersion).Value
 		permissions.projectOrg[ws.ProjectID] = orgID
@@ -1857,25 +1833,86 @@ func (h *WorkspaceHandlerV2) GetByOrganizationAndName(c *gin.Context) {
 	orgName := c.Param("name")
 	workspaceName := c.Param("workspace_name")
 
-	workspace, err := h.workspaceRepo.GetByOrganizationAndName(orgName, workspaceName)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+	h.showWorkspace(c, func(repo *repository.WorkspaceRepository) (*models.Workspace, error) {
+		return repo.GetByOrganizationAndName(orgName, workspaceName)
+	}, true)
+}
+
+// showWorkspace reads the workspace, its authorization and its tags from one snapshot.
+// The transaction can materialize state so the same read sees the outputs it creates.
+func (h *WorkspaceHandlerV2) showWorkspace(c *gin.Context, lookup func(*repository.WorkspaceRepository) (*models.Workspace, error), byName bool) {
+	if _, _, recovery := stateRecoveryIdentity(c); recovery {
+		workspace, err := lookup(h.workspaceRepo)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+			return
+		}
+		h.serveRecoveryWorkspace(c, workspace, "show")
 		return
 	}
 
-	if h.serveRecoveryWorkspace(c, workspace, "show") {
+	const attempts = 3
+	for attempt := 1; attempt <= attempts; attempt++ {
+		canRetry := attempt < attempts
+		doc, version, err := h.readWorkspaceSnapshot(c, lookup, byName, canRetry)
+		if c.Writer.Written() {
+			return
+		}
+		if canRetry && retryableWorkspaceRead(err) {
+			continue
+		}
+		if err != nil {
+			if version != nil {
+				answeredProcessing(c, version, err)
+			} else {
+				apierror.Internal(c, "Could not read the workspace", err)
+			}
+			return
+		}
+		if doc.Data != nil {
+			jsonapi.WriteDoc(c, http.StatusOK, doc)
+		}
 		return
 	}
+}
 
-	if !h.knownToCaller(c, workspace) {
-		return
-	}
+func retryableWorkspaceRead(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
+}
 
-	doc, ok := h.workspaceReadDocument(c, workspace)
-	if !ok {
-		return
-	}
-	jsonapi.WriteDoc(c, http.StatusOK, doc)
+func (h *WorkspaceHandlerV2) readWorkspaceSnapshot(c *gin.Context, lookup func(*repository.WorkspaceRepository) (*models.Workspace, error), byName, retryProjection bool) (jsonapi.Document, *models.StateVersion, error) {
+	request := c.Request
+	ctx, release := rbac.WithLookupMemo(request.Context())
+	defer release()
+	c.Request = request.WithContext(ctx)
+	defer func() { c.Request = request }()
+
+	var doc jsonapi.Document
+	var version *models.StateVersion
+	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		handler := *h
+		handler.db = tx
+		handler.authService = auth.NewService(repository.NewUserRepository(tx))
+		handler.projectRepo = repository.NewProjectRepository(tx)
+		handler.vcsConnectionRepo = repository.NewVCSConnectionRepository(tx)
+		handler.runRepo = repository.NewRunRepository(tx)
+		handler.rbacService = h.rbacService.On(tx)
+		workspace, err := lookup(repository.NewWorkspaceRepository(tx))
+		if err != nil {
+			if retryableWorkspaceRead(err) {
+				return err
+			}
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+			return nil
+		}
+		if byName && !handler.knownToCaller(c, workspace) {
+			return nil
+		}
+		doc, version, err = handler.workspaceReadDocument(c, workspace, retryProjection)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	return doc, version, err
 }
 
 // Create creates a workspace in an organization (TFE-compatible)
@@ -2138,11 +2175,6 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	applyTriggerLists(workspace, attrs.TriggerPrefixes, attrs.TriggerPatterns, nil)
-	if len(attrs.TagNames) > 0 {
-		if data, err := json.Marshal(attrs.TagNames); err == nil {
-			workspace.TagNames = string(data)
-		}
-	}
 
 	// Set VCS-specific fields from vcs-repo
 	if attrs.VCSRepo != nil && attrs.VCSRepo.IngressSubmodules != nil {
@@ -2193,6 +2225,26 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 
 	if !h.checkIdentityBindingOffered(c, workspace, nil) {
 		return
+	}
+	flatTags, ok := req.Data.Relationships.Tags.Names(c, "/data/relationships/tags/data")
+	if !ok {
+		return
+	}
+	if flatTagNamesRefused(c, attrs.TagNames, "/data/attributes/tag-names") {
+		return
+	}
+	if len(flatTags) > 0 || len(attrs.TagNames) > 0 {
+		names := append(slices.Clone(attrs.TagNames), flatTags...)
+		if len(flatTags) > 0 {
+			slices.Sort(names)
+			names = slices.Compact(names)
+		}
+		encoded, err := json.Marshal(names)
+		if err != nil {
+			apierror.Internal(c, "Encoding workspace tag names", err)
+			return
+		}
+		workspace.TagNames = string(encoded)
 	}
 	if !h.saveWorkspace(c, nil, workspace, true, false, checkPool, nil, nil, req.Data.Relationships.TagBindings.bindings()) {
 		return
@@ -2299,6 +2351,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 func (h *WorkspaceHandlerV2) applyNamedWorkspaceUpdate(c *gin.Context, workspace *models.Workspace, req *UpdateWorkspaceRequestV2, org *models.Organization, before *workspaceTarget) *workspaceUpdate {
 	// Update from JSON:API format (TFE-compatible)
 	attrs := req.Data.Attributes
+	if flatTagNamesRefused(c, attrs.TagNames, "/data/attributes/tag-names") {
+		return nil
+	}
 	if attrs.RefuseAutoDestroy(c) {
 		return nil
 	}
@@ -2987,21 +3042,9 @@ func (h *WorkspaceHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	workspace, err := h.workspaceRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
-		return
-	}
-
-	if h.serveRecoveryWorkspace(c, workspace, "show") {
-		return
-	}
-
-	doc, ok := h.workspaceReadDocument(c, workspace)
-	if !ok {
-		return
-	}
-	jsonapi.WriteDoc(c, http.StatusOK, doc)
+	h.showWorkspace(c, func(repo *repository.WorkspaceRepository) (*models.Workspace, error) {
+		return repo.GetByID(id)
+	}, false)
 }
 
 // UpdateByID updates a workspace by its ID (TFE-compatible)
@@ -3076,6 +3119,9 @@ func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace 
 	changes := map[string]any{}
 	before := targetOf(workspace)
 	attrs := req.Data.Attributes
+	if flatTagNamesRefused(c, attrs.TagNames, "/data/attributes/tag-names") {
+		return nil
+	}
 	if attrs.RefuseAutoDestroy(c) {
 		return nil
 	}
@@ -3275,26 +3321,36 @@ func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace 
 	return &workspaceUpdate{writeAssignment: writeAssignment, decidesVCS: decidesVCS, vcs: vcsUpdate, checkPool: checkPool, changes: changes}
 }
 
-func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, processed bool) bool {
+func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, processed, retryProjection bool) (bool, error) {
 	if h.stateRecoveryService == nil {
-		return true
+		return true, nil
 	}
 	if !processed {
 		version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return true
+			return true, nil
 		}
 		if err != nil {
+			if retryableWorkspaceRead(err) {
+				return false, err
+			}
 			apierror.Internal(c, "Reading current state version", err)
-			return false
+			return false, nil
 		}
-		if version.ResourcesProcessed != nil && !*version.ResourcesProcessed {
-			h.stateRecoveryService.ProcessStoredState(c.Request.Context(), version.ID)
+		if err := ensureProcessed(c, h.stateRecoveryService, version, h.db); err != nil {
+			if retryProjection && retryableWorkspaceRead(err) {
+				return false, err
+			}
+			// A plain read can still use the stored count after a projection failure.
+			logger.Warnf("Processing state version %s: %v", version.ID, err)
 		}
 	}
 	if err := h.db.Model(&models.Workspace{}).Select("resource_count").Where("id = ?", workspace.ID).Scan(&workspace.ResourceCount).Error; err != nil {
+		if retryableWorkspaceRead(err) {
+			return false, err
+		}
 		apierror.Internal(c, "Reading workspace resource count", err)
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }

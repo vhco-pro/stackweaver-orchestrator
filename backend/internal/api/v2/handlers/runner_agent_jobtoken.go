@@ -38,7 +38,8 @@ import (
 // POST /api/v2/runner/jobs/:id/token
 func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 	runner, ok := callingRunner(c)
-	if !ok {
+	_, isJob := callingJob(c)
+	if !ok || isJob {
 		writeRunnerForbidden(c, "launcher identity required")
 		return
 	}
@@ -53,10 +54,15 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 			return
 		}
 	}
+	if expected.Stopped && !expected.Placed {
+		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "A stop report requires the original placement's claim")
+		return
+	}
 	var (
 		payload   *runnercontract.JobToken
 		cacheHint func(*RunnerAgentHandler) *runnercontract.CacheDescriptor
 		refusal   string
+		completed completedClaim
 		err       error
 	)
 	// The answer is held until the transaction's outcome is known and written once, after commit or
@@ -67,13 +73,13 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 		held := newHeldAnswer(answer)
 		c.Writer = held
 		watch := &txErrorWatch{Interface: h.db.Logger}
-		payload, cacheHint, refusal = nil, nil, ""
+		payload, cacheHint, refusal, completed = nil, nil, "", completedClaim{}
 		err = h.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: watch}).Transaction(func(tx *gorm.DB) error {
 			scoped := *h
 			scoped.db = tx
 			scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 			var accepted bool
-			payload, accepted = scoped.jobTokenForClaim(c, runner.ID, expected, &cacheHint, &refusal)
+			payload, accepted = scoped.jobTokenForClaim(c, runner.ID, expected, &cacheHint, &refusal, &completed)
 			if !accepted {
 				return errors.New("job token request refused")
 			}
@@ -97,6 +103,11 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 		// The refused attempt is settled and its launcher's load freed: wake its pool, then tell
 		// the launcher the job is finished (#1276, D2).
 		h.wakeCallersPool(c)
+		if completed.id != "" {
+			h.metrics.CountClaim(completed.kind, completed.outcome)
+			h.releaseNextHeld(c.Request.Context(), completed.template)
+			h.finalizeCompletedClaim(c.Request.Context(), completed)
+		}
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", refusal)
 		return
 	}
@@ -111,9 +122,8 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 
 // jobTokenForClaim runs in the token request's transaction. It answers a refusal through c and
 // returns false, which rolls the transaction back; it returns a token and true to commit; or it sets
-// refusal and returns true, committing the settlement of an attempt its pool no longer admits
-// (#1276, D1 and D2).
-func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID, expected runnercontract.JobTokenRequest, cacheHint *func(*RunnerAgentHandler) *runnercontract.CacheDescriptor, refusal *string) (*runnercontract.JobToken, bool) {
+// refusal and returns true, committing a terminal outcome before the refusal is sent.
+func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID, expected runnercontract.JobTokenRequest, cacheHint *func(*RunnerAgentHandler) *runnercontract.CacheDescriptor, refusal *string, completed *completedClaim) (*runnercontract.JobToken, bool) {
 	jobID := c.Param("id")
 	var (
 		orgID             uuid.UUID
@@ -126,7 +136,8 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		pool              *uuid.UUID
 		target            any
 		placement         models.JobPlacement
-		authorize         func() bool
+		assignee          *uuid.UUID
+		what              string
 		planRun           *models.Run
 		prepare           *models.WorkItem // set for a prepare item
 	)
@@ -164,7 +175,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		orgID, kind, attempt, timeout, pool = item.OrganizationID, models.JobTypeWorkItem, item.Attempt, settings.SyncTimeoutLimits(os.Getenv).Stored(item.TimeoutSeconds), item.AgentPoolID
 		recovery, active = item.ClaimRecovery, item.Status == models.WorkItemStatusRunning
 		target, placement = &models.WorkItem{ID: item.ID}, item.Placement
-		authorize = func() bool { return h.authorizeRunnerForWorkItem(c, item, true) }
+		assignee, what = item.RunnerID, "work item"
 		if item.Kind == models.WorkItemConfigurationPrepare {
 			prepare = item
 		}
@@ -208,7 +219,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			metadata["phase_attempt"] = 1
 		}
 		target, placement = &models.Run{ID: run.ID}, run.Placement
-		authorize = func() bool { return h.authorizeRunnerForRun(c, &run, true) }
+		assignee, what = run.RunnerID, "run"
 		if run.Status == models.RunStatusPlanning {
 			planRun = &run
 		}
@@ -239,7 +250,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			metadata["timeout_seconds"], metadata["timeout_level"] = limit.Value, string(limit.Level)
 		}
 		imageBound = job.RunImageBound
-		authorize = func() bool { return h.authorizeRunnerForAnsibleJob(c, job, true) }
+		assignee, what = job.RunnerID, "job"
 		*cacheHint = func(committed *RunnerAgentHandler) *runnercontract.CacheDescriptor {
 			// Token issuance can normalize a legacy attempt from zero to one.
 			claim := *job
@@ -266,14 +277,23 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		return nil, false
 	}
 	c.Set(middleware.CallingRunnerKey, &runner)
-	if !authorize() {
+	if !h.authorizePoolScope(c, &runner, orgID, pool, what) {
+		return nil, false
+	}
+	if assignee == nil || *assignee != runner.ID {
+		detail := what + " is not assigned to this launcher"
+		if expected.Placed {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobClaimStale, "Forbidden", detail)
+		} else {
+			writeRunnerForbidden(c, detail)
+		}
 		return nil, false
 	}
 	if !active {
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the job has no active claim")
 		return nil, false
 	}
-	if prepare != nil {
+	if prepare != nil && !expected.Placed {
 		switch err := stillAwaited(c.Request.Context(), h.db, prepare); {
 		case errors.Is(err, repository.ErrPreparationNotAwaited):
 			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", err.Error())
@@ -293,7 +313,11 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	}
 	actual := runnercontract.JobStartResponse{Attempt: attempt, Phase: phase, RunType: runType}
 	if err := validateJobTokenClaim(expected, actual, kind, recovery); err != nil {
-		writeRunnerClaimError(c, err)
+		if expected.Placed && errors.Is(err, repository.ErrClaimConflict) {
+			jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobClaimStale, "Conflict", "the expected claim has changed")
+		} else {
+			writeRunnerClaimError(c, err)
+		}
 		return nil, false
 	}
 	if mutationWorkspace != "" {
@@ -307,7 +331,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			return nil, false
 		}
 	}
-	if phase == "apply" {
+	if phase == "apply" && !expected.Stopped {
 		// The launcher counts this timeout from now or, after a restart, again. The sweep waits for the latest.
 		metadata["apply_deadline"] = gorm.Expr("GREATEST(apply_deadline, ?)", time.Now().Add(time.Duration(timeout)*time.Second))
 	}
@@ -359,13 +383,15 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	}
 	// The run image is fixed at admission (#1276, D1): the first token resolves it and its decision
 	// records it, and a later token of the attempt returns the recorded image.
+	principal := apikey.JobPrincipal{Kind: kind, JobID: jobID, RunnerID: runner.ID, Attempt: attempt}
 	var image, toolchain *runnercontract.JobImage
 	switch {
 	case prepare != nil:
 		// A prepare item's images follow from what its version recorded (D3), so every token of an
 		// attempt resolves them again.
 		image, toolchain, err = h.preparationImages(c.Request.Context(), prepare, orgID, pool)
-		if errors.Is(err, preparation.ErrNoDefaultImage) {
+		// Before placement, no executor needs to be stopped before settling a missing image.
+		if !expected.Placed && errors.Is(err, preparation.ErrNoDefaultImage) {
 			message := "preparing the configuration failed: " + err.Error()
 			if err := h.settleRefusal(jobID, runner.ID, attempt, message); err != nil {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -394,25 +420,43 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	default:
 		image, err = h.jobImage(kind, jobID, pool)
 	}
-	if err != nil {
-		if errors.Is(err, errImageNotAllowed) || errors.Is(err, errRunImageGone) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
-		} else {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		}
-		return nil, false
+	var identity *runnercontract.Identity
+	if err == nil {
+		identity, err = h.attemptIdentity(&runner, kind, jobID, pool, attempt, placement, target, image)
 	}
-	identity, err := h.attemptIdentity(&runner, kind, jobID, pool, attempt, placement, target, image)
 	if err != nil {
+		var detail string
 		switch {
-		case errors.Is(err, repository.ErrBindingNotOffered):
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		case errors.Is(err, errImageNotAllowed), errors.Is(err, errRunImageGone), errors.Is(err, repository.ErrBindingNotOffered):
+			detail = err.Error()
+		case errors.Is(err, preparation.ErrNoDefaultImage), errors.Is(err, repository.ErrPreparationNotAwaited):
+			detail = err.Error()
 		case errors.Is(err, errIdentityNotApplicable):
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", strings.TrimPrefix(err.Error(), errIdentityNotApplicable.Error()+": "))
+			detail = strings.TrimPrefix(err.Error(), errIdentityNotApplicable.Error()+": ")
 		default:
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return nil, false
 		}
-		return nil, false
+		if !expected.Placed {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", detail)
+			return nil, false
+		}
+		if !expected.Stopped {
+			jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobTokenRefused, "Conflict", detail)
+			return nil, false
+		}
+		// The launcher has confirmed the stop. Complete only the claim and policy refusal
+		// established by this transaction. A guarded apply cannot reach this path.
+		effect, err := h.settleStoppedTokenRefusal(c, principal, phase, detail)
+		if err != nil {
+			if !errors.Is(err, errCompletionAnswered) {
+				logger.Errorf("Settling the refused job %s: %v", jobID, err)
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			}
+			return nil, false
+		}
+		*refusal, *completed = detail, effect
+		return nil, true
 	}
 	placementSettings, err := h.poolSettings(pool)
 	if err != nil {
@@ -425,7 +469,6 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		return nil, false
 	}
 	expiresAt := time.Now().Add(time.Duration(timeout)*time.Second + apikey.JobTokenGrace)
-	principal := apikey.JobPrincipal{Kind: kind, JobID: jobID, RunnerID: runner.ID, Attempt: attempt}
 	raw, err := h.issueJobToken(c.Request.Context(), orgID, runner.AgentPoolID, principal, expiresAt, time.Duration(timeout)*time.Second)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -444,6 +487,13 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		Toolchain:         toolchain,
 		RequiresIsolation: isolated, Preparation: prepare != nil,
 	}, true
+}
+
+func (h *RunnerAgentHandler) settleStoppedTokenRefusal(c *gin.Context, principal apikey.JobPrincipal, phase, detail string) (completedClaim, error) {
+	return h.completeReportedClaim(c, principal.JobID, JobCompleteRequest{
+		Attempt: principal.Attempt, Phase: phase, Status: "failed", ExitCode: 1,
+		ErrorMessage: detail, ReportedByLauncher: true, Stopped: true,
+	}, principal)
 }
 
 func validateJobTokenClaim(expected runnercontract.JobTokenRequest, actual runnercontract.JobStartResponse, kind models.JobType, recovery bool) error {

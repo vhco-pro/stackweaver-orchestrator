@@ -4,14 +4,18 @@ package main
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/lanes"
 	"github.com/michielvha/stackweaver/core/services/notification"
+	"gorm.io/gorm"
 )
 
 // notificationsPerOrganization is how many runs or change requests one pass reads per organization.
@@ -21,6 +25,12 @@ const notificationsPerOrganization = 50
 // most 16 organizations at once, each for a minute before it gives way to another. One item, all the
 // receivers of a run's status or all the tasks of a stage, has five minutes.
 func newDeliveryLanes() *lanes.Lanes { return lanes.New(16, time.Minute, 5*time.Minute) }
+
+func newNotificationService(db *gorm.DB, cryptoService *crypto.CryptoService, redisQueue *queue.RedisQueue) *notification.Service {
+	notifier := notification.NewService(repository.NewNotificationConfigurationRepository(db), cryptoService, os.Getenv("STACKWEAVER_APP_URL"))
+	notifier.SetRunEmailRedis(redisQueue.Client())
+	return notifier
+}
 
 // runNotifier delivers workspace and project notifications for runs whose status advanced past the
 // last-notified status. The status is claimed before delivery, and a failed delivery is only logged by
@@ -51,15 +61,16 @@ func (n *runNotifier) notify(ctx context.Context, runID string) {
 		return
 	}
 	n.notifier.NotifyRun(ctx, notification.RunContext{
-		RunID:         run.ID,
-		WorkspaceID:   run.WorkspaceID,
-		ProjectID:     run.Workspace.ProjectID,
-		WorkspaceName: run.Workspace.Name,
-		Organization:  run.Workspace.Project.Organization.Name,
-		Status:        run.Status,
-		Operation:     run.Operation,
-		Message:       run.Message,
-		UpdatedAt:     run.UpdatedAt,
+		RunID:          run.ID,
+		WorkspaceID:    run.WorkspaceID,
+		ProjectID:      run.Workspace.ProjectID,
+		WorkspaceName:  run.Workspace.Name,
+		Organization:   run.Workspace.Project.Organization.Name,
+		OrganizationID: run.Workspace.Project.OrganizationID,
+		Status:         run.Status,
+		Operation:      run.Operation,
+		Message:        run.Message,
+		UpdatedAt:      run.UpdatedAt,
 	})
 }
 

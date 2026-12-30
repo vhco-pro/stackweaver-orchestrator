@@ -875,6 +875,9 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		node.InventorySourceID = &sourceID
 	}
 	switch {
+	case nodeType == models.WorkflowNodeTypeJobTemplate && node.JobTemplateID == nil:
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "A job_template node must name a job template")
+		return
 	case nodeType == models.WorkflowNodeTypeInventorySync && node.InventorySourceID == nil:
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceRequired)
 		return

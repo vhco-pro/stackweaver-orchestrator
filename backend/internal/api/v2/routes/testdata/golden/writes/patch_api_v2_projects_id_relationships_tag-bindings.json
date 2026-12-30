@@ -1,0 +1,48 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/projects/:id/relationships/tag-bindings",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "key": "environment",
+            "value": "production"
+          },
+          "type": "tag-bindings"
+        }
+      ]
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.tagBindingsRequest"
+  },
+  "status": 204
+}

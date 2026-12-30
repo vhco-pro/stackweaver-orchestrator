@@ -196,7 +196,7 @@ func (h *WorkspaceHandlerV2) applyPreparation(tx *gorm.DB, ws *models.Workspace,
 			return nil, refusePreparation("unknown tool %q", ws.PreparationTool)
 		}
 		if definition.NeedsOwnSettings() && (ws.PreparationCommand == "" || ws.PreparationRunImageID == nil) {
-			return nil, refusePreparation("the tool %s needs a command and an image of your own", definition.Name)
+			return nil, refusePreparation("%q needs a command and an image of your own", definition.Name)
 		}
 		if err := preparation.CheckDirectories(ws.PreparationDirectory, ws.WorkingDirectory); err != nil {
 			return nil, refusePreparation("%s", err.Error())

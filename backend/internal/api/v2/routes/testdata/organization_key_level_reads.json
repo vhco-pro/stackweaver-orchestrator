@@ -15442,7 +15442,7 @@
             "languages": [],
             "mark": "",
             "markers": [],
-            "name": "Custom",
+            "name": "Another tool that generates OpenTofu",
             "needs-own-settings": true
           },
           "id": "custom",
@@ -15891,6 +15891,24 @@
     }
   },
   "/api/v2/projects/:id/notification-configurations": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
+  "/api/v2/projects/:id/relationships/tag-bindings": {
     "read": 200,
     "write": 200,
     "admin": 200,
@@ -20227,6 +20245,24 @@
           "title": "Forbidden"
         }
       ]
+    }
+  },
+  "/api/v2/workspaces/:id/relationships/tags": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
     }
   },
   "/api/v2/workspaces/:id/relationships/team-access": {

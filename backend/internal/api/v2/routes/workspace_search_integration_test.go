@@ -464,9 +464,9 @@ func TestWorkspaceSearch_EffectiveTags(t *testing.T) {
 	project := &models.Project{OrganizationID: f.org.ID, Name: "inherited"}
 	createWorkspaceSearchRow(t, f.db, project)
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	a := &models.Workspace{ProjectID: project.ID, Name: "a", CreatedAt: start}
-	b := &models.Workspace{ProjectID: project.ID, Name: "b", CreatedAt: start.Add(time.Minute)}
-	c := &models.Workspace{ProjectID: project.ID, Name: "c", CreatedAt: start.Add(2 * time.Minute)}
+	a := &models.Workspace{ProjectID: project.ID, Name: "a", CreatedAt: start, TagNames: `["owner","owner","env"]`}
+	b := &models.Workspace{ProjectID: project.ID, Name: "b", CreatedAt: start.Add(time.Minute), TagNames: `["owner","env"]`}
+	c := &models.Workspace{ProjectID: project.ID, Name: "c", CreatedAt: start.Add(2 * time.Minute), TagNames: `["owner","owner"]`}
 	for _, ws := range []*models.Workspace{a, b, c} {
 		createWorkspaceSearchRow(t, f.db, ws)
 	}
@@ -496,17 +496,17 @@ func TestWorkspaceSearch_EffectiveTags(t *testing.T) {
 			t.Fatalf("page 2 returned %d values, total %d, next %v", len(remaining), total, next)
 		}
 		want := []struct {
-			key, value  string
-			count       int
-			workspaceID string
+			key, value   string
+			count        int
+			workspaceIDs []string
 		}{
-			{"a", "b=c", 1, b.ID},
-			{"a=b", "c", 1, a.ID},
-			{"env", "dev", 1, ""},
-			{"env", "prod", 2, ""},
-			{"owner", "", 1, a.ID},
-			{"owner", "platform", 1, b.ID},
-			{"team", "x", 1, ""},
+			{"a", "b=c", 1, []string{b.ID}},
+			{"a=b", "c", 1, []string{a.ID}},
+			{"env", "dev", 1, nil},
+			{"env", "prod", 2, nil},
+			{"owner", "", 2, []string{a.ID, c.ID}},
+			{"owner", "platform", 1, []string{b.ID}},
+			{"team", "x", 1, nil},
 		}
 		ids := make(map[string]bool)
 		for i, item := range append(values, remaining...) {
@@ -524,14 +524,14 @@ func TestWorkspaceSearch_EffectiveTags(t *testing.T) {
 			if !ok || keyErr != nil || valueErr != nil || key != want[i].key || value != want[i].value {
 				t.Fatalf("tag ID %q does not decode to %q and %q", item.ID, want[i].key, want[i].value)
 			}
-			if wantID := want[i].workspaceID; wantID != "" {
+			if wantIDs := want[i].workspaceIDs; len(wantIDs) > 0 {
 				query := url.Values{
 					"filter[tagged][0][key]": {key}, "filter[tagged][0][value]": {value}, "status-group-counts": {"true"},
 				}
 				if value == "" {
 					query.Set("filter[tagged][0][match-empty]", "true")
 				}
-				workspaceSearchPages(t, func(q string) *httptest.ResponseRecorder { return f.get(t, q) }, query, 20, []string{wantID}, func(doc workspaceSearchResponse) {
+				workspaceSearchPages(t, func(q string) *httptest.ResponseRecorder { return f.get(t, q) }, query, 20, wantIDs, func(doc workspaceSearchResponse) {
 					if counts := doc.Meta.Counts; counts == nil || counts.All != int64(item.Attributes.Count) {
 						t.Errorf("facet counts = %+v, want All = %d for tag %q", counts, item.Attributes.Count, item.ID)
 					}
@@ -557,7 +557,7 @@ func TestWorkspaceSearch_EffectiveTags(t *testing.T) {
 	}{
 		{"filter[tagged][0][key]=env&filter[tagged][0][value]=prod", []string{a.ID, c.ID}},
 		{"filter[tagged][0][key]=env", []string{a.ID, b.ID, c.ID}},
-		{"filter[tagged][0][key]=owner&filter[tagged][0][value]=", []string{a.ID, b.ID}},
+		{"filter[tagged][0][key]=owner&filter[tagged][0][value]=", []string{a.ID, b.ID, c.ID}},
 		{"search[tags]=env", []string{a.ID, b.ID, c.ID}},
 		{"search[exclude-tags]=team", []string{a.ID, b.ID}},
 	} {

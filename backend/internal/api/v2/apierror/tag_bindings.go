@@ -5,6 +5,7 @@ package apierror
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -15,12 +16,16 @@ import (
 // maxTagLength is the length in characters of the key and value columns of models.TagBinding.
 const maxTagLength = 255
 
-// TagBindingsRefused answers 422 and returns true when a tag does not fit its columns. pointer names
-// the tag bindings in the request document.
+// TagBindingsRefused answers 422 and returns true when a binding has an invalid key or value.
+// The pointer names the tag bindings in the request document.
 func TagBindingsRefused(c *gin.Context, bindings []models.TagBinding, pointer string) bool {
 	for _, b := range bindings {
-		detail := ""
+		var detail string
 		switch {
+		case strings.TrimSpace(b.Key) == "":
+			detail = "Each tag must have a key."
+		case strings.ContainsRune(b.Key, 0), strings.ContainsRune(b.Value, 0):
+			detail = "A tag key or value cannot contain a null character."
 		case utf8.RuneCountInString(b.Key) > maxTagLength:
 			detail = fmt.Sprintf("A tag key can have at most %d characters.", maxTagLength)
 		case utf8.RuneCountInString(b.Value) > maxTagLength:

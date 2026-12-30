@@ -33,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
@@ -951,32 +952,25 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 			return
 		}
 		h.recordPlacement(models.JobTypeTofuRun, run.ID, req.Placement)
-		if h.storageClient != nil && req.Output != "" {
-			ctx := context.Background()
-			// Append output to the run's log in storage
-			// Phase must match the log retrieval handler's expectations:
-			// plan → runs/{id}/logs/plan.log, apply → runs/{id}/logs/apply.log
-			// TFE-compatible: destroy runs use plan + apply phases (no separate "destroy" phase)
+		if req.Output != "" {
+			ctx := c.Request.Context()
 			phase := "plan"
 			if req.Stream == "apply" {
 				phase = "apply"
 			}
-			// AUD-028: stream through Redis (O(1) APPEND) when available - the same buffer the
-			// remote-runner path uses - instead of the O(n²) read-modify-write on object storage.
-			// It is copied to MinIO once at JobComplete. Fall back to the object-storage append
-			// when no Redis buffer is configured.
-			// The stored output of a job is capped (#933, D2, AC73): past the cap the head and the
-			// end are kept and the log says how much was dropped; the job carries on.
-			var firstDrop bool
-			var appendErr error
-			if h.logBuffer != nil {
-				organization := c.MustGet(runOrganizationKey).(uuid.UUID) //nolint:forcetypeassert // set by the authorization above
-				firstDrop, appendErr = h.logBuffer.AppendCapped(ctx, organization, jobIDStr, phase, req.Output, h.jobLogLimits())
-			} else {
-				firstDrop, appendErr = logbuffer.AppendStorageLogCapped(ctx, h.storageClient, jobIDStr, phase, req.Output, h.jobLogLimits())
+			organization := c.MustGet(runOrganizationKey).(uuid.UUID) //nolint:forcetypeassert // set by the authorization above
+			firstDrop, appendErr := h.appendRunPhaseLog(ctx, &run, organization, phase, req)
+			if errors.Is(appendErr, logbuffer.ErrLogOffset) {
+				jsonapi.WriteErrorNoDetail(c, http.StatusConflict, "Log chunk does not follow the stored output")
+				return
 			}
 			if appendErr != nil {
-				logger.Warnf("Failed to append agent output for %s phase %s: %v", jobIDStr, phase, appendErr)
+				logger.Warnf("storing run output for %s phase %s: %v", jobIDStr, phase, appendErr)
+				// Keep the capacity policy: a later chunk can continue once there is room.
+				if req.Offset != nil && !errors.Is(appendErr, logbuffer.ErrNoRoom) {
+					jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Run output could not be stored")
+					return
+				}
 			}
 			if firstDrop {
 				logger.Infof("Run %s phase %s output passed the job log cap; the middle is dropped", jobIDStr, phase)
@@ -1046,6 +1040,123 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 		}
 	}
 	response.Status(c, http.StatusOK, "received")
+}
+
+// phaseLogStorageProbe leaves time for an append inside the executor's output deadline.
+const phaseLogStorageProbe = time.Second
+
+func (h *RunnerAgentHandler) appendRunPhaseLog(ctx context.Context, run *models.Run, organization uuid.UUID, phase string, req JobOutputRequest) (bool, error) {
+	appendRedis := func(ctx context.Context) (bool, error) {
+		if h.logBuffer == nil {
+			return false, errors.New("log storage is unavailable")
+		}
+		if req.Offset != nil {
+			return h.logBuffer.AppendCappedAt(ctx, organization, run.ID, phase, req.Output, h.jobLogLimits(), run.Attempt, *req.Offset)
+		}
+		return h.logBuffer.AppendCapped(ctx, organization, run.ID, phase, req.Output, h.jobLogLimits())
+	}
+	if h.storageClient == nil {
+		return appendRedis(ctx)
+	}
+	// A previous attempt's live buffer can outlast an outage. Only this
+	// attempt's position can bypass store selection on a re-dispatch.
+	retry := run.ClaimedPhase == phase && run.PhaseAttempt > 1
+	redisAttempt := 0
+	if retry {
+		redisAttempt = run.Attempt
+	}
+	hasLiveRedis := func(ctx context.Context) bool {
+		probe, cancel := context.WithTimeout(ctx, phaseLogStorageProbe)
+		defer cancel()
+		return h.logBuffer != nil && h.logBuffer.HasLiveLog(probe, run.ID, phase, redisAttempt)
+	}
+	if hasLiveRedis(ctx) {
+		return appendRedis(ctx)
+	}
+
+	var firstDrop bool
+	// A lost HTTP reply must not release the log lock during the first append
+	// or a fallback write. Both can commit before the executor retries.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	err := logarchive.WithPhaseLock(writeCtx, h.db, run.ID, phase, func(tx *gorm.DB) error {
+		var current models.Run
+		if err := tx.Select("id", "status", "runner_id", "attempt").Take(&current, "id = ?", run.ID).Error; err != nil {
+			return fmt.Errorf("checking the claim for log output: %w", err)
+		}
+		if current.Attempt != run.Attempt || current.Status != run.Status ||
+			current.RunnerID == nil || run.RunnerID == nil || *current.RunnerID != *run.RunnerID {
+			return errors.New("storing run output: the claim changed")
+		}
+		var err error
+		toRedis := func() error {
+			firstDrop, err = appendRedis(writeCtx)
+			return err
+		}
+		if hasLiveRedis(writeCtx) {
+			return toRedis()
+		}
+
+		key := models.RunLogKey(run.ID, phase)
+		stat := func(key string) (storage.ObjectInfo, error) {
+			probe, cancel := context.WithTimeout(writeCtx, phaseLogStorageProbe)
+			defer cancel()
+			return h.storageClient.Stat(probe, key)
+		}
+		info, statErr := stat(key)
+		firstChunk := req.Offset == nil || *req.Offset == 0
+		if statErr != nil && !errors.Is(statErr, storage.ErrNotFound) {
+			if h.logBuffer != nil && firstChunk {
+				logger.Warnf("starting the %s log of %s in Redis after a storage check error: %v", phase, run.ID, statErr)
+				return toRedis()
+			}
+			return fmt.Errorf("checking the phase log backing store: %w", statErr)
+		}
+
+		appendStored := func() error {
+			firstDrop, err = logbuffer.AppendStorageLogCappedAt(writeCtx, h.storageClient, run.ID, phase, req.Output, h.jobLogLimits(), run.Attempt, req.Offset)
+			return err
+		}
+		if info.Size > 0 {
+			return appendStored()
+		}
+		reservation := key
+		if retry {
+			reservation = models.RunStoragePrefix(run.ID) + fmt.Sprintf("logs/%s.redis-%d", phase, run.Attempt)
+		}
+		if h.logBuffer != nil {
+			if h.logBuffer.Reachable(writeCtx) {
+				// Keep the reservation when storage accepts it. Redis can take
+				// the output even if the reservation times out or fails.
+				if statErr != nil || retry {
+					reserveCtx, cancel := context.WithTimeout(writeCtx, phaseLogStorageProbe)
+					defer cancel()
+					if err := h.storageClient.Put(reserveCtx, reservation, nil); err != nil {
+						logger.Warnf("reserving the phase log for Redis: %v", err)
+					}
+				}
+				return toRedis()
+			}
+			if !firstChunk || (statErr == nil && !retry) {
+				return errors.New("storing run output: Redis is unavailable")
+			}
+			if retry {
+				_, err := stat(reservation)
+				if !errors.Is(err, storage.ErrNotFound) {
+					return errors.New("checking the current attempt's Redis reservation")
+				}
+			}
+		}
+		if err := logarchive.TrackFallback(writeCtx, h.storageClient, run.ID, phase); err != nil {
+			return err
+		}
+		if err := appendStored(); err != nil {
+			return err
+		}
+		logger.Infof("Started the %s log of %s in object storage", phase, run.ID)
+		return nil
+	})
+	return firstDrop, err
 }
 
 // inReportQueue runs store once the job's other reports are done, on a context that ends with the
@@ -1297,7 +1408,8 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		}
 		req.ErrorMessage = req.ImagePull.Message(true)
 	}
-	if _, jobToken := callingJob(c); !jobToken {
+	principal, jobToken := callingJob(c)
+	if !jobToken {
 		h.completeStartupFailure(c, jobID, req)
 		return
 	}
@@ -1306,7 +1418,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion")
 		return
 	}
-	effect, err := h.completeReportedClaim(c, jobID, req)
+	effect, err := h.completeReportedClaim(c, jobID, req, principal)
 	if errors.Is(err, errCompletionAnswered) {
 		return
 	}
@@ -1328,6 +1440,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	h.metrics.CountClaim(effect.kind, effect.outcome)
 	h.releaseNextHeld(c.Request.Context(), effect.template)
 	// The pool's next job does not wait for the log.
 	h.wakeCallersPool(c)

@@ -9,7 +9,7 @@
           "languages": [],
           "mark": "",
           "markers": [],
-          "name": "Custom",
+          "name": "Another tool that generates OpenTofu",
           "needs-own-settings": true
         },
         "id": "custom",

@@ -75,7 +75,15 @@ func TestWorkspaceSearch_EffectiveTagsMatchBatch(t *testing.T) {
 		bindings(nil, &ws.ID)
 	}
 
-	effective, err := wsEffectiveTagsBatch(tx, workspaces)
+	ids := make([]string, 0, len(workspaces))
+	for _, ws := range workspaces {
+		ids = append(ids, ws.ID)
+	}
+	ownTags, err := repository.NewTagBindingRepository(tx).ListByWorkspaces(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective, err := wsEffectiveTagsBatch(tx, workspaces, ownTags)
 	if err != nil {
 		t.Fatal(err)
 	}

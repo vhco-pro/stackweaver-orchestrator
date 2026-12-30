@@ -69,6 +69,8 @@ type setupConfig struct {
 	verifyLimitsSet        bool
 	auditProtection        handlers.AuditProtectionMode
 	redisConfig            *queue.Prepared
+	redisClient            *queue.RedisQueue
+	runEmailNow            func() time.Time
 	startupCtx             context.Context
 	stateDisposalContext   context.Context
 	runnerIsolation        terraformHandlers.RunnerIsolationAuthority
@@ -129,44 +131,43 @@ func WithRedisConfig(p queue.Prepared) Option {
 	return func(c *setupConfig) { c.redisConfig = &p }
 }
 
-// WithStartupContext makes ctx, the API's signal context, the parent of every Redis consumer's
-// connection attempt during route setup, so a stop signal ends a pending attempt at once and no
-// later consumer dials. A client already returned keeps its own contexts. Without it the attempts
-// run on context.Background(), which is what the route-level tests use.
+// WithRedisClient supplies the API's shared Redis client.
+func WithRedisClient(q *queue.RedisQueue) Option {
+	return func(c *setupConfig) { c.redisClient = q }
+}
+
+// WithRunEmailClock supplies the clock used to select the hourly run email budget.
+func WithRunEmailClock(now func() time.Time) Option {
+	return func(c *setupConfig) { c.runEmailNow = now }
+}
+
+// WithStartupContext supplies the API lifetime to the wakeup hub and log archiver.
 func WithStartupContext(ctx context.Context) Option {
 	return func(c *setupConfig) { c.startupCtx = ctx }
 }
 
-// redisClientDeadline bounds each Redis consumer's single connection attempt during route setup,
-// so a stalled Redis delays startup by at most this much per consumer; tests shorten it.
-var redisClientDeadline = 10 * time.Second
-
-// redisConnector returns the function each Redis consumer calls for its own client: one attempt
-// on the prepared configuration, bounded by redisClientDeadline and ended by the startup context. A configuration that cannot be
-// prepared makes every consumer degrade with that error.
-func (c *setupConfig) redisConnector() func() (*queue.RedisQueue, error) {
-	var (
-		prepared queue.Prepared
-		err      error
-	)
+func (c *setupConfig) redisQueue(ctx context.Context) *queue.RedisQueue {
+	if c.redisClient != nil || ctx.Err() != nil {
+		return c.redisClient
+	}
+	// Direct route callers can supply prepared settings or use the environment.
+	var prepared queue.Prepared
 	if c.redisConfig != nil {
 		prepared = *c.redisConfig
 	} else {
+		var err error
 		prepared, err = queue.Prepare(queue.ConfigFromEnv())
-	}
-	return func() (*queue.RedisQueue, error) {
 		if err != nil {
-			return nil, err
+			logger.Warnf("preparing Redis for the API routes: %v", err)
+			return nil
 		}
-		parent := c.startupCtx
-		if parent == nil {
-			parent = context.Background()
-		}
-		ctx, cancel := context.WithTimeout(parent, redisClientDeadline)
-		defer cancel()
-		q, _, waitErr := queue.WaitFor(ctx, prepared, 0)
-		return q, waitErr
 	}
+	q, err := prepared.NewClient()
+	if err != nil {
+		return nil
+	}
+	context.AfterFunc(ctx, func() { _ = q.Close() })
+	return q
 }
 
 // WithRunnerIsolationAuthority supplies the independent runtime trust for operator recovery.
@@ -233,7 +234,11 @@ func SetupV2Routes(
 		}
 		atRestCrypto = keys.Keyring
 	}
-	connectRedis := cfg.redisConnector()
+	redisCtx := cfg.startupCtx
+	if redisCtx == nil {
+		redisCtx = context.Background()
+	}
+	redisQueue := cfg.redisQueue(redisCtx)
 	// OIDC Discovery Endpoints (unauthenticated - Azure AD calls these to verify tokens)
 	// These must be on the root router, not under /api/v2/, and without auth middleware
 	oidcSigningKey, err := oidc.NewSigningKey()
@@ -461,6 +466,9 @@ func SetupV2Routes(
 	// TFE-compatible: project tag bindings (tfe_project tags, data.tfe_project effective_tags)
 	v2.GET("/projects/:id/tag-bindings", tagBindingHandler.GetProjectTagBindings)
 	v2.PATCH("/projects/:id/tag-bindings", tagBindingHandler.PatchProjectTagBindings)
+	v2.GET("/projects/:id/relationships/tag-bindings", tagBindingHandler.GetProjectTagBindings)
+	v2.POST("/projects/:id/relationships/tag-bindings", tagBindingHandler.AddProjectTagBindings)
+	v2.PATCH("/projects/:id/relationships/tag-bindings", tagBindingHandler.ReplaceProjectTagBindings)
 	v2.GET("/projects/:id/effective-tag-bindings", tagBindingHandler.GetProjectEffectiveTagBindings)
 	// TFE-compatible: DELETE /api/v2/projects/:id (for go-tfe Delete)
 	v2.DELETE("/projects/:id", projectHandler.DeleteByID)
@@ -653,6 +661,9 @@ func SetupV2Routes(
 	// TFE-compatible: workspace tag bindings (tfe_workspace tags, data.tfe_workspace effective_tags)
 	v2.GET("/workspaces/:id/tag-bindings", tagBindingHandler.GetWorkspaceTagBindings)
 	v2.PATCH("/workspaces/:id/tag-bindings", tagBindingHandler.PatchWorkspaceTagBindings)
+	v2.GET("/workspaces/:id/relationships/tags", tagBindingHandler.ListWorkspaceTags)
+	v2.POST("/workspaces/:id/relationships/tags", tagBindingHandler.AddWorkspaceTags)
+	v2.DELETE("/workspaces/:id/relationships/tags", tagBindingHandler.RemoveWorkspaceTags)
 	v2.GET("/workspaces/:id/effective-tag-bindings", tagBindingHandler.GetWorkspaceEffectiveTagBindings)
 
 	// Effective settings (#933, D0): every multi-level setting of a launching object, resolved by the
@@ -670,9 +681,15 @@ func SetupV2Routes(
 	v2.GET("/ansible/inventories/:id/effective-settings", effectiveSettingsHandler.GetInventory)
 
 	// Notification configurations (tfe_notification_configuration): workspace run-notifications with
-	// real delivery (generic HMAC webhook / Slack / Teams). Delivery fires from the orchestrator poll.
+	// webhook and SMTP delivery. Delivery fires from the orchestrator poll.
 	notificationCfgRepo := repository.NewNotificationConfigurationRepository(db)
 	notificationSvc := notification.NewService(notificationCfgRepo, atRestCrypto, os.Getenv("STACKWEAVER_APP_URL"))
+	if cfg.runEmailNow != nil {
+		notificationSvc.SetRunEmailClock(cfg.runEmailNow)
+	}
+	if redisQueue != nil {
+		notificationSvc.SetRunEmailRedis(redisQueue.Client())
+	}
 	notificationHandler := terraformHandlers.NewNotificationConfigurationHandlerV2(notificationCfgRepo, workspaceRepo, projectRepo, orgRepo, teamRepo, authService, rbacService, atRestCrypto, notificationSvc)
 	v2.POST("/workspaces/:id/notification-configurations", notificationHandler.Create)
 	v2.GET("/workspaces/:id/notification-configurations", notificationHandler.List)
@@ -813,16 +830,15 @@ func SetupV2Routes(
 	}
 	configVersionHandler := terraformHandlers.NewConfigurationVersionHandlerV2(configVersionRepo, workspaceRepo, authService, storageClient, rbacService)
 
-	// Initialize Redis log buffer service for log streaming
-	// Initialize Redis connection for log streaming (reuse same config as Ansible queue)
+	// Log buffering and wakeups share a reconnecting client. The output handler
+	// selects storage for a phase whose first chunk arrives while Redis is down.
 	var logBufferService *logbuffer.RedisLogBuffer
-	redisLogQueue, logQueueErr := connectRedis()
-	if logQueueErr != nil {
-		logger.Warnf("Failed to initialize Redis queue for log streaming: %v (log streaming will fall back to MinIO)", logQueueErr)
-	} else {
-		logBufferService = logbuffer.NewRedisLogBuffer(redisLogQueue.Client())
+	var ansibleRedisQueue queue.Queue
+	if redisQueue != nil {
+		logBufferService = logbuffer.NewRedisLogBuffer(redisQueue.Client())
 		// Every run this API creates wakes its pool's launchers once committed (#933, AC19).
-		repository.SetRunWaker(wakeup.PoolWaker(redisLogQueue.Client()))
+		repository.SetRunWaker(wakeup.PoolWaker(redisQueue.Client()))
+		ansibleRedisQueue = redisQueue
 	}
 
 	// Initialize run handler with storage client (for logs endpoint)
@@ -1351,17 +1367,6 @@ func SetupV2Routes(
 			// Get Ansible playbook repo for playbook sync
 			ansiblePlaybookRepoForWebhook := repository.NewAnsiblePlaybookRepository(db)
 
-			// Initialize Ansible Redis queue for inventory sync (reuse same config as SetupAnsibleRoutes)
-			//
-			// Assign on success only: a nil *RedisQueue stored in a queue.Queue is
-			// a typed-nil that passes != nil checks and panics on Enqueue.
-			var ansibleQueueForWebhook queue.Queue
-			if q, qErr := connectRedis(); qErr != nil {
-				logger.Warnf("Failed to initialize Redis queue for inventory sync: %v", qErr)
-			} else {
-				ansibleQueueForWebhook = q
-			}
-
 			webhookEventRepoForHandler := repository.NewWebhookEventRepository(db)
 			appHandler := handlers.NewVCSAppInstallationHandlerV2(
 				vcsConnectionRepo,
@@ -1380,14 +1385,14 @@ func SetupV2Routes(
 				vcsRegistry,
 				registryPublishingHandler,
 				storageClient,
-				workItemService(db, ansibleQueueForWebhook),
+				workItemService(db, ansibleRedisQueue),
 			)
 			appHandler.SetCaptureQueue(cfg.keyQueues.WebhookCaptures, cfg.keyQueues.WaitingDeliveries)
 			appHandler.SetPolling(repository.NewVCSPollRepository(db), repository.NewVCSConnectionHealthRepository(db))
 			// Push events also launch templates that opted into webhook launches
 			appHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
-				newWebhookTemplateLaunchService(db, ansibleQueueForWebhook, vcsRegistry, vcsConnectionRepo, atRestCrypto),
+				newWebhookTemplateLaunchService(db, ansibleRedisQueue, vcsRegistry, vcsConnectionRepo, atRestCrypto),
 			)
 			// GitHub sends no delivery above 25 MB, so a larger body is refused before it is read
 			// and before the signature check.
@@ -1407,14 +1412,6 @@ func SetupV2Routes(
 			// Get Ansible playbook repo for playbook sync
 			ansiblePlaybookRepoForInstall := repository.NewAnsiblePlaybookRepository(db)
 
-			// Initialize Ansible Redis queue for inventory sync (reuse same config)
-			var ansibleQueueForInstall queue.Queue
-			if q, qErr := connectRedis(); qErr != nil {
-				logger.Warnf("Failed to initialize Redis queue for inventory sync: %v", qErr)
-			} else {
-				ansibleQueueForInstall = q
-			}
-
 			webhookEventRepoForInstall := repository.NewWebhookEventRepository(db)
 			appHandler := handlers.NewVCSAppInstallationHandlerV2(
 				vcsConnectionRepo,
@@ -1433,13 +1430,13 @@ func SetupV2Routes(
 				vcsRegistry,
 				registryPublishingHandler,
 				storageClient,
-				workItemService(db, ansibleQueueForInstall),
+				workItemService(db, ansibleRedisQueue),
 			)
 			// The App's user authorization returns to the SPA's /vcs/github/authorized page.
 			appHandler.SetAppURL(os.Getenv("STACKWEAVER_APP_URL"))
 			appHandler.SetOrgResolver(orgResolver)
-			if q, ok := ansibleQueueForInstall.(*queue.RedisQueue); ok {
-				appHandler.SetUsedStateStore(q.Client())
+			if redisQueue != nil {
+				appHandler.SetUsedStateStore(redisQueue.Client())
 			}
 			orgVCSConnections.GET("/github/install", appHandler.InitiateInstallation)
 			orgVCSConnections.POST("/github/available-installations", appHandler.ListAvailableInstallations)
@@ -1463,15 +1460,6 @@ func SetupV2Routes(
 			ansiblePlaybookRepoForADO := repository.NewAnsiblePlaybookRepository(db)
 			webhookEventRepoForADO := repository.NewWebhookEventRepository(db)
 
-			// Assign on success only: a nil *RedisQueue stored in a queue.Queue is
-			// a typed-nil that passes != nil checks and panics on Enqueue.
-			var ansibleQueueForADO queue.Queue
-			if q, adoQueueErr := connectRedis(); adoQueueErr != nil {
-				logger.Warnf("Failed to initialize Redis queue for ADO webhook: %v", adoQueueErr)
-			} else {
-				ansibleQueueForADO = q
-			}
-
 			adoHandler := handlers.NewVCSAppInstallationHandlerV2(
 				vcsConnectionRepo,
 				orgRepo,
@@ -1489,14 +1477,14 @@ func SetupV2Routes(
 				vcsRegistry,
 				registryPublishingHandler,
 				storageClient,
-				workItemService(db, ansibleQueueForADO),
+				workItemService(db, ansibleRedisQueue),
 			)
 			adoHandler.SetCaptureQueue(cfg.keyQueues.WebhookCaptures, cfg.keyQueues.WaitingDeliveries)
 			adoHandler.SetPolling(repository.NewVCSPollRepository(db), repository.NewVCSConnectionHealthRepository(db))
 			// Push events also launch templates that opted into webhook launches
 			adoHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
-				newWebhookTemplateLaunchService(db, ansibleQueueForADO, vcsRegistry, vcsConnectionRepo, atRestCrypto),
+				newWebhookTemplateLaunchService(db, ansibleRedisQueue, vcsRegistry, vcsConnectionRepo, atRestCrypto),
 			)
 
 			// Service Hook receiver (Azure DevOps sends push/PR events here)
@@ -1685,15 +1673,6 @@ func SetupV2Routes(
 	// Ansible Routes Setup
 	// ==========================================
 
-	// Initialize Redis queue for Ansible jobs. When Redis is unavailable the services get no queue
-	// at all: a nil *queue.RedisQueue in the interface would read as present and panic on use.
-	var ansibleRedisQueue queue.Queue
-	if rq, qErr := connectRedis(); qErr != nil {
-		logger.Warnf("Failed to initialize Redis queue for Ansible: %v (launcher wakeups will be skipped)", qErr)
-	} else {
-		ansibleRedisQueue = rq
-	}
-
 	// Setup Ansible routes
 	ansibleServices := SetupAnsibleRoutes(
 		v2,
@@ -1806,16 +1785,16 @@ func SetupV2Routes(
 	// A run log that its completion did not archive is archived here. Every API replica sweeps: two
 	// that copy one log write the same bytes.
 	if sweeps && logBufferService != nil {
-		(&logarchive.Sweeper{DB: db, Logs: logBufferService, Store: storageClient}).Start(context.Background())
+		(&logarchive.Sweeper{DB: db, Logs: logBufferService, Store: storageClient}).Start(redisCtx)
 	}
 	if sweeps && os.Getenv("CACHE_JANITOR") != "off" {
 		(&cachejanitor.Janitor{DB: db, Store: storageClient, DefaultLimit: settings.DeploymentCacheSizeLimit(os.Getenv), PromotionRetention: 7 * 24 * time.Hour}).Start(context.Background(), time.Hour)
 	}
 	// The long-poll heartbeat, woken across replicas through Redis (#933, D3, D10).
-	if redisLogQueue != nil {
-		hub := wakeup.NewHub(redisLogQueue.Client())
-		hub.Start(context.Background())
-		runnerAgentHandler.SetWakeup(hub, redisLogQueue.Client(), longPollMaxFromEnv())
+	if redisQueue != nil {
+		hub := wakeup.NewHub(redisQueue.Client())
+		hub.Start(redisCtx)
+		runnerAgentHandler.SetWakeup(hub, redisQueue.Client(), longPollMaxFromEnv())
 	}
 
 	runnerAgent := v2.Group("/runner")

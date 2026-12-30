@@ -1,8 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// Package logarchive copies the logs of ended run phases to object storage when their completion did
-// not: the run ended without a completion report, or object storage failed at that moment. Until then
-// such a log is only in Redis, which keeps it for a day.
+// Package logarchive archives the logs of ended phases when their completion
+// could not copy them from Redis or seal them in object storage.
 package logarchive
 
 import (
@@ -36,16 +35,22 @@ var endedStatuses = []models.RunStatus{
 	models.RunStatusPlannedAndFinished, models.RunStatusDiscarded, models.RunStatusForceCanceled,
 }
 
-// Sweeper archives the logs that are still only in Redis.
+// Sweeper archives Redis logs and seals object storage fallback logs.
 type Sweeper struct {
 	DB    *gorm.DB
 	Logs  *logbuffer.RedisLogBuffer
 	Store storage.Client
 }
 
-// Sweep copies every live log whose phase has ended and that object storage does not hold. A log that
-// cannot be copied does not keep the others from it, and is tried again by the next sweep.
+// Sweep retries archiving ended phases in both stores.
 func (s *Sweeper) Sweep(ctx context.Context) error {
+	return errors.Join(s.sweepRedis(ctx), s.sweepFallback(ctx))
+}
+
+func (s *Sweeper) sweepRedis(ctx context.Context) error {
+	if s.Logs == nil {
+		return nil
+	}
 	logs, err := s.Logs.Unarchived(ctx)
 	if err != nil {
 		return err
@@ -87,7 +92,7 @@ func RemoveOrphans(ctx context.Context, db *gorm.DB, store storage.Client, runID
 		return nil
 	}
 	var errs []error
-	for _, key := range []string{models.RunLogKey(runID, phase), models.RunPartialLogKey(runID, phase)} {
+	for _, key := range []string{models.RunLogKey(runID, phase), models.RunPartialLogKey(runID, phase), fallbackKey(runID, phase)} {
 		if err := store.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
 			errs = append(errs, fmt.Errorf("deleting the log of a run that is gone: %w", err))
 		}

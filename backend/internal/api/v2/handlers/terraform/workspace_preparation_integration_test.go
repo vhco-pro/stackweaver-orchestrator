@@ -145,8 +145,18 @@ func TestWorkspacePreparation(t *testing.T) {
 		"an Ansible image":                  {"run-image-id": ansible.ID.String()},
 		"another organization's image":      {"run-image-id": foreign.ID.String()},
 	} {
-		if code, body := patch(f.owner.ID, change); code != http.StatusUnprocessableEntity {
+		code, body := patch(f.owner.ID, change)
+		if code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d %s, want 422", name, code, body)
+		}
+		if change["tool"] == "custom" {
+			var doc struct {
+				Errors []struct{ Detail string }
+			}
+			const want = `"Another tool that generates OpenTofu" needs a command and an image of your own`
+			if err := json.Unmarshal([]byte(body), &doc); err != nil || len(doc.Errors) != 1 || doc.Errors[0].Detail != want {
+				t.Errorf("%s = %s, want one error with detail %q", name, body, want)
+			}
 		}
 	}
 	expect(stored)

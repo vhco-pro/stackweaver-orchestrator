@@ -26,8 +26,8 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
-	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/settings"
+	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -78,7 +78,7 @@ func refuseCompletedClaim(c *gin.Context) error {
 
 // completeReportedClaim serializes outcome, credential cleanup and release with
 // start and token issuance on the authoritative parent row.
-func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, req JobCompleteRequest) (completedClaim, error) {
+func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, req JobCompleteRequest, principal apikey.JobPrincipal) (completedClaim, error) {
 	effect := completedClaim{kind: models.JobTypeAnsibleJob, id: id}
 	switch {
 	case isWorkItem(id):
@@ -90,8 +90,7 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 			return effect, errInvalidRunnerJobID
 		}
 	}
-	principal, ok := callingJob(c)
-	if !ok || principal.Kind != effect.kind || principal.JobID != id {
+	if principal.Kind != effect.kind || principal.JobID != id {
 		writeRunnerForbidden(c, "this job token is for a different job")
 		return effect, errCompletionAnswered
 	}
@@ -154,9 +153,6 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 		}
 		return err
 	})
-	if err == nil {
-		h.metrics.CountClaim(effect.kind, effect.outcome)
-	}
 	return effect, err
 }
 
@@ -994,34 +990,28 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	return nil
 }
 
-// These bound ending and archiving the log of a completed claim, and then checking that its run still
-// exists. Together they stay within the 20 seconds that an executor waits for its answer. The log archive
-// sweep takes over what is not archived by then.
-const (
-	logArchiveTimeout = 15 * time.Second
-	logOrphanTimeout  = 3 * time.Second
-)
+// This leaves the orphan check within the executor's 20-second completion
+// deadline after the archive's 15-second attempt.
+const logOrphanTimeout = 3 * time.Second
 
 func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect completedClaim) {
 	if effect.kind != models.JobTypeTofuRun {
 		return
 	}
 	// The completion has committed: a caller that stops waiting must not cost the run its log.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logArchiveTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logarchive.SealTimeout)
 	defer cancel()
-	if effect.cancelMarker {
-		line := "\n" + cancelMarker + "\n"
-		var err error
-		if h.logBuffer != nil {
-			_, err = h.logBuffer.AppendCapped(ctx, effect.organization, effect.id, effect.phase, line, h.jobLogLimits())
-		} else if h.storageClient != nil {
-			_, err = logbuffer.AppendStorageLogCapped(ctx, h.storageClient, effect.id, effect.phase, line, h.jobLogLimits())
-		}
-		if err != nil {
-			logger.Warnf("appending the completed claim's cancel marker for %s/%s: %v", effect.id, effect.phase, err)
-		}
+	useStorage, err := h.finalizeStoredPhaseLog(ctx, effect)
+	if err != nil {
+		logger.Warnf("finalizing the completed claim's stored log for %s/%s: %v", effect.id, effect.phase, err)
 	}
-	if h.logBuffer != nil {
+	if err == nil && !useStorage && h.logBuffer != nil {
+		if effect.cancelMarker {
+			line := "\n" + cancelMarker + "\n"
+			if _, err := h.logBuffer.AppendCapped(ctx, effect.organization, effect.id, effect.phase, line, h.jobLogLimits()); err != nil {
+				logger.Warnf("appending the completed claim's cancel marker for %s/%s: %v", effect.id, effect.phase, err)
+			}
+		}
 		if err := h.logBuffer.Finalize(ctx, effect.id, effect.phase); err != nil {
 			logger.Warnf("finalizing the completed claim's log for %s/%s: %v", effect.id, effect.phase, err)
 		}
@@ -1029,18 +1019,38 @@ func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect 
 			if err := h.logBuffer.CopyToStorage(ctx, effect.id, effect.phase, h.storageClient); err != nil {
 				logger.Warnf("persisting the completed claim's log for %s/%s: %v", effect.id, effect.phase, err)
 			}
-			// An upload that took all the time can still have landed.
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logOrphanTimeout)
-			defer cancel()
-			if err := logarchive.RemoveOrphans(ctx, h.db, h.storageClient, effect.id, effect.phase); err != nil {
-				logger.Warnf("checking the run of the stored log for %s/%s: %v", effect.id, effect.phase, err)
-			}
 		}
-		return
 	}
 	if h.storageClient != nil {
-		if err := logbuffer.FinalizeStorageLog(ctx, h.storageClient, effect.id, effect.phase); err != nil {
-			logger.Warnf("finalizing the completed claim's stored log for %s/%s: %v", effect.id, effect.phase, err)
+		// An upload that took all the time can still have landed.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logOrphanTimeout)
+		defer cancel()
+		if err := logarchive.RemoveOrphans(ctx, h.db, h.storageClient, effect.id, effect.phase); err != nil {
+			logger.Warnf("checking the run of the stored log for %s/%s: %v", effect.id, effect.phase, err)
 		}
 	}
+}
+
+// finalizeStoredPhaseLog reports whether object storage owns the live phase log.
+func (h *RunnerAgentHandler) finalizeStoredPhaseLog(ctx context.Context, effect completedClaim) (bool, error) {
+	if h.storageClient == nil {
+		return false, nil
+	}
+	useStorage := h.logBuffer == nil
+	err := logarchive.WithPhaseLock(ctx, h.db, effect.id, effect.phase, func(_ *gorm.DB) error {
+		if !useStorage {
+			info, err := h.storageClient.Stat(ctx, models.RunLogKey(effect.id, effect.phase))
+			switch {
+			case err == nil:
+				useStorage = info.Size > 0
+			case !errors.Is(err, storage.ErrNotFound):
+				return fmt.Errorf("checking the phase log backing store: %w", err)
+			}
+		}
+		if !useStorage {
+			return nil
+		}
+		return logarchive.SealFallback(ctx, h.storageClient, effect.id, effect.phase, effect.cancelMarker)
+	})
+	return useStorage, err
 }

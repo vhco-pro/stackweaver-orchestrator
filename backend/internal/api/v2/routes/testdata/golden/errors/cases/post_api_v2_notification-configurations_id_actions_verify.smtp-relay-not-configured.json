@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/notification-configurations/:id/actions/verify",
+  "case": "smtp-relay-not-configured",
+  "summary": "The installation has no SMTP relay address for run email.",
+  "status": 502,
+  "body": {
+    "errors": [
+      {
+        "detail": "STACKWEAVER_RUN_SMTP_HOST must contain the SMTP host and port",
+        "status": "502",
+        "title": "Delivery Failed"
+      }
+    ]
+  }
+}

@@ -13,9 +13,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -1023,22 +1027,12 @@ func init() {
 			},
 		},
 		writeCase{
-			// Verifying sends a test delivery and answers 2xx only if the destination took it. An
-			// email destination is the one kind that needs nothing outside the machine: the server
-			// accepts email configurations and does not deliver to them yet, so verifying one
-			// succeeds without sending. Every other destination has to be reached.
-			route: "POST /api/v2/notification-configurations/:id/actions/verify",
-			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				created := w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/workspaces/:id/notification-configurations"),
-					document("notification-configurations", map[string]any{
-						"name":             "platform-on-call",
-						"destination-type": "email",
-						"email-addresses":  []string{"platform-on-call@example.com"},
-						"enabled":          true,
-						"triggers":         []string{"run:errored"},
-					})))
-				return w.jsonRequest(t, http.MethodPost, "/api/v2/notification-configurations/"+dataID(t, created)+"/actions/verify", nil)
+			// A local relay confirms receipt of the synthetic email.
+			route: verifyNotificationRoute,
+			beforeRequest: func(t *testing.T, _ *writeRun) func() {
+				return startVerificationSMTPSink(t)
 			},
+			prepare: prepareRunEmailVerify,
 		},
 
 		// --- workload-identity (OIDC) configurations -------------------------------------------
@@ -1323,4 +1317,97 @@ func infraCachePromotion(t *testing.T, w *writeRun, runnerID, poolID string) *mo
 		t.Fatalf("creating the promotion: %v", err)
 	}
 	return p
+}
+
+const (
+	goldenVerificationSender    = "stackweaver@example.com"
+	goldenVerificationRecipient = "platform-on-call@example.com"
+)
+
+// startVerificationSMTPSink installs a loopback relay for the recorded request.
+// The recorder calls its cleanup after sending the request.
+func startVerificationSMTPSink(t *testing.T) func() {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+	t.Setenv("STACKWEAVER_RUN_SMTP_TLS", "false")
+	t.Setenv("STACKWEAVER_RUN_SMTP_FROM", goldenVerificationSender)
+	t.Setenv("STACKWEAVER_RUN_SMTP_USER", "")
+	t.Setenv("STACKWEAVER_RUN_SMTP_PASSWORD", "")
+	const hostEnv = "STACKWEAVER_RUN_SMTP_HOST"
+	previous, had := os.LookupEnv(hostEnv)
+	if err := os.Setenv(hostEnv, listener.Addr().String()); err != nil {
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	go func() { result <- receiveVerificationEmail(listener, false) }()
+	return func() {
+		_ = listener.Close()
+		if had {
+			_ = os.Setenv(hostEnv, previous)
+		} else {
+			_ = os.Unsetenv(hostEnv)
+		}
+		if err := <-result; err != nil {
+			t.Errorf("receiving verification email: %v", err)
+		}
+	}
+}
+
+func receiveVerificationEmail(listener *net.TCPListener, disconnectAfterData bool) error {
+	conn, err := listener.AcceptTCP()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	session := textproto.NewConn(conn)
+	for _, step := range []struct{ reply, command string }{
+		{"220 localhost ESMTP", "EHLO "},
+		{"250 OK", "MAIL FROM:<" + goldenVerificationSender + ">"},
+		{"250 OK", "RCPT TO:<" + goldenVerificationRecipient + ">"},
+		{"250 OK", "DATA"},
+	} {
+		if err := session.PrintfLine("%s", step.reply); err != nil {
+			return err
+		}
+		line, err := session.ReadLine()
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(line, step.command) {
+			return fmt.Errorf("expected SMTP command %q, got %q", step.command, line)
+		}
+	}
+	if err := session.PrintfLine("354 Send message"); err != nil {
+		return err
+	}
+	body, err := session.ReadDotBytes()
+	if err != nil {
+		return err
+	}
+	if !bytes.Contains(body, []byte("Run: run-verify")) ||
+		!bytes.Contains(body, []byte("Verification notification from Stackweaver")) {
+		return errors.New("SMTP message did not contain the synthetic run verification")
+	}
+	if err := session.PrintfLine("250 Accepted"); err != nil {
+		return err
+	}
+	if disconnectAfterData {
+		return nil
+	}
+	if line, err := session.ReadLine(); err != nil || line != "QUIT" {
+		return fmt.Errorf("expected QUIT, got %q (%v)", line, err)
+	}
+	return session.PrintfLine("221 Goodbye")
 }

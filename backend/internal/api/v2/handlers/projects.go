@@ -223,7 +223,7 @@ type tagBindingsRel struct {
 
 // bindings extracts the tag bindings from the relationship. It is nil when the request does not manage them.
 func (t *tagBindingsRel) bindings() []models.TagBinding {
-	if t == nil || t.TagBindings == nil {
+	if t == nil || t.TagBindings == nil || t.TagBindings.Data == nil {
 		return nil
 	}
 	out := make([]models.TagBinding, 0, len(t.TagBindings.Data))

@@ -117,7 +117,13 @@ func TestKeyQueue_JobReports(t *testing.T) {
 		queues := v2routes.NewKeyQueues()
 		f := newReportFixture(t, queues)
 		release := f.holdCounter(t, f.job)
-		wait := f.serveAll(t, f.reports())
+		// A placement without output can finish while the counter is held. Put an event at the
+		// head of the queue so every other report has to wait for it.
+		reports := f.reports()
+		first := f.serveAll(t, map[string]*http.Request{"event-00": reports["event-00"]})
+		eventually(t, "the first event waits for the counter", func() bool { return f.advisoryWaits(t) == 1 })
+		delete(reports, "event-00")
+		wait := f.serveAll(t, reports)
 		eventually(t, "39 reports wait in the queue", func() bool { return queues.JobReports.WaitingFor(f.job.ID.String()) == 39 })
 		f.oneConnection(t)
 
@@ -139,7 +145,7 @@ func TestKeyQueue_JobReports(t *testing.T) {
 		release()
 		var accepted, placements []string
 		var outputBytes int64
-		for _, a := range wait() {
+		for _, a := range append(first(), wait()...) {
 			switch a.Code {
 			case http.StatusOK:
 				if strings.HasPrefix(a.marker, "placement") {

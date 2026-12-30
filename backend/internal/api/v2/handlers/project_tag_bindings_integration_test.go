@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/michielvha/stackweaver/core/models"
+	"gorm.io/gorm"
 )
 
 func TestProjectUpdateByNameReplacesTagBindings(t *testing.T) {
@@ -67,13 +68,33 @@ func TestProjectUpdateByNameReplacesTagBindings(t *testing.T) {
 	assertTags("")
 }
 
-// A project is written with its tags or not at all. PostgreSQL refuses a NUL in a text, which stands for
-// any failing tag write.
+// A project is written with its tags or not at all, even if the insert of a valid tag fails.
 func TestProjectWriteFailsWithItsTagBindings(t *testing.T) {
 	f := newProjectRoutesFixture(t)
+	const refusedValue = "reject-in-storage"
+	const hook = "test:reject-project-tag-insert"
+	creates := f.db.Callback().Create()
+	refused := 0
+	if err := creates.Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+		rows, ok := tx.Statement.Dest.(*[]models.TagBinding)
+		if ok && len(*rows) == 1 && (*rows)[0].Value == refusedValue {
+			// Run the fault on the transaction that already wrote the project and cleared its tags.
+			refused++
+			_ = tx.AddError(tx.Session(&gorm.Session{NewDB: true}).Exec("SELECT 1 / 0").Error)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := creates.Remove(hook); err != nil {
+			t.Error(err)
+		}
+	})
+
 	collection := "/organizations/" + f.org.Name + "/projects"
 	call := func(method, path, attributes, value string, want int) []byte {
 		t.Helper()
+		priorRefusals := refused
 		body := `{"data":{"type":"projects","attributes":` + attributes + `,"relationships":{"tag-bindings":{"data":[{"type":"tag-bindings","attributes":{"key":"env","value":"` + value + `"}}]}}}}`
 		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/vnd.api+json")
@@ -83,11 +104,13 @@ func TestProjectWriteFailsWithItsTagBindings(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("%s %s: got %d %s, want %d", method, path, rec.Code, rec.Body.String(), want)
 		}
+		if value == refusedValue && refused != priorRefusals+1 {
+			t.Errorf("%s %s: request did not reach the failing tag insert exactly once", method, path)
+		}
 		return rec.Body.Bytes()
 	}
-	const unstorable = `\u0000`
 
-	call(http.MethodPost, collection, `{"name":"refused"}`, unstorable, http.StatusInternalServerError)
+	call(http.MethodPost, collection, `{"name":"refused"}`, refusedValue, http.StatusInternalServerError)
 	var left int64
 	if err := f.db.Model(&models.Project{}).Where("organization_id = ? AND name = ?", f.org.ID, "refused").Count(&left).Error; err != nil || left != 0 {
 		t.Errorf("a create that failed left %d project(s) (%v)", left, err)
@@ -98,7 +121,7 @@ func TestProjectWriteFailsWithItsTagBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{collection + "/stored", "/projects/" + created.Data.ID} {
-		call(http.MethodPatch, path, `{"description":"half stored"}`, unstorable, http.StatusInternalServerError)
+		call(http.MethodPatch, path, `{"description":"half stored"}`, refusedValue, http.StatusInternalServerError)
 		var project models.Project
 		if err := f.db.Take(&project, "id = ?", created.Data.ID).Error; err != nil {
 			t.Fatal(err)

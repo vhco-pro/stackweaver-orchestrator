@@ -10,12 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 )
 
 // A preparation and its log are read with the permission for the plan log of the run's workspace, and a
@@ -102,6 +104,70 @@ func TestPreparationRead(t *testing.T) {
 	rest := wsAuthzRecord(t, f, http.MethodGet, "/preparations/"+prep.ID+"/output?offset=6&limit=7", "", f.owner.ID)
 	if rest.Body.String() != "attempt" {
 		t.Errorf("a part of the output = %q", rest.Body.String())
+	}
+
+	reader := &models.User{ID: uuid.New(), ZitadelSubject: "prep-" + f.workspaceID, Email: "prep-" + f.workspaceID + "@test.local"}
+	team := &models.Team{ID: uuid.New(), OrganizationID: f.org.ID, Name: "preparation-readers"}
+	access := &models.TeamWorkspaceAccess{TeamID: team.ID, WorkspaceID: f.workspaceID, Access: new("custom"), Runs: new("read"), StateVersions: new("read-outputs")}
+	for _, row := range []any{
+		reader, team,
+		&models.OrganizationMember{OrganizationID: f.org.ID, UserID: reader.ID},
+		&models.TeamMember{TeamID: team.ID, UserID: reader.ID},
+		access,
+	} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("creating %T: %v", row, err)
+		}
+		t.Cleanup(func() {
+			if err := f.db.Delete(row).Error; err != nil {
+				t.Errorf("deleting %T: %v", row, err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name, protected, stateVersions string
+		withheld                       bool
+		wantError, wantOutput          string
+	}{
+		{"run reader without full state", "true", "read-outputs", true, runtask.PrivateDiagnosticsNotice, ""},
+		{"run reader with full state", "true", "read", false, prep.ErrorMessage, "attempt"},
+		{"protected delivery off", "false", "read-outputs", false, prep.ErrorMessage, "attempt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", tc.protected)
+			if err := f.db.Model(access).UpdateColumn("state_versions", tc.stateVersions).Error; err != nil {
+				t.Fatal(err)
+			}
+			path := "/preparations/" + prep.ID
+			rec := wsAuthzRecord(t, f, http.MethodGet, path, "", reader.ID)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("preparation = %d %s", rec.Code, rec.Body.String())
+			}
+			var metadata struct {
+				Data struct {
+					Attributes struct {
+						ErrorMessage   string `json:"error-message"`
+						OutputWithheld bool   `json:"output-withheld"`
+					}
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if got := metadata.Data.Attributes; got.ErrorMessage != tc.wantError || got.OutputWithheld != tc.withheld {
+				t.Errorf("preparation error = %q, output withheld = %t, want %q and %t", got.ErrorMessage, got.OutputWithheld, tc.wantError, tc.withheld)
+			}
+			if tc.protected == "true" && rec.Header().Get("Cache-Control") != "private, no-store" {
+				t.Errorf("preparation Cache-Control = %q, want private, no-store", rec.Header().Get("Cache-Control"))
+			}
+			rec = wsAuthzRecord(t, f, http.MethodGet, path+"/output?offset=6&limit=7", "", reader.ID)
+			if rec.Code != http.StatusOK || rec.Body.String() != tc.wantOutput {
+				t.Errorf("preparation output = %d %q, want 200 %q", rec.Code, rec.Body.String(), tc.wantOutput)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("preparation output Cache-Control = %q, want private, no-store", got)
+			}
+		})
 	}
 
 	for _, path := range []string{"/preparations/" + prep.ID, "/preparations/" + prep.ID + "/output"} {

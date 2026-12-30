@@ -45,6 +45,10 @@ func TestGetApplyServesNoProgressBeforeTheClaim(t *testing.T) {
 				{Address: "terraform_data.a", Status: "completed", Action: "create"},
 				{Address: "terraform_data.b", Status: "failed", Action: "create", ErrorMessage: "boom"},
 			}, Summary: models.PhaseSummary{Additions: 1, Failed: 1}}
+			if protected {
+				index := 0
+				lost.Resources[0].ResourceIndex = &index
+			}
 			phaseStates := repository.NewRunPhaseStateRepository(f.db)
 			if err := phaseStates.Upsert(lost); err != nil {
 				t.Fatal(err)
@@ -87,8 +91,15 @@ func TestGetApplyServesNoProgressBeforeTheClaim(t *testing.T) {
 			if err := f.db.Model(&models.Run{}).Where("id = ?", f.runID).Update("dispatched_at", time.Now().UTC()).Error; err != nil {
 				t.Fatal(err)
 			}
-			if got := applyResources(); len(got) != 2 {
+			got := applyResources()
+			if len(got) != 2 {
 				t.Fatalf("after the claim GET apply served %d resources, want 2: %+v", len(got), got)
+			}
+			if protected && (got[0].ResourceIndex == nil || *got[0].ResourceIndex != 0) {
+				t.Fatal("GET apply did not return the stored plan index of zero")
+			}
+			if got[1].ResourceIndex != nil {
+				t.Fatal("GET apply returned an index for progress stored without one")
 			}
 		})
 	}
