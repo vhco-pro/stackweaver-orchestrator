@@ -34,11 +34,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// SetupRoutes builds the API's router. probe is the database connection /readyz pings, which nothing
-// else gets; nil makes readiness fail. redisQueue is the client the API's Redis startup wait
-// verified, which serves the terraform login exchange; nil registers no exchange route. redisConfig
-// is the configuration the API prepared at startup, from which the other Redis consumers build their
-// clients.
+// SetupRoutes builds the API's router. probe serves readiness and redisQueue is shared by
+// Terraform CLI login and the v2 Redis consumers.
 func SetupRoutes(
 	db *gorm.DB,
 	probe health.Pinger,
@@ -90,6 +87,7 @@ func SetupRoutes(
 		v2routes.WithProfileService(profileService),
 		v2routes.WithRedisConfig(redisConfig),
 		v2routes.WithEncryptionSigningKeys(signingKeys),
+		v2routes.WithRedisClient(redisQueue),
 	}, v2opts...)...)
 
 	// Settings endpoints (v2). This is the signed-in person's own account: every handler below
@@ -137,14 +135,9 @@ func SetupRoutes(
 	return r, ansibleServices
 }
 
-// setupOAuthLoginRoutes wires the Terraform CLI login.v1 endpoints on redisQueue, the client the
-// API's Redis startup wait verified, which holds the short-lived one-time authorization codes. With
-// no client the feature is disabled (discovery still advertises login.v1, but no exchange endpoint
-// is registered) rather than blocking startup - mirroring how log streaming degrades. A client that
-// later loses its connection reconnects. A code is signed with the installation's active key.
+// setupOAuthLoginRoutes registers the Terraform CLI login endpoints on the shared Redis client.
 func setupOAuthLoginRoutes(r *gin.Engine, redisQueue *queue.RedisQueue, authService *auth.Service, apiKeyService *apikey.Service, encryptionKey string, signingKeys crypto.SigningKeys) {
 	if redisQueue == nil {
-		logger.Warn("Redis was not reachable at startup: terraform login (login.v1) is disabled until the API restarts")
 		return
 	}
 

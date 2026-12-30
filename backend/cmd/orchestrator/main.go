@@ -30,7 +30,6 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/encryptionkey"
 	"github.com/michielvha/stackweaver/core/services/lanes"
-	"github.com/michielvha/stackweaver/core/services/notification"
 	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
@@ -253,7 +252,7 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	if err := vcsRegistry.ConfigureGit(repository.NewGitRemoteRepository(db, keyring), vcsObserver); err != nil {
 		logger.Fatalf("Configuring Generic Git: %v", err)
 	}
-	notificationSvc := notification.NewService(repository.NewNotificationConfigurationRepository(db), keyring, os.Getenv("STACKWEAVER_APP_URL"))
+	notificationSvc := newNotificationService(db, keyring, redisQueue)
 
 	// change_request:created delivery (tfe_team_notification_configuration). The audience is every team
 	// that can reach the change request's workspace, which is an rbac question (a union of direct,

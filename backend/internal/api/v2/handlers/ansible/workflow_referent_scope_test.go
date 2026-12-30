@@ -274,6 +274,8 @@ func (f *referentScopeFixture) send(t *testing.T, w referentWrite, relationship,
 func TestWorkflowReferents_AnotherOrganizationReadsAsNotFound(t *testing.T) {
 	f := setupReferentScope(t)
 	workflow, node, edge := f.writes()
+	nodeWithTemplate := node
+	nodeWithTemplate.relationships = map[string]string{"job-template": f.template}
 	edge.relationships = map[string]string{"source-node": f.nodeA, "target-node": f.nodeB}
 
 	cases := []struct {
@@ -286,8 +288,8 @@ func TestWorkflowReferents_AnotherOrganizationReadsAsNotFound(t *testing.T) {
 		{"a workflow naming an inventory of another organization", workflow, "inventory", f.otherInventory, "inventory not found"},
 		{"a workflow naming a project of another organization", workflow, "project", f.otherProject, "project not found"},
 		{"a node naming a job template of another organization", node, "job-template", f.otherTemplate, "job template not found"},
-		{"a node naming an inventory of another organization", node, "inventory", f.otherInventory, "inventory not found"},
-		{"a node naming a credential of another organization", node, "credential", f.otherCred, "credential not found"},
+		{"a node naming an inventory of another organization", nodeWithTemplate, "inventory", f.otherInventory, "inventory not found"},
+		{"a node naming a credential of another organization", nodeWithTemplate, "credential", f.otherCred, "credential not found"},
 		{"an edge from a node of another organization", edge, "source-node", f.otherNode, "source node not found"},
 		{"an edge to a node of another organization", edge, "target-node", f.otherNode, "target node not found"},
 		// The two ends of an edge belong to the workflow in the URL, not merely to its organization.
@@ -417,10 +419,10 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 		return storedAsSentCall(t, f.router, http.MethodPost, edge.path, f.admin,
 			workflowDocument(t, edge.resourceType, attrs, relationships))
 	}
-	postNode := func(t *testing.T, attrs map[string]any) (int, []byte) {
+	postNode := func(t *testing.T, attrs map[string]any, relationships map[string]string) (int, []byte) {
 		t.Helper()
 		return storedAsSentCall(t, f.router, http.MethodPost, node.path, f.admin,
-			workflowDocument(t, node.resourceType, attrs, nil))
+			workflowDocument(t, node.resourceType, attrs, relationships))
 	}
 	edgesBefore, nodesBefore := edge.rows(t), node.rows(t)
 
@@ -450,7 +452,7 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 	const nodeTypeDetail = "node-type must be one of job_template, inventory_sync, approval"
 	for name, nodeType := range map[string]any{"an unknown node type": "banana", "a node type in another case": "Approval", "a node type of spaces": "  "} {
 		t.Run("a node with "+name, func(t *testing.T) {
-			code, body := postNode(t, map[string]any{"node-type": nodeType, "identifier": "step-" + uuid.NewString()[:8]})
+			code, body := postNode(t, map[string]any{"node-type": nodeType, "identifier": "step-" + uuid.NewString()[:8]}, nil)
 			assertBadRequest(t, code, body, nodeTypeDetail)
 		})
 	}
@@ -485,14 +487,18 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 	// inventory_sync is accepted too, but only with the source it syncs (#1057): an inventory sync
 	// node without one was stored here once and failed when its workflow reached it.
 	// TestWorkflowNodeSource_CreateReadAndUpdate creates one with its source.
-	for _, nodeType := range []models.WorkflowNodeType{
-		models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeApproval,
+	for _, tc := range []struct {
+		nodeType      models.WorkflowNodeType
+		relationships map[string]string
+	}{
+		{models.WorkflowNodeTypeJobTemplate, map[string]string{"job-template": f.template}},
+		{models.WorkflowNodeTypeApproval, nil},
 	} {
-		t.Run("a node of type "+string(nodeType), func(t *testing.T) {
-			code, body := postNode(t, map[string]any{"node-type": string(nodeType), "identifier": "step-" + uuid.NewString()[:8]})
+		t.Run("a node of type "+string(tc.nodeType), func(t *testing.T) {
+			code, body := postNode(t, map[string]any{"node-type": string(tc.nodeType), "identifier": "step-" + uuid.NewString()[:8]}, tc.relationships)
 			created := createdResource(t, code, body)
-			if got := created.Attributes["node-type"]; got != string(nodeType) {
-				t.Errorf("node-type = %v, want %s", got, nodeType)
+			if got := created.Attributes["node-type"]; got != string(tc.nodeType) {
+				t.Errorf("node-type = %v, want %s", got, tc.nodeType)
 			}
 		})
 	}

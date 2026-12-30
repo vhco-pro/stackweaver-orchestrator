@@ -6,6 +6,7 @@ package terraform
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // Required by the state upload contract.
 	"crypto/sha256"
 	"encoding/base64"
@@ -57,7 +58,7 @@ func TestSingleSensitiveOutputRefusesUnreadableValue(t *testing.T) {
 }
 
 func TestOutputsRead(t *testing.T) {
-	for _, mode := range []string{"missing", "capacity", "query", "success", "workspace-first", "restricted", "poll", "wrong key"} {
+	for _, mode := range []string{"missing", "capacity", "query", "success", "workspace-first", "restricted", "poll", "wrong key", "concurrent outputs", "concurrent plain"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setupStateVersionContract(t)
 			db := f.db
@@ -152,6 +153,10 @@ func TestOutputsRead(t *testing.T) {
 				want = http.StatusOK
 			}
 			base := "/workspaces/" + f.workspace.ID
+			if mode == "concurrent outputs" || mode == "concurrent plain" {
+				checkConcurrentWorkspaceRead(t, f, svc, v.ID, base, mode == "concurrent outputs")
+				return
+			}
 			version := "/state-versions/" + v.ID
 			paths := []string{version, version + "/outputs", base + "/current-state-version-outputs", "/runs/" + f.runID + "/outputs", base + "?include=outputs"}
 			attempted := false
@@ -232,6 +237,10 @@ func TestOutputsRead(t *testing.T) {
 				}
 				paths = paths[1:]
 			}
+			if mode == "success" || mode == "restricted" {
+				// The workspace response must include outputs first materialized by that read.
+				paths = append([]string{base + "?include=outputs"}, paths[:len(paths)-1]...)
+			}
 			for _, path := range paths {
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 				req.Header.Set("X-Test-User", reader.String())
@@ -285,6 +294,66 @@ func TestOutputsRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkConcurrentWorkspaceRead(t *testing.T, f *stateVersionFixture, svc *state.Service, versionID, path string, includeOutputs bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	writer := f.db.WithContext(ctx).Begin()
+	if writer.Error != nil {
+		t.Fatal(writer.Error)
+	}
+	defer writer.Rollback()
+	if err := svc.EnsureProcessedWithDB(ctx, writer, versionID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The writer holds the workspace lock. Commit after the reader sees the old version
+	// and tries to lock the workspace to process it.
+	locking := make(chan struct{}, 1)
+	if err := f.db.Callback().Query().Before("gorm:query").Register("observe-workspace-lock", func(tx *gorm.DB) {
+		if tx.Statement.Table == "workspaces" && tx.Statement.Clauses["FOR"].Expression == (clause.Locking{Strength: "NO KEY UPDATE"}) {
+			select {
+			case locking <- struct{}{}:
+			default:
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if includeOutputs {
+		path += "?include=outputs"
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.router.ServeHTTP(rec, req)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	select {
+	case <-locking:
+	case <-done:
+		t.Fatalf("read returned before locking the workspace: %d %s", rec.Code, rec.Body.String())
+	case <-ctx.Done():
+		t.Fatal("waiting for the workspace read to reach the lock:", ctx.Err())
+	}
+	if err := writer.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"resource-count":1`) {
+		t.Fatalf("want 200 with resource-count 1, got %d %s", rec.Code, rec.Body.String())
+	}
+	if includeOutputs && !strings.Contains(rec.Body.String(), `"name":"secret"`) {
+		t.Fatalf("response is missing the projected output: %s", rec.Body.String())
 	}
 }
 

@@ -1171,3 +1171,58 @@ func TestJobTokenIdentity_PlacementReportsKeepTheDecision(t *testing.T) {
 		t.Errorf("placement reports changed the decision: %s, was %s", after, before)
 	}
 }
+
+func TestJobTokenIdentity_ReattachmentRefusalSettlesOnlyStoppedCurrentClaim(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	f.kubernetesRunners(t)
+	f.selectOnProject(t, f.binding(t, f.poolA, "files").ID)
+	_, item := f.fileSyncClaimed(t)
+	attempt := f.reload(t, item.ID).Attempt
+	f.selectOnProject(t, f.otherPoolBinding(t).ID)
+
+	path := "/api/v2/runner/jobs/" + item.ID + "/token"
+	request := map[string]any{"attempt": attempt, "placed": true}
+	ask := func(key string, status int, code string) {
+		t.Helper()
+		rec := runnerDo(t, f.r, key, http.MethodPost, path, request)
+		if got := errorCode(t, rec.Body.Bytes()); rec.Code != status || got != code {
+			t.Errorf("%s reattachment = %d %q, want %d %q: %s", key, rec.Code, got, status, code, rec.Body.String())
+		}
+	}
+	ask("a1", http.StatusConflict, "job-token-refused")
+	request["stopped"] = true
+	request["attempt"] = attempt + 1
+	ask("a1", http.StatusConflict, "job-claim-stale")
+	request["attempt"] = attempt
+	ask("a2", http.StatusForbidden, "job-claim-stale")
+	ask("a3", http.StatusForbidden, "")
+	ask("b1", http.StatusForbidden, "")
+	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusRunning {
+		t.Fatalf("refusal or foreign stop changed the claim: %s", got.Status)
+	}
+
+	ask("a1", http.StatusForbidden, "job-terminal")
+	ask("a1", http.StatusForbidden, "job-terminal")
+	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed || got.Attempt != attempt || !strings.Contains(got.ErrorMessage, "binding") {
+		t.Errorf("stopped claim = status %s, attempt %d, error %q", got.Status, got.Attempt, got.ErrorMessage)
+	}
+	if n := f.jobTokenRows(t, models.JobTypeWorkItem, item.ID); n != 0 {
+		t.Errorf("settling the refusal minted %d tokens", n)
+	}
+
+	now := time.Now()
+	if err := f.db.Model(&models.WorkItem{}).Where("id = ?", item.ID).Updates(map[string]any{
+		"status": models.WorkItemStatusPending, "runner_id": nil, "queued_at": now, "claim_recovery": false,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	start := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/start",
+		runnercontract.JobStartRequest{RunnerID: f.keyRunner("a1")})
+	if start.Code != http.StatusOK {
+		t.Fatalf("claiming the next attempt: %d %s", start.Code, start.Body.String())
+	}
+	ask("a1", http.StatusConflict, "job-claim-stale")
+	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusRunning || got.Attempt != attempt+1 {
+		t.Errorf("a late stop report affected attempt %d with status %s", got.Attempt, got.Status)
+	}
+}

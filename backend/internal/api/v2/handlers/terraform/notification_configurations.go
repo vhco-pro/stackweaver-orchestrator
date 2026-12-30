@@ -291,7 +291,20 @@ func (h *NotificationConfigurationHandlerV2) buildFromRequest(c *gin.Context) (*
 	return nc, true
 }
 
+func validateRunEmailRecipients(c *gin.Context, nc *models.NotificationConfiguration) bool {
+	if nc.Destination == models.NotificationDestinationEmail && nc.TeamID == nil {
+		if _, err := notification.RunEmailRecipients(nc.EmailAddresses); err != nil {
+			ncError(c, http.StatusUnprocessableEntity, "Invalid Attribute", err.Error())
+			return false
+		}
+	}
+	return true
+}
+
 func (h *NotificationConfigurationHandlerV2) createAndRespond(c *gin.Context, nc *models.NotificationConfiguration) {
+	if !validateRunEmailRecipients(c, nc) {
+		return
+	}
 	if err := h.repo.Create(nc); err != nil {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create notification configuration")
 		return
@@ -538,6 +551,9 @@ func (h *NotificationConfigurationHandlerV2) Update(c *gin.Context) {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to prepare notification configuration")
 		return
 	}
+	if !validateRunEmailRecipients(c, nc) {
+		return
+	}
 	if err := h.repo.Update(&loaded, nc, h.cryptoService); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
@@ -583,12 +599,14 @@ func (h *NotificationConfigurationHandlerV2) Verify(c *gin.Context) {
 			rc.WorkspaceID = ws.ID
 			rc.WorkspaceName = ws.Name
 			rc.Organization = ws.Project.Organization.Name
+			rc.OrganizationID = ws.Project.OrganizationID
 		}
 	case nc.ProjectID != nil:
 		if p, err := h.projectRepo.GetByID(*nc.ProjectID); err == nil {
 			rc.ProjectID = p.ID
 			rc.WorkspaceName = p.Name
-			rc.Organization = p.Organization.Name // "" if not preloaded
+			rc.Organization = p.Organization.Name
+			rc.OrganizationID = p.OrganizationID
 		}
 	case nc.TeamID != nil:
 		// A team config has no workspace of its own; the notifier turns this into a synthetic
@@ -601,6 +619,10 @@ func (h *NotificationConfigurationHandlerV2) Verify(c *gin.Context) {
 		}
 	}
 	if err := h.notifier.Verify(c.Request.Context(), nc, rc); err != nil {
+		if errors.Is(err, notification.ErrRunEmailBudgetExhausted) {
+			ncError(c, http.StatusTooManyRequests, "Too Many Requests", err.Error())
+			return
+		}
 		ncError(c, http.StatusBadGateway, "Delivery Failed", err.Error())
 		return
 	}

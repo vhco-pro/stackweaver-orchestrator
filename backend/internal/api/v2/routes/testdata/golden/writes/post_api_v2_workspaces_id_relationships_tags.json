@@ -1,0 +1,47 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/relationships/tags",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "name": "app"
+          },
+          "type": "tags"
+        }
+      ]
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "schema_source": "type",
+    "bound_type": "terraform.WorkspaceTagsRequest"
+  },
+  "status": 204
+}

@@ -50,9 +50,26 @@ type workspacePermissionResolver struct {
 // and terraform-version rendered as the stored setting or inherited version.
 func (h *WorkspaceHandlerV2) workspaceResponse(c *gin.Context, ws *models.Workspace) *WorkspaceResource {
 	res := formatWorkspaceResponse(ws, h.vcsConnectionRepo)
+	if h.db != nil {
+		tagRepo := repository.NewTagBindingRepository(h.db).WithContext(c.Request.Context())
+		if own, err := tagRepo.ListByWorkspaceInProject(ws); err == nil {
+			res.Attributes.TagNames = workspaceTagNames(ws, own)
+		} else {
+			logger.Errorf("Reading workspace tag names: %v", err)
+		}
+	}
 	res.Attributes.TerraformVersion = h.versionRenderer().version(ws)
 	h.permissionResolver(c).apply(res, ws)
 	return res
+}
+
+func workspaceTagNames(ws *models.Workspace, own []models.TagBinding) []string {
+	tags := repository.WorkspaceTags(ws, own)
+	names := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		names = append(names, tag.Key)
+	}
+	return names
 }
 
 // workspaceVersionRenderer returns the workspace's own version setting verbatim.

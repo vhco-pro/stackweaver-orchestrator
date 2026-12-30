@@ -13,8 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Every route that takes tag bindings refuses a tag that does not fit with 422 and stores nothing.
-func TestTagBindingsThatAreTooLong(t *testing.T) {
+// Every binding write rejects invalid tags with a pointer and stores nothing.
+func TestTagBindingValidation(t *testing.T) {
+	t.Setenv("STORAGE_BACKEND", "disabled")
 	f := setupVCSInstallAuthzWithGitHub(t, nil)
 	db := f.h.db
 	// The harness migrates tables only. A move needs the trigger that keeps a workspace's organization.
@@ -47,6 +48,8 @@ func TestTagBindingsThatAreTooLong(t *testing.T) {
 		{"create project", http.MethodPost, org + "/projects", document("projects", `"name":"new"`, "")},
 		{"update project by name", http.MethodPatch, org + "/projects/tagged", document("projects", "", "")},
 		{"update project by ID", http.MethodPatch, projectPath, document("projects", "", "")},
+		{"project relationship add", http.MethodPost, projectPath + "/relationships/tag-bindings", `{"data":[TAG]}`},
+		{"project relationship replace", http.MethodPatch, projectPath + "/relationships/tag-bindings", `{"data":[TAG]}`},
 		{"project tag bindings", http.MethodPatch, projectPath + "/tag-bindings", `{"data":[TAG]}`},
 		{"create workspace", http.MethodPost, org + "/workspaces", document("workspaces", `"name":"new"`, "")},
 		{"update workspace by name", http.MethodPatch, org + "/workspaces/tagged", document("workspaces", "", "")},
@@ -64,13 +67,23 @@ func TestTagBindingsThatAreTooLong(t *testing.T) {
 	before := tags()
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
-			for detail, refused := range map[string]string{
-				"A tag key can have at most 255 characters.":                tag(strings.Repeat("k", 256), "v"),
-				`The value of tag \"env\" can have at most 255 characters.`: tag("env", strings.Repeat("v", 256)),
+			pointer := "/data"
+			if strings.Contains(route.body, "relationships") {
+				pointer = "/data/relationships/tag-bindings"
+			}
+			for _, invalid := range []struct{ name, detail, body string }{
+				{"key length", "A tag key can have at most 255 characters.", tag(strings.Repeat("k", 256), "v")},
+				{"value length", `The value of tag \"env\" can have at most 255 characters.`, tag("env", strings.Repeat("v", 256))},
+				{"blank key", "Each tag must have a key.", tag("  ", "v")},
+				{"null in key", "A tag key or value cannot contain a null character.", tag(`env\u0000`, "v")},
+				{"null in value", "A tag key or value cannot contain a null character.", tag("env", `v\u0000`)},
 			} {
-				rec := f.doBody(t, route.method, route.path, f.manager, strings.Replace(route.body, "TAG", refused, 1))
-				require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-				require.Contains(t, rec.Body.String(), detail)
+				t.Run(invalid.name, func(t *testing.T) {
+					rec := f.doBody(t, route.method, route.path, f.manager, strings.Replace(route.body, "TAG", invalid.body, 1))
+					require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+					require.Contains(t, rec.Body.String(), invalid.detail)
+					require.Contains(t, rec.Body.String(), `"pointer":"`+pointer+`"`)
+				})
 			}
 		})
 	}

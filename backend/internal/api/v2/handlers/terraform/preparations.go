@@ -24,18 +24,19 @@ type preparationUnit struct {
 }
 
 type preparationAttributes struct {
-	Tool         string            `json:"tool"`
-	Language     string            `json:"language"`
-	Command      string            `json:"command"`
-	Directory    string            `json:"directory"`
-	Image        string            `json:"image"`
-	ImageDigest  string            `json:"image-digest"`
-	Status       string            `json:"status"`
-	ErrorMessage string            `json:"error-message"`
-	Units        []preparationUnit `json:"units"`
-	CreatedAt    string            `json:"created-at"`
-	StartedAt    *string           `json:"started-at"`
-	FinishedAt   *string           `json:"finished-at"`
+	Tool           string            `json:"tool"`
+	Language       string            `json:"language"`
+	Command        string            `json:"command"`
+	Directory      string            `json:"directory"`
+	Image          string            `json:"image"`
+	ImageDigest    string            `json:"image-digest"`
+	Status         string            `json:"status"`
+	ErrorMessage   string            `json:"error-message"`
+	OutputWithheld bool              `json:"output-withheld,omitempty"`
+	Units          []preparationUnit `json:"units"`
+	CreatedAt      string            `json:"created-at"`
+	StartedAt      *string           `json:"started-at"`
+	FinishedAt     *string           `json:"finished-at"`
 }
 
 type preparationRelationships struct {
@@ -47,35 +48,38 @@ func (h *RunHandlerV2) SetPreparations(preparations *repository.PreparationRepos
 	h.preparations = preparations
 }
 
-// authorizePreparation answers for a caller who may not read the plan log of the workspace of the run
-// that asked for the preparation.
-func (h *RunHandlerV2) authorizePreparation(c *gin.Context) (*models.Preparation, *models.Run, bool) {
+// authorizePreparation checks run read access and whether its diagnostics must be withheld.
+func (h *RunHandlerV2) authorizePreparation(c *gin.Context) (p *models.Preparation, run *models.Run, outputWithheld, ok bool) {
 	p, err := h.preparations.Get(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, preparationNotFound)
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to read the preparation")
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	runID, found, err := h.preparations.RunOf(c.Request.Context(), p)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to read the preparation")
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	if !found {
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, preparationNotFound)
-		return nil, nil, false
+		return nil, nil, false, false
 	}
-	run, ok := h.authorizeRunUsing(c, runID, "read", preparationNotFound, h.runRepo.WithContext(c.Request.Context()).GetLiveRunWithoutPlan)
-	return p, run, ok
+	run, ok = h.authorizeRunUsing(c, runID, "read", preparationNotFound, h.runRepo.WithContext(c.Request.Context()).GetLiveRunWithoutPlan)
+	if !ok {
+		return nil, nil, false, false
+	}
+	outputWithheld = ProtectedPlanDeliveryEnabled() && !h.canReadRunOutput(c, run)
+	return p, run, outputWithheld, true
 }
 
 // GetPreparation returns one preparation.
 // GET /api/v2/preparations/:id
 func (h *RunHandlerV2) GetPreparation(c *gin.Context) {
-	p, run, ok := h.authorizePreparation(c)
+	p, run, outputWithheld, ok := h.authorizePreparation(c)
 	if !ok {
 		return
 	}
@@ -83,11 +87,16 @@ func (h *RunHandlerV2) GetPreparation(c *gin.Context) {
 	for _, u := range p.Units {
 		units = append(units, preparationUnit{Name: u.Name, Directory: u.Directory, DependsOn: append([]string{}, u.DependsOn...), WorkspaceName: u.WorkspaceName})
 	}
+	errorMessage := p.ErrorMessage
+	if outputWithheld {
+		WithholdWorkItemDiagnostics(nil, &errorMessage)
+	}
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[preparationAttributes]{
 		ID: p.ID, Type: "preparations",
 		Attributes: preparationAttributes{
 			Tool: p.Tool, Language: p.Language, Command: p.Command, Directory: p.Directory,
-			Image: p.Image, ImageDigest: p.ImageDigest, Status: p.Status, ErrorMessage: p.ErrorMessage, Units: units,
+			Image: p.Image, ImageDigest: p.ImageDigest, Status: p.Status, Units: units,
+			ErrorMessage: errorMessage, OutputWithheld: outputWithheld,
 			CreatedAt: jsonapi.FormatTime(p.CreatedAt), StartedAt: jsonapi.FormatTimePtr(p.StartedAt),
 			FinishedAt: jsonapi.FormatTimePtr(p.FinishedAt),
 		},
@@ -99,8 +108,12 @@ func (h *RunHandlerV2) GetPreparation(c *gin.Context) {
 // the plan log is read.
 // GET /api/v2/preparations/:id/output
 func (h *RunHandlerV2) GetPreparationOutput(c *gin.Context) {
-	p, _, ok := h.authorizePreparation(c)
+	p, _, outputWithheld, ok := h.authorizePreparation(c)
 	if !ok {
+		return
+	}
+	if outputWithheld {
+		c.Data(http.StatusOK, "text/plain; charset=utf-8", nil)
 		return
 	}
 	output, err := h.preparations.Output(c.Request.Context(), p.ID)

@@ -482,3 +482,31 @@ func TestPreparationFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparationReattachmentAfterUploadKeepsTheResult(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	r := f.claimedPreparation(t)
+	archive := preparedArchive(t, "main.ts", "cdktf.out/stacks/network/cdk.tf.json", "./cdktf.out/stacks/app/cdk.tf.json")
+	if rec := f.uploadPrepared(t, r.item.ID, archive, encodedUnits(t, networkUnits)); rec.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
+	}
+	item := f.reload(t, r.item.ID)
+	path := "/api/v2/runner/jobs/" + item.ID + "/token"
+	request := runnercontract.JobTokenRequest{Attempt: item.Attempt, Placed: true}
+	rec := runnerDo(t, f.r, "a2", http.MethodPost, path, request)
+	if code := errorCode(t, rec.Body.Bytes()); rec.Code != http.StatusConflict || code != runnercontract.ErrorCodeJobTokenRefused {
+		t.Errorf("before stop = %d %q, want 409 job-token-refused", rec.Code, code)
+	}
+	request.Stopped = true
+	rec = runnerDo(t, f.r, "a2", http.MethodPost, path, request)
+	if code := errorCode(t, rec.Body.Bytes()); rec.Code != http.StatusForbidden || code != runnercontract.ErrorCodeJobTerminal {
+		t.Errorf("after stop = %d %q, want 403 job-terminal", rec.Code, code)
+	}
+	if item := f.reload(t, item.ID); !item.Finished() {
+		t.Errorf("stopped work item is still %s", item.Status)
+	}
+	const want = `run pending "", version uploaded "", preparation completed ""`
+	if got := f.preparationState(t, r); got != want {
+		t.Errorf("after stop got %s, want %s", got, want)
+	}
+}

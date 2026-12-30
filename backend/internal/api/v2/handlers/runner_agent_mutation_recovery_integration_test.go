@@ -123,3 +123,33 @@ func TestRunnerMutationRecovery_OriginalLauncherReattachesAndRecordsIsolation(t 
 		t.Fatalf("runtime settlement did not record a failed run: %s, %v", current.Status, err)
 	}
 }
+
+func TestRunnerMutationRecovery_ClassifiesSupersededAttemptWithoutHold(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	router, _ := f.jobDataRouterWithMutationAuthority(t, nil)
+	run := f.seedRun(t, f.runnerA1)
+	if err := f.db.Model(run).Updates(map[string]any{
+		"status": models.RunStatusApplying, "attempt": 2, "phase_attempt": 2,
+		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v2/runner/jobs/" + run.ID + "/reattach"
+	for _, tc := range []struct {
+		key     string
+		attempt int
+		status  int
+		code    string
+	}{
+		{"a1", 1, http.StatusConflict, runnercontract.ErrorCodeJobClaimStale},
+		{"a1", 2, http.StatusNotFound, runnercontract.ErrorCodeNoGuardedMutation},
+		{"a1", 3, http.StatusConflict, runnercontract.ErrorCodeMutationRecovery},
+		{"a2", 1, http.StatusForbidden, ""},
+		{"b1", 1, http.StatusForbidden, ""},
+	} {
+		rec := runnerDo(t, router, tc.key, http.MethodPost, path, runnercontract.MutationPlacement{Attempt: tc.attempt})
+		if code := errorCode(t, rec.Body.Bytes()); rec.Code != tc.status || code != tc.code {
+			t.Errorf("%s reattaching attempt %d = %d %q, want %d %q", tc.key, tc.attempt, rec.Code, code, tc.status, tc.code)
+		}
+	}
+}

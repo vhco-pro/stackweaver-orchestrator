@@ -3,7 +3,12 @@
 package terraform
 
 import (
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
@@ -232,6 +237,60 @@ func tagBindingID(b *models.TagBinding) string {
 	return b.Key
 }
 
+// WorkspaceTagsRequest accepts flat tag names or resource IDs from go-tfe.
+type WorkspaceTagsRequest struct {
+	Data []struct {
+		ID         string `json:"id,omitempty"`
+		Type       string `json:"type"`
+		Attributes struct {
+			Name string `json:"name"`
+		} `json:"attributes,omitempty"`
+	} `json:"data"`
+}
+
+// Names reads and validates the flat tag names in a create or add request.
+func (r *WorkspaceTagsRequest) Names(c *gin.Context, pointer string) ([]string, bool) {
+	if r == nil {
+		return nil, true
+	}
+	if r.Data == nil {
+		jsonapi.WritePointedErrors(c, http.StatusUnprocessableEntity, "Invalid Tag", jsonapi.PointedDetail{
+			Detail: "Supply a list of tags.", Pointer: pointer,
+		})
+		return nil, false
+	}
+	names := make([]string, len(r.Data))
+	for i, tag := range r.Data {
+		names[i] = strings.TrimSpace(tag.Attributes.Name)
+	}
+	return names, !flatTagNamesRefused(c, names, pointer)
+}
+
+func flatTagNamesRefused(c *gin.Context, names []string, pointer string) bool {
+	bindings := make([]models.TagBinding, len(names))
+	for i, name := range names {
+		bindings[i].Key = name
+	}
+	return apierror.TagBindingsRefused(c, bindings, pointer)
+}
+
+// EffectiveTagBindingResource keeps the inheritance marker in both the relationship and the link
+// read by go-tfe v1.
+func EffectiveTagBindingResource(b models.TagBinding, id string) jsonapi.Resource[TagBindingAttributes] {
+	resource := jsonapi.Resource[TagBindingAttributes]{
+		Type: "effective-tag-bindings", ID: id,
+		Attributes: TagBindingAttributes{Key: b.Key, Value: b.Value},
+	}
+	if b.ProjectID != nil {
+		path := "/api/v2/projects/" + b.ProjectID.String()
+		resource.Links = map[string]string{"inherited-from": path}
+		project := jsonapi.ToOne(b.ProjectID.String(), "projects")
+		project.Links = jsonapi.RelatedLink{Related: path}
+		resource.Relationships = map[string]jsonapi.Relationship{"inherited-from": project}
+	}
+	return resource
+}
+
 // Typed run wire shapes (#760).
 
 // RunStatusTimestamps is the run's status-timestamps block: a member for each status the run has
@@ -363,13 +422,14 @@ type PlanAttributes struct {
 
 // ApplyResourceState is one applied resource in the StackWeaver apply-resources extension.
 type ApplyResourceState struct {
-	Address      string `json:"address"`
-	Status       string `json:"status"`
-	Action       string `json:"action"`
-	ResourceID   string `json:"resource_id,omitempty"`
-	CreatedAt    string `json:"created_at,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	Details      string `json:"details,omitempty"`
+	Address       string `json:"address"`
+	Status        string `json:"status"`
+	Action        string `json:"action"`
+	ResourceID    string `json:"resource_id,omitempty"`
+	CreatedAt     string `json:"created_at,omitempty"`
+	ErrorMessage  string `json:"error_message,omitempty"`
+	Details       string `json:"details,omitempty"`
+	ResourceIndex *int   `json:"resource_index,omitempty"`
 }
 
 // ApplyAttributes is the TFE applies attribute block plus the apply-resources extension.

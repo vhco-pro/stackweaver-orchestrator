@@ -368,6 +368,11 @@ func TestWorkflowNodeCreate_RefusesWhatItCannotStore(t *testing.T) {
 		return attrs
 	}
 
+	t.Run("a job template node requires a template", func(t *testing.T) {
+		code, body := post(t, jobNode(nil), nil)
+		assertBadRequest(t, code, body, "A job_template node must name a job template")
+	})
+
 	for _, tc := range notJSONObjects {
 		t.Run("extra-vars: "+tc.name, func(t *testing.T) {
 			code, body := post(t, jobNode(map[string]any{"extra-vars": tc.value}), map[string]string{"job-template": f.templateID})

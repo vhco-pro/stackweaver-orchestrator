@@ -78,14 +78,21 @@ func (h *RunnerAgentHandler) recoverableLauncherMutation(c *gin.Context, attempt
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid run or attempt")
 		return nil, false
 	}
+	// Read the current attempt before checking for a hold. Once the run has advanced,
+	// mutation admission can no longer add a hold for the older attempt.
+	var run models.Run
+	runErr := h.db.Select("id", "workspace_id", "agent_pool_id", "runner_id", "attempt", "status").Take(&run, "id = ?", id).Error
 	hold, err := repository.NewRunRepository(h.db).MutationAttempt(c.Request.Context(), id, attempt)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		var run models.Run
-		if err := h.db.Take(&run, "id = ?", id).Error; err != nil {
-			writeMutationRecoveryStatus(c, runnercontract.MutationRecoveryStatus{}, err)
+		if runErr != nil {
+			writeMutationRecoveryStatus(c, runnercontract.MutationRecoveryStatus{}, runErr)
 			return nil, false
 		}
 		if !h.authorizeRunnerForRun(c, &run, true) {
+			return nil, false
+		}
+		if attempt < run.Attempt {
+			jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobClaimStale, "Conflict", "the expected claim has changed")
 			return nil, false
 		}
 		if run.Attempt != attempt {

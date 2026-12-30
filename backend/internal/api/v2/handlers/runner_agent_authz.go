@@ -12,6 +12,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"gorm.io/gorm"
@@ -192,6 +193,29 @@ func (h *RunnerAgentHandler) authorizeRunnerForAnsibleJobAs(c *gin.Context, job 
 // it presents must be bound to the job's organization; a customer runner never reaches a hosted
 // pool's job, nor a hosted runner a customer pool's.
 func (h *RunnerAgentHandler) authorizePool(c *gin.Context, runner *models.Runner, orgID uuid.UUID, poolID, assignee *uuid.UUID, what string) bool {
+	if !h.authorizePoolScope(c, runner, orgID, poolID, what) {
+		return false
+	}
+	if !runner.IsHosted() {
+		return true
+	}
+	if assignee == nil || *assignee != runner.ID {
+		writeRunnerForbidden(c, what+" is not reserved for this hosted launcher")
+		return false
+	}
+	if _, isJob := callingJob(c); isJob {
+		raw, _ := c.Get("api_key")
+		key, _ := raw.(*models.APIKey)
+		if key == nil || key.OrganizationID == nil || *key.OrganizationID != orgID {
+			writeRunnerForbidden(c, "this job token belongs to a different organization")
+			return false
+		}
+	}
+	return true
+}
+
+// authorizePoolScope checks the pool and organization. The caller must enforce assignment.
+func (h *RunnerAgentHandler) authorizePoolScope(c *gin.Context, runner *models.Runner, orgID uuid.UUID, poolID *uuid.UUID, what string) bool {
 	if poolID == nil {
 		writeRunnerForbidden(c, what+" is not assigned to an agent pool")
 		return false
@@ -219,18 +243,6 @@ func (h *RunnerAgentHandler) authorizePool(c *gin.Context, runner *models.Runner
 	if !pool.IsHosted() || pool.OrganizationID != orgID {
 		writeRunnerForbidden(c, what+" is not on hosted capacity")
 		return false
-	}
-	if assignee == nil || *assignee != runner.ID {
-		writeRunnerForbidden(c, what+" is not reserved for this hosted launcher")
-		return false
-	}
-	if _, isJob := callingJob(c); isJob {
-		raw, _ := c.Get("api_key")
-		key, _ := raw.(*models.APIKey)
-		if key == nil || key.OrganizationID == nil || *key.OrganizationID != orgID {
-			writeRunnerForbidden(c, "this job token belongs to a different organization")
-			return false
-		}
 	}
 	return true
 }
@@ -270,9 +282,7 @@ func authorizeJobPrincipal(c *gin.Context, p apikey.JobPrincipal, kind models.Jo
 	return true
 }
 
-// cancelMarker ends the log of a run canceled while its job ran, after whatever the interrupted
-// engine printed, so the log says how the run ended.
-const cancelMarker = "Stackweaver: the run was canceled."
+const cancelMarker = logarchive.CancelMarker
 
 // jobCancelMarker is the last event of an Ansible job canceled while it ran.
 const jobCancelMarker = "Stackweaver: the job was canceled."

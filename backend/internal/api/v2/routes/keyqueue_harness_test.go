@@ -39,18 +39,20 @@ const (
 // keyQueueFixture is the production router on a pool of apiPoolSize connections to a database of its
 // own, and a second pool through which the test holds locks and watches the API's sessions.
 type keyQueueFixture struct {
-	pool   *sql.DB  // the API's
-	db     *gorm.DB // the test's
-	router *gin.Engine
-	keys   *apikey.Service
-	org    *models.Organization
-	held   []func() // releases the locks the test holds
-	github *vcs.GitHubAppManager
-	store  storage.Client
-	open   func(size int) (*gorm.DB, *sql.DB) // a pool of its own to the fixture's database
+	api      *gorm.DB // route queries, for tests that synchronize at a specific read
+	pool     *sql.DB  // the API's
+	db       *gorm.DB // the test's
+	router   *gin.Engine
+	services *v2routes.AnsibleRouteServices
+	keys     *apikey.Service
+	org      *models.Organization
+	held     []func() // releases the locks the test holds
+	github   *vcs.GitHubAppManager
+	store    storage.Client
+	open     func(size int) (*gorm.DB, *sql.DB) // a pool of its own to the fixture's database
 }
 
-func newKeyQueueFixture(t *testing.T, queues v2routes.KeyQueues, github *vcs.GitHubAppManager) *keyQueueFixture {
+func newKeyQueueFixture(t *testing.T, queues v2routes.KeyQueues, github *vcs.GitHubAppManager, opts ...v2routes.Option) *keyQueueFixture {
 	t.Helper()
 	for _, name := range []string{"RATE_LIMIT", "AUTH_RATE_LIMIT", "WEBHOOK_RATE_LIMIT", "RUNNER_RATE_LIMIT", "JOB_RATE_LIMIT"} {
 		t.Setenv(name+"_RPS", "100000")
@@ -76,18 +78,19 @@ func newKeyQueueFixture(t *testing.T, queues v2routes.KeyQueues, github *vcs.Git
 	f.db, _ = f.open(5)
 	f.org = &models.Organization{ID: uuid.New(), Name: "keyqueue-" + uuid.NewString()[:8]}
 	f.create(t, f.org)
-	f.startAPI(queues)
+	f.startAPI(queues, opts...)
 	return f
 }
 
 // startAPI gives the fixture an API replica of its own pool and queues.
-func (f *keyQueueFixture) startAPI(queues v2routes.KeyQueues) {
+func (f *keyQueueFixture) startAPI(queues v2routes.KeyQueues, opts ...v2routes.Option) {
 	var api *gorm.DB
 	api, f.pool = f.open(apiPoolSize)
+	f.api = api
 	f.keys = apikey.NewService(repository.NewAPIKeyRepository(api), repository.NewOrganizationRepository(api), repository.NewProjectRepository(api), repository.NewTeamRepository(api))
 	authService := auth.NewService(repository.NewUserRepository(api))
 	authService.SetAPIKeyService(f.keys)
-	f.router, _ = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, nil, v2routes.WithKeyQueues(queues), v2routes.WithStorage(f.store))
+	f.router, f.services = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, nil, append([]v2routes.Option{v2routes.WithKeyQueues(queues), v2routes.WithStorage(f.store)}, opts...)...)
 }
 
 // anotherReplica returns the fixture on a second API replica over the same database.

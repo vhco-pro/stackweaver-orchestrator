@@ -98,7 +98,8 @@ func projectGuardedRunProgress(run models.Run, progress runnercontract.MutationP
 	}
 	seen := make(map[string]bool)
 	for _, resource := range progress.Resources {
-		action := planned[resource.Address]
+		plan := planned[resource.Address]
+		action := plan.action
 		replacing := action == "replace" && (resource.Action == "create" || resource.Action == "delete")
 		if seen[resource.Address] || action == "" || (action != resource.Action && !replacing) {
 			continue
@@ -108,7 +109,7 @@ func projectGuardedRunProgress(run models.Run, progress runnercontract.MutationP
 			continue
 		}
 		seen[resource.Address] = true
-		row.Resources = append(row.Resources, models.ResourceState{Address: address, Action: action, Status: resource.Status})
+		row.Resources = append(row.Resources, models.ResourceState{Address: address, Action: action, Status: resource.Status, ResourceIndex: plan.index})
 		row.Summary.Total++
 		if resource.Status == "failed" {
 			row.Summary.Failed++
@@ -129,27 +130,42 @@ func projectGuardedRunProgress(run models.Run, progress runnercontract.MutationP
 	return row
 }
 
-func guardedPlanActions(plan models.PlanOutput) map[string]string {
-	planned := make(map[string]string)
+type guardedPlanResource struct {
+	action string
+	index  *int
+}
+
+func guardedPlanActions(plan models.PlanOutput) map[string]guardedPlanResource {
+	planned := make(map[string]guardedPlanResource)
 	rows, _ := plan["resource_changes"].([]any)
-	for _, row := range rows {
+	for i, row := range rows {
 		resource, _ := row.(map[string]any)
 		address, _ := resource["address"].(string)
 		change, _ := resource["change"].(map[string]any)
 		actions, _ := change["actions"].([]any)
+		var action string
 		switch len(actions) {
 		case 1:
-			switch action, _ := actions[0].(string); action {
+			switch verb, _ := actions[0].(string); verb {
 			case "create", "update", "delete":
-				planned[address] = action
+				action = verb
 			}
 		case 2:
 			first, _ := actions[0].(string)
 			second, _ := actions[1].(string)
 			if (first == "delete" && second == "create") || (first == "create" && second == "delete") {
-				planned[address] = "replace"
+				action = "replace"
 			}
 		}
+		if action == "" {
+			continue
+		}
+		index := &i
+		// Reports identify a raw address. A deposed object can share it with another plan row.
+		if _, seen := planned[address]; seen {
+			index = nil
+		}
+		planned[address] = guardedPlanResource{action: action, index: index}
 	}
 	return planned
 }

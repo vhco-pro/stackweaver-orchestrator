@@ -25,6 +25,10 @@
             }
           }
         },
+        "offset": {
+          "type": "integer",
+          "nullable": true
+        },
         "output": {
           "type": "string"
         },

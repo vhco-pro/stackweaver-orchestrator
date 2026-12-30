@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/preparation"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/settings"
 )
@@ -172,12 +173,66 @@ func TestPreparationWithoutAnImage(t *testing.T) {
 	if code, tok := f.mintJobToken(t, f.r, f.svc, "a2", r.item.ID, "wp"); code == http.StatusOK {
 		t.Fatalf("an item with no image got a job token: %+v", tok)
 	}
-	const want = "preparing the configuration failed: Custom has no default image: set an image of your own for the preparation"
+	const want = "preparing the configuration failed: Another tool that generates OpenTofu has no default image: set an image of your own for the preparation"
 	var run models.Run
 	if err := f.db.First(&run, "id = ?", r.run.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if p := f.preparations(t, r.cv.ID)[0]; run.Status != models.RunStatusErrored || run.ErrorMessage != want || p.Status != models.PreparationStatusFailed {
 		t.Errorf("run %s %q, preparation %s", run.Status, run.ErrorMessage, p.Status)
+	}
+}
+
+func TestPreparationReattachmentSettlesOnlyStoppedCurrentClaim(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	image := f.runImage(t, f.orgA, "registry.example.test/acme/synth:1")
+	recorded := customSettings()
+	recorded.RunImageID = &image.ID
+	r := f.preparedRun(t, recorded, "")
+	token := f.claim(t, "a2", r.item.ID, "wp")
+
+	// Preparation can run while an earlier apply holds the workspace.
+	ahead := *r.run
+	ahead.ID = "run-ahead" + uuid.NewString()[:8]
+	f.holdState(t, &ahead)
+
+	if err := f.db.Delete(&models.RunImage{}, "id = ?", image.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v2/runner/jobs/" + r.item.ID + "/token"
+	ask := func(key string, request runnercontract.JobTokenRequest, status int, code string) {
+		t.Helper()
+		rec := runnerDo(t, f.r, key, http.MethodPost, path, request)
+		if got := errorCode(t, rec.Body.Bytes()); rec.Code != status || got != code {
+			t.Errorf("reattachment = %d %q, want %d %q: %s", rec.Code, got, status, code, rec.Body.String())
+		}
+	}
+	request := runnercontract.JobTokenRequest{Attempt: token.Attempt, Placed: true}
+	ask("a2", request, http.StatusConflict, runnercontract.ErrorCodeJobTokenRefused)
+	request.Stopped = true
+	ask("a1", request, http.StatusForbidden, runnercontract.ErrorCodeJobClaimStale)
+	request.Attempt++
+	ask("a2", request, http.StatusConflict, runnercontract.ErrorCodeJobClaimStale)
+	if got := f.preparationState(t, r); got != waitingState {
+		t.Errorf("refusal or stale stop changed a live preparation: %s", got)
+	}
+	if item := f.reload(t, r.item.ID); item.Status != models.WorkItemStatusRunning {
+		t.Errorf("work item after refusal or stale stop = %s, want running", item.Status)
+	}
+
+	request.Attempt = token.Attempt
+	ask("a2", request, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal)
+	ask("a2", request, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal)
+	if item := f.reload(t, r.item.ID); item.Status != models.WorkItemStatusFailed || item.Attempt != token.Attempt {
+		t.Errorf("work item after stop = %s, attempt %d", item.Status, item.Attempt)
+	}
+	const reason = "preparing the configuration failed: Another tool that generates OpenTofu has no default image: set an image of your own for the preparation"
+	const want = `run errored "` + reason + `", version errored "` + reason + `", preparation failed "` + reason + `"`
+	if got := f.preparationState(t, r); got != want {
+		t.Errorf("after stop got %s\nwant %s", got, want)
+	}
+	lock, err := repository.NewStateLockRepository(f.db).GetByWorkspace(r.run.WorkspaceID)
+	if err != nil || lock.LockID != repository.RunStateLockID(ahead.ID) {
+		t.Fatalf("the earlier apply lost its state lock: %v, %v", lock, err)
 	}
 }

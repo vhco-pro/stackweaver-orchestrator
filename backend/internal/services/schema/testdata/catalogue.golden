@@ -1,5 +1,5 @@
 version: 74
-inputs: 36281c8762c985fc81c855713fd18b7a11bfa2d3c8a1501a93af824db3532ef2
+inputs: c91e4fb5e233d7e1143e5e7f02328fbf6d112e7cb8978ed64a8856bf278eac0a
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO

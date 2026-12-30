@@ -119,6 +119,9 @@ func init() {
 					map[string]any{"type": "tag-bindings", "attributes": map[string]any{"key": "environment", "value": "production"}},
 					map[string]any{"type": "tag-bindings", "attributes": map[string]any{"key": "team", "value": "platform"}},
 				}}
+				rels["tags"] = map[string]any{"data": []any{
+					map[string]any{"type": "tags", "attributes": map[string]any{"name": "app"}},
+				}}
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/workspaces"), doc)
 			},
 		},
@@ -489,7 +492,7 @@ func init() {
 			},
 		},
 		writeCase{
-			// Replaces the workspace's own tags with the list sent.
+			// Adds or updates the workspace's own bindings by key.
 			route: "PATCH /api/v2/workspaces/:id/tag-bindings",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/workspaces/:id/tag-bindings"), map[string]any{"data": []any{
@@ -498,7 +501,26 @@ func init() {
 				}})
 			},
 		},
+		writeCase{
+			route: "POST /api/v2/workspaces/:id/relationships/tags",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return workspaceFlatTagRequest(t, w, http.MethodPost)
+			},
+		},
+		writeCase{
+			route: "DELETE /api/v2/workspaces/:id/relationships/tags",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				w.mustSend(t, workspaceFlatTagRequest(t, w, http.MethodPost))
+				return workspaceFlatTagRequest(t, w, http.MethodDelete)
+			},
+		},
 	)
+}
+
+func workspaceFlatTagRequest(t *testing.T, w *writeRun, method string) *http.Request {
+	return w.jsonRequest(t, method, w.path("/api/v2/workspaces/:id/relationships/tags"), map[string]any{"data": []any{
+		map[string]any{"type": "tags", "attributes": map[string]any{"name": "app"}},
+	}})
 }
 
 // workspaceStatePush is the body of a state push. It is not a JSON:API document and not TFE's

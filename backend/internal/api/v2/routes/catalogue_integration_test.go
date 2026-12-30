@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/apiclient"
 	"github.com/michielvha/stackweaver/backend/internal/apiclient/catalogue"
 	"github.com/michielvha/stackweaver/core/models"
-	"github.com/michielvha/stackweaver/core/storage"
+	"github.com/michielvha/stackweaver/core/storage/storagetest"
 )
 
 // The client catalogue's proofs against the real router (#1218): the dispatcher reads through the
@@ -77,7 +76,7 @@ func idsOf(t *testing.T, pages [][]byte) []string {
 // successfully, classified by the wall and not excluded, is exactly the catalogue's operations.
 func TestCatalogueEligibilityMatchesTheRouter(t *testing.T) {
 	h := setupGoldenHarness(t)
-	seedGoldenRunLogs(t, h.families["runs"])
+	seedGoldenRunLogs(t, h)
 	srv := httptest.NewServer(h.router)
 	t.Cleanup(srv.Close)
 	c := catalogueClient(t, srv.URL, h.token)
@@ -284,22 +283,13 @@ func TestCatalogueDispatcherReadsTheRealAPI(t *testing.T) {
 
 // AC-06: a run log's tail through the dispatcher. Reading past the end of the log buffer falls
 // through to object storage, which answers "no more bytes" with an empty 200
-// (RunHandlerV2.fetchPhaseLogs). This test gives the harness the worktree slot's storage client.
+// (RunHandlerV2.fetchPhaseLogs). Use an empty object store to exercise that fallback.
 func TestCatalogueReadsARunLogTail(t *testing.T) {
-	if os.Getenv("STORAGE_ACCESS_KEY") == "" || os.Getenv("STORAGE_BUCKET") == "" {
-		t.Skip("needs the API's STORAGE_* settings (a slot's bucket) so the router can answer the end of a log")
-	}
-	cfg := storage.ConfigFromEnv()
-	cfg.S3.RequireExistingBucket = true
-	store, err := storage.NewClient(t.Context(), cfg)
-	if err != nil {
-		t.Fatalf("opening storage for the run log tail: %v", err)
-	}
-	h := setupGoldenHarness(t, v2routes.WithStorage(store))
+	h := setupGoldenHarness(t, v2routes.WithStorage(storagetest.NewMemory()))
 	srv := httptest.NewServer(h.router)
 	t.Cleanup(srv.Close)
 	c := catalogueClient(t, srv.URL, h.token)
-	seedGoldenRunLogs(t, h.families["runs"])
+	seedGoldenRunLogs(t, h)
 
 	tail, err := c.Text(context.Background(), "get-api-v2-runs-id-logs-plan", apiclient.Inputs{"id": h.families["runs"]}, 20)
 	if err != nil {

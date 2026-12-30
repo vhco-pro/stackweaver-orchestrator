@@ -45,7 +45,7 @@ type captureRoutesFixture struct {
 	answers *sync.Map                        // what GitHub answers to the requests of a path, as JSON
 }
 
-func newCaptureRoutesFixture(t *testing.T, queues v2routes.KeyQueues) *captureRoutesFixture {
+func newCaptureRoutesFixture(t *testing.T, queues v2routes.KeyQueues, opts ...v2routes.Option) *captureRoutesFixture {
 	t.Helper()
 	// GitHub answers every question about a repository with one changed file, unless answers has the path.
 	answers := &sync.Map{}
@@ -81,7 +81,7 @@ func newCaptureRoutesFixture(t *testing.T, queues v2routes.KeyQueues) *captureRo
 	github.SetEndpoints(api.URL, api.URL)
 
 	sfx := uuid.NewString()[:8]
-	f := &captureRoutesFixture{keyQueueFixture: newKeyQueueFixture(t, queues, github), adoOrg: "ado-" + sfx, project: uuid.New(), answers: answers}
+	f := &captureRoutesFixture{keyQueueFixture: newKeyQueueFixture(t, queues, github, opts...), adoOrg: "ado-" + sfx, project: uuid.New(), answers: answers}
 	verified := time.Now()
 	f.conns = map[string]*models.VCSConnection{
 		"github":       {ID: uuid.New(), OrganizationID: f.org.ID, Provider: models.VCSProviderGitHub, InstallationID: fmt.Sprint(captureInstallation), AccountName: "acme"},

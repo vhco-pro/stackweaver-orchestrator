@@ -19,9 +19,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -72,10 +75,10 @@ func newTestSendHarness(t *testing.T) *testSendHarness {
 	return &testSendHarness{db: db, org: org, owner: f.owner.ID, router: router}
 }
 
-// template stores a notification template of the given type delivering to url.
-func (h *testSendHarness) template(t *testing.T, kind models.NotificationType, url string) uuid.UUID {
+// template stores a notification template of the given type.
+func (h *testSendHarness) template(t *testing.T, kind models.NotificationType, config map[string]any) uuid.UUID {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"url": url})
+	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatalf("marshal config: %v", err)
 	}
@@ -123,7 +126,7 @@ func TestNotificationTestSend_RefusesNonPublicDestinations(t *testing.T) {
 	for _, kind := range []models.NotificationType{models.NotificationTypeWebhook, models.NotificationTypeTeams} {
 		for name, url := range destinations {
 			t.Run(string(kind)+" to "+name, func(t *testing.T) {
-				code, body := h.send(t, h.template(t, kind, url))
+				code, body := h.send(t, h.template(t, kind, map[string]any{"url": url}))
 				if code != http.StatusBadGateway {
 					t.Fatalf("test send = %d, want 502 (%s)", code, body)
 				}
@@ -144,11 +147,95 @@ func TestNotificationTestSend_DeliversWhenPrivateDestinationsAreAllowed(t *testi
 	receiver, hits := countingReceiver(t)
 
 	for _, kind := range []models.NotificationType{models.NotificationTypeWebhook, models.NotificationTypeTeams} {
-		if code, body := h.send(t, h.template(t, kind, receiver.URL+"/hook")); code != http.StatusNoContent {
+		if code, body := h.send(t, h.template(t, kind, map[string]any{"url": receiver.URL + "/hook"})); code != http.StatusNoContent {
 			t.Fatalf("%s test send = %d, want 204 (%s)", kind, code, body)
 		}
 	}
 	if n := hits.Load(); n != 2 {
 		t.Fatalf("the receiver got %d deliveries, want 2", n)
+	}
+}
+
+func TestNotificationTestSend_Email(t *testing.T) {
+	t.Setenv("STACKWEAVER_ANSIBLE_NOTIFICATIONS_ALLOW_PRIVATE", "true")
+	h := newTestSendHarness(t)
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	if err := listener.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := h.template(t, models.NotificationTypeEmail, map[string]any{
+		"host": "127.0.0.1", "port": portNumber,
+		"from": "ansible@example.test", "to": []string{"team@example.test"},
+	})
+
+	received := make(chan string, 1)
+	go func() {
+		defer close(received)
+		conn, err := listener.AcceptTCP()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Error(err)
+			return
+		}
+		smtp := textproto.NewConn(conn)
+		for _, step := range []struct{ reply, command string }{
+			{"220 localhost ESMTP", "EHLO "},
+			{"250 OK", "MAIL FROM:<ansible@example.test>"},
+			{"250 OK", "RCPT TO:<team@example.test>"},
+			{"250 OK", "DATA"},
+		} {
+			if err := smtp.PrintfLine("%s", step.reply); err != nil {
+				t.Error(err)
+				return
+			}
+			command, err := smtp.ReadLine()
+			if err != nil || !strings.HasPrefix(command, step.command) {
+				t.Errorf("SMTP command = %q, %v, want %q", command, err, step.command)
+				return
+			}
+		}
+		if err := smtp.PrintfLine("354 Send message"); err != nil {
+			t.Error(err)
+			return
+		}
+		message, err := smtp.ReadDotBytes()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := smtp.PrintfLine("250 Accepted"); err != nil {
+			t.Error(err)
+			return
+		}
+		received <- string(message)
+	}()
+
+	if code, body := h.send(t, id); code != http.StatusNoContent {
+		t.Errorf("Ansible email test = %d, want 204 (%s)", code, body)
+	}
+	if message := <-received; !strings.Contains(message, "Subject: [Stackweaver]") {
+		t.Error("SMTP sink did not receive the Ansible test message")
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := h.send(t, id); code != http.StatusBadGateway || !strings.Contains(string(body), "the mail server could not be reached") {
+		t.Errorf("Ansible email test with closed relay = %d, want 502 with the safe mail error (%s)", code, body)
 	}
 }

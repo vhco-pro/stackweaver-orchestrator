@@ -21,12 +21,14 @@
 package terraform
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -36,10 +38,26 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/notification"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
-func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
+type notificationConfigFixture struct {
+	db        *gorm.DB
+	orgID     uuid.UUID
+	router    *gin.Engine
+	configIDs *[]string
+	routes    []notificationConfigRoute
+	redis     *redis.Client
+}
+
+type notificationConfigRoute struct {
+	scope, path string
+}
+
+func newNotificationConfigFixture(t *testing.T) notificationConfigFixture {
+	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
@@ -95,8 +113,14 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	configRepo := repository.NewNotificationConfigurationRepository(db)
+	notifier := notification.NewService(configRepo, key, "")
+	budget := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: budget.Addr(), ContextTimeoutEnabled: true})
+	t.Cleanup(func() { _ = client.Close() })
+	notifier.SetRunEmailRedis(client)
 	h := NewNotificationConfigurationHandlerV2(
-		repository.NewNotificationConfigurationRepository(db),
+		configRepo,
 		repository.NewWorkspaceRepository(db),
 		projectRepo,
 		orgRepo,
@@ -104,7 +128,7 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 		auth.NewService(repository.NewUserRepository(db)),
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo),
 		key,
-		nil, // notifier - only reached by the verify action
+		notifier,
 	)
 
 	gin.SetMode(gin.TestMode)
@@ -127,16 +151,22 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 	router.GET("/api/v2/workspaces/:id/notification-configurations", h.List)
 	router.GET("/api/v2/projects/:id/notification-configurations", h.ListForProject)
 	router.GET("/api/v2/teams/:id/notification-configurations", h.ListForTeam)
+	router.POST("/api/v2/notification-configurations/:id/actions/verify", h.Verify)
+
+	return notificationConfigFixture{
+		db: db, orgID: org.ID, router: router, configIDs: &configIDs, redis: client,
+		routes: []notificationConfigRoute{
+			{"workspace", "/api/v2/workspaces/" + workspace.ID + "/notification-configurations"},
+			{"project", "/api/v2/projects/" + project.ID.String() + "/notification-configurations"},
+			{"team", "/api/v2/teams/" + ownersTeam.ID.String() + "/notification-configurations"},
+		},
+	}
+}
+
+func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
+	f := newNotificationConfigFixture(t)
 	const destination = "https://fixture:password@example.com/private-hook?token=fixture#fragment"
 
-	routes := []struct {
-		scope string
-		path  string
-	}{
-		{"workspace", "/api/v2/workspaces/" + workspace.ID + "/notification-configurations"},
-		{"project", "/api/v2/projects/" + project.ID.String() + "/notification-configurations"},
-		{"team", "/api/v2/teams/" + ownersTeam.ID.String() + "/notification-configurations"},
-	}
 	sent := func(v bool) *bool { return &v }
 	cases := []struct {
 		name    string
@@ -147,7 +177,7 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 		{"explicit true", sent(true), true},
 		{"absent", nil, false},
 	}
-	for _, route := range routes {
+	for _, route := range f.routes {
 		for _, tc := range cases {
 			t.Run(route.scope+"/"+tc.name, func(t *testing.T) {
 				attrs := map[string]any{
@@ -160,16 +190,16 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 				if tc.enabled != nil {
 					attrs["enabled"] = *tc.enabled
 				}
-				code, id, created := createEnabledRequest(t, router, http.MethodPost, route.path, "notification-configurations", attrs)
+				code, id, created := createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", attrs)
 				if code != http.StatusCreated {
 					t.Fatalf("create = %d, want 201", code)
 				}
-				configIDs = append(configIDs, id)
+				*f.configIDs = append(*f.configIDs, id)
 				if got, ok := created["enabled"].(bool); !ok || got != tc.want {
 					t.Errorf("create response: enabled = %v, want %t", created["enabled"], tc.want)
 				}
 
-				code, _, read := createEnabledRequest(t, router, http.MethodGet,
+				code, _, read := createEnabledRequest(t, f.router, http.MethodGet,
 					"/api/v2/notification-configurations/"+id, "notification-configurations", nil)
 				if code != http.StatusOK {
 					t.Fatalf("read = %d, want 200", code)
@@ -181,7 +211,7 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 					t.Error("a writer did not receive the destination")
 				}
 				var stored models.NotificationConfiguration
-				if err := db.Take(&stored, "id = ?", id).Error; err != nil {
+				if err := f.db.Take(&stored, "id = ?", id).Error; err != nil {
 					t.Fatal(err)
 				}
 				if strings.Contains(stored.URL, "private-hook") {
@@ -192,7 +222,7 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 					req := httptest.NewRequest(http.MethodGet, path, nil)
 					req.Header.Set("X-Test-Key-Level", "read")
 					response := httptest.NewRecorder()
-					router.ServeHTTP(response, req)
+					f.router.ServeHTTP(response, req)
 					if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "private-hook") ||
 						!strings.Contains(response.Body.String(), "https://example.com/***") {
 						t.Errorf("read-only response to %s has status %d and did not mask the destination", path, response.Code)
@@ -207,12 +237,12 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 					{"omitted URL", map[string]any{"name": "renamed"}, destination, stored.URL},
 					{"empty URL", map[string]any{"url": "", "token": ""}, "", ""},
 				} {
-					code, _, patched := createEnabledRequest(t, router, http.MethodPatch, resource, "notification-configurations", patch.attrs)
+					code, _, patched := createEnabledRequest(t, f.router, http.MethodPatch, resource, "notification-configurations", patch.attrs)
 					if code != http.StatusOK || patched["url"] != patch.url {
 						t.Errorf("updating with %s did not return the expected destination (status %d)", patch.name, code)
 					}
 					var updated models.NotificationConfiguration
-					if err := db.Take(&updated, "id = ?", id).Error; err != nil {
+					if err := f.db.Take(&updated, "id = ?", id).Error; err != nil {
 						t.Fatal(err)
 					}
 					if updated.URL != patch.stored {
@@ -224,5 +254,49 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRunEmailRecipientCap(t *testing.T) {
+	f := newNotificationConfigFixture(t)
+
+	for _, route := range f.routes[:2] {
+		t.Run(route.scope+"/email-recipient-cap", func(t *testing.T) {
+			var oversized []string
+			for i := range 11 {
+				oversized = append(oversized, fmt.Sprintf("operator-%d@example.com", i))
+			}
+			attrs := map[string]any{
+				"name": "mail-" + uuid.NewString()[:8], "destination-type": "email",
+				"email-addresses": oversized,
+			}
+			code, id, _ := createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", attrs)
+			if id != "" {
+				*f.configIDs = append(*f.configIDs, id)
+			}
+			if code != http.StatusUnprocessableEntity {
+				t.Errorf("oversized create = %d, want 422", code)
+			}
+
+			attrs["name"] = "mail-" + uuid.NewString()[:8]
+			attrs["email-addresses"] = oversized[:10]
+			code, id, _ = createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", attrs)
+			if code != http.StatusCreated {
+				t.Fatalf("create = %d, want 201", code)
+			}
+			*f.configIDs = append(*f.configIDs, id)
+			path := "/api/v2/notification-configurations/" + id
+			code, _, _ = createEnabledRequest(t, f.router, http.MethodPatch, path, "notification-configurations",
+				map[string]any{"email-addresses": oversized})
+			if code != http.StatusUnprocessableEntity {
+				t.Errorf("oversized update = %d, want 422", code)
+			}
+			code, _, edited := createEnabledRequest(t, f.router, http.MethodPatch, path, "notification-configurations",
+				map[string]any{"email-addresses": []string{"replacement@example.com"}})
+			emails, _ := edited["email-addresses"].([]any)
+			if code != http.StatusOK || len(emails) != 1 || emails[0] != "replacement@example.com" {
+				t.Errorf("valid update = %d, %v, want the replacement recipient", code, emails)
+			}
+		})
 	}
 }

@@ -716,7 +716,11 @@ func (r *writeRecorder) openCopy(t *testing.T, label string) (w *writeRun, done 
 		_ = exchange.Close()
 		closeCase()
 	}
-	w.router = buildHarnessRouterWithExchange(t, db, authService, settings, nil, exchange, v2routes.WithStorage(r.store))
+	w.router = buildHarnessRouterWithExchange(t, db, authService, settings, nil, exchange,
+		v2routes.WithStorage(r.store),
+		v2routes.WithStartupContext(t.Context()),
+		v2routes.WithRunEmailClock(func() time.Time { return goldenRunEmailBudgetTime }),
+	)
 	return w, done, nil
 }
 

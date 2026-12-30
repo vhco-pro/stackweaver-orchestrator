@@ -46,6 +46,16 @@
                 "type": "tag-bindings"
               }
             ]
+          },
+          "tags": {
+            "data": [
+              {
+                "attributes": {
+                  "name": "app"
+                },
+                "type": "tags"
+              }
+            ]
           }
         },
         "type": "workspaces"
@@ -284,6 +294,34 @@
                       }
                     }
                   }
+                },
+                "tags": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -355,7 +393,9 @@
         "source": "tfe-api",
         "speculative-enabled": true,
         "structured-run-output-enabled": true,
-        "tag-names": [],
+        "tag-names": [
+          "app"
+        ],
         "terraform-version": "1.10.6",
         "trigger-patterns": [
           "environments/production/**",

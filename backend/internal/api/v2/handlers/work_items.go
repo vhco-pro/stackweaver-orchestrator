@@ -11,13 +11,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"github.com/michielvha/stackweaver/core/services/runtask"
 	"gorm.io/gorm"
 )
 
@@ -96,7 +96,7 @@ func (h *WorkItemHandler) visibility(c *gin.Context, org *models.Organization) (
 
 // withholdRunOutput applies the workspace's full-state permission to a run's work item.
 func (h *WorkItemHandler) withholdRunOutput(c *gin.Context, orgID uuid.UUID, orgOwner bool, items []models.WorkItem) error {
-	if !runtask.ProtectedPlanDeliveryEnabled() {
+	if !terraform.ProtectedPlanDeliveryEnabled() {
 		return nil
 	}
 	var runIDs []string
@@ -131,10 +131,7 @@ func (h *WorkItemHandler) withholdRunOutput(c *gin.Context, orgID uuid.UUID, org
 		if item.RunID == nil || slices.Contains(readable, *item.RunID) {
 			continue
 		}
-		item.Output = ""
-		if item.ErrorMessage != "" {
-			item.ErrorMessage = runtask.PrivateDiagnosticsNotice
-		}
+		terraform.WithholdWorkItemDiagnostics(&item.Output, &item.ErrorMessage)
 	}
 	return nil
 }

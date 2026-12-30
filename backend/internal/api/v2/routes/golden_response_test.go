@@ -426,24 +426,24 @@ const goldenRunLog = "Initializing the backend...\nNo changes. Your infrastructu
 
 // seedGoldenRunLogs writes the plan and apply logs of a run into the log buffer the harness's
 // router reads, on the same Redis configuration, and removes them when the test ends.
-func seedGoldenRunLogs(t *testing.T, runID string) {
+func seedGoldenRunLogs(t *testing.T, h *goldenHarness) {
 	t.Helper()
+	runID := h.families["runs"]
 	if runID == "" {
 		t.Fatal("the seed has no run to give a log to")
 	}
-	ctx := context.Background()
-	q, err := queue.NewRedisQueueFromConfig(ctx, queue.ConfigFromEnv())
-	if err != nil {
-		t.Fatalf("connect to the log buffer's Redis: %v", err)
-	}
-	t.Cleanup(func() { _ = q.Close() })
+	client := h.redis.Client()
 	keys := []string{"run:logs:" + runID + ":plan", "run:logs:" + runID + ":apply"}
+	t.Cleanup(func() {
+		if err := client.Del(context.Background(), keys...).Err(); err != nil {
+			t.Errorf("removing the seeded run logs: %v", err)
+		}
+	})
 	for _, key := range keys {
-		if err := q.Client().Set(ctx, key, goldenRunLog, 0).Err(); err != nil {
+		if err := client.Set(t.Context(), key, goldenRunLog, 0).Err(); err != nil {
 			t.Fatalf("seed the run log %s: %v", key, err)
 		}
 	}
-	t.Cleanup(func() { _ = q.Client().Del(context.Background(), keys...).Err() })
 }
 
 // The schedules seedUpcomingRecording adds. Their names sort after every seeded schedule name,
@@ -927,6 +927,7 @@ type goldenHarness struct {
 	userID   uuid.UUID
 	db       *gorm.DB
 	router   *gin.Engine
+	redis    *queue.RedisQueue
 	auth     *auth.Service // the request authentication, so a test can wrap its identity store
 	token    string
 	families map[string]string            // resource-family segment -> identifier from seeded data
@@ -1014,9 +1015,7 @@ func buildHarnessRouterWithGitHub(t *testing.T, db *gorm.DB, authService *auth.S
 
 // fixtureExchangeClient is the terraform login exchange client of a router whose recorder owns no
 // Redis: an in-memory Redis this test starts and stops. SetupRoutes registers POST
-// /api/v2/oauth/token only with a client, so without one the error recorder could not record the
-// route's refusal and the OpenAPI checks would miss the route. No test seeds it: the routes these
-// routers record refuse before they read a code.
+// /api/v2/oauth/token only with a client, and shares the same client with the v2 log buffer.
 func fixtureExchangeClient(t *testing.T) *queue.RedisQueue {
 	t.Helper()
 	mr := miniredis.RunT(t)
@@ -1218,12 +1217,14 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager,
 	grantHarnessAccess(t, db, seedUser.ID)
 
 	gin.SetMode(gin.TestMode)
-	router := buildHarnessRouterWithGitHub(t, db, authService, identityFromEnv(), githubApp, opts...)
+	redis := fixtureExchangeClient(t)
+	router := buildHarnessRouterWithExchange(t, db, authService, identityFromEnv(), githubApp, redis, opts...)
 
 	return &goldenHarness{
 		userID:   seedUser.ID,
 		db:       db,
 		router:   router,
+		redis:    redis,
 		auth:     authService,
 		token:    token,
 		families: resolveFamilies(db),
@@ -1894,6 +1895,24 @@ func seedGoldenWorkspaceTag(t *testing.T, h *goldenHarness) {
 	createWorkspaceSearchRow(t, h.db, &models.TagBinding{WorkspaceID: &workspace.ID, Key: goldenWorkspaceTagKey, Value: "prod"})
 }
 
+func seedGoldenTagRelationship(t *testing.T, h *goldenHarness, route string) {
+	t.Helper()
+	switch route {
+	case "GET /api/v2/projects/:id/relationships/tag-bindings":
+		projectID := uuid.MustParse(h.families["projects"])
+		createWorkspaceSearchRow(t, h.db, &models.TagBinding{ProjectID: &projectID, Key: "team", Value: "platform"})
+	case "GET /api/v2/workspaces/:id/relationships/tags":
+		wsID := h.families["workspaces"]
+		createWorkspaceSearchRow(t, h.db, &models.TagBinding{WorkspaceID: &wsID, Key: "app"})
+	case "GET /api/v2/workspaces/:id/effective-tag-bindings":
+		var ws models.Workspace
+		if err := h.db.Select("project_id").Take(&ws, "id = ?", h.families["workspaces"]).Error; err != nil {
+			t.Fatalf("finding the workspace's project: %v", err)
+		}
+		createWorkspaceSearchRow(t, h.db, &models.TagBinding{ProjectID: &ws.ProjectID, Key: "team", Value: "platform"})
+	}
+}
+
 // --- tests ------------------------------------------------------------------
 
 // safeMethods are the methods the harness records by default. Mutating verbs are captured
@@ -1980,7 +1999,7 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 
 func TestGoldenResponses(t *testing.T) {
 	h := setupGoldenHarness(t)
-	seedGoldenRunLogs(t, h.families["runs"])
+	seedGoldenRunLogs(t, h)
 	observeResponseTypes(t)
 	nullTypes := map[string][]*openapi.Schema{}
 	raw, err := os.ReadFile(filepath.Join(goldenDir, "routes.json"))
@@ -2029,6 +2048,7 @@ func TestGoldenResponses(t *testing.T) {
 			if route == goldenWorkspaceTags {
 				seedGoldenWorkspaceTag(t, h)
 			}
+			seedGoldenTagRelationship(t, h, route)
 			router := h.router
 			endpoint, useOIDCFixture := goldenOIDCEndpoints[route]
 			var requested *atomic.Bool

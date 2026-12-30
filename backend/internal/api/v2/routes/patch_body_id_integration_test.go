@@ -582,6 +582,21 @@ func TestPatchBodyID(t *testing.T) {
 			}
 		})
 	}
+	projectTagsPath := "/api/v2/projects/" + project.ID.String() + "/relationships/tag-bindings"
+	t.Run(covered(projectTagsPath), func(t *testing.T) {
+		body := strings.Replace(tagBody, "platform", "relationship", 1)
+		rec := f.send(t, http.MethodPatch, projectTagsPath, body)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204: %s", rec.Code, rec.Body)
+		}
+		var tags []string
+		if err := db.Model(&models.TagBinding{}).Where("project_id = ?", project.ID).Pluck("key || '=' || value", &tags).Error; err != nil {
+			t.Fatalf("reading project tag bindings: %v", err)
+		}
+		if !slices.Equal(tags, []string{"owner=relationship"}) {
+			t.Errorf("stored project tag bindings = %v, want [owner=relationship]", tags)
+		}
+	})
 	// The separate sign-in proxy speaks Zitadel's session checks document, outside the JSON:API surface.
 	if _, ok := registered["/auth/sessions/:id"]; ok {
 		registered["/auth/sessions/:id"] = true

@@ -1132,3 +1132,60 @@ func TestRunnerStartRecovery_RefusedClaimTakesNoOffer(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerStartRecovery_StoppedImageRefusalSettlesAdmittedApply(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	cfg := startRouteCases[4]
+	id, table := f.seedStart(t, cfg)
+	image := models.RunImage{
+		ID: uuid.New(), OrganizationID: f.orgA, Name: "recovery-" + uuid.NewString(),
+		Kind: models.RunImageKindTofu, Image: "registry.example.test/acme/tofu:1",
+	}
+	if err := f.db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&models.RunImage{}, "id = ?", image.ID) })
+	if err := f.db.Model(&models.Project{}).Where("id = ?", f.projectA).Update("tofu_run_image_id", image.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/start", f.expected(cfg)); rec.Code != http.StatusOK {
+		t.Fatalf("claiming apply: %d %s", rec.Code, rec.Body.String())
+	}
+	path := "/jobs/" + id + "/token"
+	request := map[string]any{"attempt": 1, "phase": cfg.phase, "run_type": cfg.runType}
+	first := f.do(t, f.token, http.MethodPost, path, request)
+	var token runnercontract.JobToken
+	if first.Code != http.StatusOK || json.Unmarshal(first.Body.Bytes(), &token) != nil || token.Token == "" || token.Image == nil || token.Image.ID != image.ID.String() {
+		t.Fatalf("first token with admitted image: %d %s", first.Code, first.Body.String())
+	}
+
+	f.handler.allowedRegistries = []string{"registry.other.test"}
+	request["placed"] = true
+	ask := func(key string, status int, code string) {
+		t.Helper()
+		rec := f.do(t, key, http.MethodPost, path, request)
+		if got := errorCode(t, rec.Body.Bytes()); rec.Code != status || got != code {
+			t.Errorf("apply reattachment = %d %q, want %d %q: %s", rec.Code, got, status, code, rec.Body.String())
+		}
+	}
+	ask(f.token, http.StatusConflict, "job-token-refused")
+	request["stopped"] = true
+	ask(token.Token, http.StatusForbidden, "")
+	if got := f.state(t, table, id); got.Status != string(models.RunStatusApplying) {
+		t.Fatalf("apply before launcher confirmed stop = %s", got.Status)
+	}
+
+	ask(f.token, http.StatusForbidden, "job-terminal")
+	ask(f.token, http.StatusForbidden, "job-terminal")
+	var run models.Run
+	if err := f.db.First(&run, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != models.RunStatusErrored || run.HoldsState || run.DispatchedAt != nil || !strings.Contains(run.ErrorMessage, "allowed_registries") {
+		t.Errorf("stopped apply = %s, holds state %t, dispatched %v, error %q", run.Status, run.HoldsState, run.DispatchedAt, run.ErrorMessage)
+	}
+	rec := f.do(t, token.Token, http.MethodGet, "/jobs/"+id+"/status", nil)
+	if code := errorCode(t, rec.Body.Bytes()); rec.Code != http.StatusForbidden || code != runnercontract.ErrorCodeJobTokenRevoked {
+		t.Errorf("original token after settlement = %d %q", rec.Code, code)
+	}
+}

@@ -8845,6 +8845,55 @@
           }
         }
       },
+      "delete-api-v2-workspaces-id-relationships-tags-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-workspaces-id-relationships-tags-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-workspaces-id-relationships-team-access-access_id-error-404": {
         "type": "object",
         "properties": {
@@ -9239,6 +9288,106 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "effective-tag-bindings-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "links": {
+                  "type": "object",
+                  "properties": {
+                    "inherited-from": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "inherited-from": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "links": {
+                          "type": "object",
+                          "properties": {
+                            "related": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
               }
             }
           }
@@ -13683,50 +13832,6 @@
             "properties": {
               "status": {
                 "type": "string"
-              }
-            }
-          }
-        }
-      },
-      "get-api-v2-workspaces-id-effective-tag-bindings-9c10a3": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
               }
             }
           }
@@ -23198,6 +23303,55 @@
           }
         }
       },
+      "patch-api-v2-projects-id-relationships-tag-bindings-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-projects-id-relationships-tag-bindings-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-projects-id-relationships-team-access-access_id-error-400": {
         "type": "object",
         "properties": {
@@ -30561,6 +30715,50 @@
           }
         }
       },
+      "post-api-v2-notification-configurations-id-actions-verify-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-notification-configurations-id-actions-verify-error-502": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-notification-configurations-id-actions-verify-response": {
         "type": "object",
         "properties": {
@@ -35578,6 +35776,34 @@
                         }
                       }
                     }
+                  },
+                  "tags": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -35767,8 +35993,7 @@
                   "tag-names": {
                     "type": "array",
                     "items": {
-                      "type": "object",
-                      "additionalProperties": true
+                      "type": "string"
                     }
                   },
                   "terraform-version": {
@@ -36130,6 +36355,55 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-projects-id-relationships-tag-bindings-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-projects-id-relationships-tag-bindings-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -37179,7 +37453,51 @@
           }
         }
       },
+      "post-api-v2-runner-jobs-id-output-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-runner-jobs-id-output-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-output-error-503": {
         "type": "object",
         "properties": {
           "errors": {
@@ -37217,6 +37535,10 @@
                 "format": "byte"
               }
             }
+          },
+          "offset": {
+            "type": "integer",
+            "nullable": true
           },
           "output": {
             "type": "string"
@@ -37758,6 +38080,9 @@
           },
           "run_type": {
             "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
           }
         }
       },
@@ -40157,6 +40482,55 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-relationships-tags-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-relationships-tags-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -45965,6 +46339,65 @@
                       "type": "string"
                     },
                     "value": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "tags-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
                       "type": "string"
                     }
                   }
@@ -59997,7 +60430,7 @@
         }
       },
       "post": {
-        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
+        "description": "A `job_template` node requires a `job-template` relationship. The API returns 400 when the relationship is missing. The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -61893,6 +62326,54 @@
               }
             },
             "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "run-email-budget-exhausted": {
+                    "summary": "The organization has used its hourly run email allowance.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the organization has reached its hourly run email limit of 60 attempts",
+                          "status": "429",
+                          "title": "Too Many Requests"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-notification-configurations-id-actions-verify-error-429"
+                }
+              }
+            },
+            "description": "HTTP 429"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "smtp-relay-not-configured": {
+                    "summary": "The installation has no SMTP relay address for run email.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "STACKWEAVER_RUN_SMTP_HOST must contain the SMTP host and port",
+                          "status": "502",
+                          "title": "Delivery Failed"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-notification-configurations-id-actions-verify-error-502"
+                }
+              }
+            },
+            "description": "Server Error"
           }
         },
         "summary": "POST /api/v2/notification-configurations/:id/actions/verify",
@@ -70835,7 +71316,7 @@
     },
     "/api/v2/organizations/{name}/workspace-tag-values": {
       "get": {
-        "description": "Lists distinct effective tag pairs across the caller's readable fleet, ordered by key and then value. Each `workspace-count` counts readable workspaces carrying that pair. Pagination counts pairs, with 20 per page by default and a maximum of 100. The ID joins the individually percent-encoded key and value with `=`.",
+        "description": "Lists distinct effective tag pairs across the caller's readable fleet, ordered by key and then value. A stored flat tag supplies an empty value when neither the workspace nor its project has a binding for that key. Each `workspace-count` counts readable workspaces carrying that pair. Pagination counts pairs, with 20 per page by default and a maximum of 100. The ID joins the individually percent-encoded key and value with `=`.",
         "operationId": "get-api-v2-organizations-name-workspace-tag-values",
         "parameters": [
           {
@@ -71145,6 +71626,16 @@
                             "value": "platform"
                           },
                           "type": "tag-bindings"
+                        }
+                      ]
+                    },
+                    "tags": {
+                      "data": [
+                        {
+                          "attributes": {
+                            "name": "app"
+                          },
+                          "type": "tags"
                         }
                       ]
                     }
@@ -71742,6 +72233,7 @@
     },
     "/api/v2/preparations/{id}": {
       "get": {
+        "description": "With protected plan delivery enabled, a run reader without full state access receives `output-withheld: true` and a private diagnostics notice in place of any non-empty `error-message`.",
         "operationId": "get-api-v2-preparations-id",
         "parameters": [
           {
@@ -71773,6 +72265,7 @@
     },
     "/api/v2/preparations/{id}/output": {
       "get": {
+        "description": "Returns the plain-text preparation log. With protected plan delivery enabled, a run reader without full state access receives an empty body.",
         "operationId": "get-api-v2-preparations-id-output",
         "parameters": [
           {
@@ -72658,6 +73151,152 @@
         "summary": "POST /api/v2/projects/:id/notification-configurations",
         "tags": [
           "notification-configurations"
+        ]
+      }
+    },
+    "/api/v2/projects/{id}/relationships/tag-bindings": {
+      "get": {
+        "operationId": "get-api-v2-projects-id-relationships-tag-bindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tag-bindings-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/projects/:id/relationships/tag-bindings",
+        "tags": [
+          "tag-bindings"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-projects-id-relationships-tag-bindings",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "operationId": "patch-api-v2-projects-id-relationships-tag-bindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "attributes": {
+                      "key": "environment",
+                      "value": "production"
+                    },
+                    "type": "tag-bindings"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-projects-id-relationships-tag-bindings-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-projects-id-relationships-tag-bindings-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/projects/:id/relationships/tag-bindings",
+        "tags": [
+          "tag-bindings"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-projects-id-relationships-tag-bindings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "attributes": {
+                      "key": "environment",
+                      "value": "production"
+                    },
+                    "type": "tag-bindings"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-projects-id-relationships-tag-bindings-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-projects-id-relationships-tag-bindings-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/projects/:id/relationships/tag-bindings",
+        "tags": [
+          "tag-bindings"
         ]
       }
     },
@@ -74398,6 +75037,7 @@
     },
     "/api/v2/runner/jobs/{id}/output": {
       "post": {
+        "description": "For OpenTofu logs, offset counts output bytes from the start of the attempt before log framing. Retry a chunk using its original offset.",
         "operationId": "post-api-v2-runner-jobs-id-output",
         "parameters": [
           {
@@ -74446,6 +75086,16 @@
             },
             "description": "Forbidden"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-output-error-409"
+                }
+              }
+            },
+            "description": "The OpenTofu log chunk cannot continue the stored output at its byte offset."
+          },
           "429": {
             "content": {
               "application/json": {
@@ -74469,6 +75119,16 @@
               }
             },
             "description": "HTTP 429"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-output-error-503"
+                }
+              }
+            },
+            "description": "The API could not store the positioned log chunk. Retry the same chunk at the same offset."
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/output",
@@ -82553,7 +83213,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-effective-tag-bindings-9c10a3"
+                  "$ref": "#/components/schemas/effective-tag-bindings-collection"
                 }
               }
             },
@@ -83065,6 +83725,178 @@
           }
         },
         "summary": "PATCH /api/v2/workspaces/:id/relationships/ssh-key",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v2/workspaces/{id}/relationships/tags": {
+      "delete": {
+        "operationId": "delete-api-v2-workspaces-id-relationships-tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "attributes": {
+                      "name": "app"
+                    },
+                    "type": "tags"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/delete-api-v2-workspaces-id-relationships-tags-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-workspaces-id-relationships-tags-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/workspaces/:id/relationships/tags",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-relationships-tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tags-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/workspaces/:id/relationships/tags",
+        "tags": [
+          "workspaces"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-workspaces-id-relationships-tags",
+          "pagination": [
+            "page"
+          ]
+        }
+      },
+      "post": {
+        "operationId": "post-api-v2-workspaces-id-relationships-tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "attributes": {
+                      "name": "app"
+                    },
+                    "type": "tags"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-workspaces-id-relationships-tags-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-relationships-tags-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/workspaces/:id/relationships/tags",
         "tags": [
           "workspaces"
         ]

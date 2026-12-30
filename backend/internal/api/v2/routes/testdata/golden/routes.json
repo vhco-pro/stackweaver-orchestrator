@@ -4652,6 +4652,24 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/projects/:id/relationships/tag-bindings",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).GetProjectTagBindings-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/projects/:id/relationships/tag-bindings",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).ReplaceProjectTagBindings-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/projects/:id/relationships/tag-bindings",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).AddProjectTagBindings-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/projects/:id/relationships/team-access",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamProjectAccessHandlerV2).List-fm",
@@ -6474,6 +6492,29 @@
       "path": "/api/v2/workspaces/:id/relationships/ssh-key",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).AssignSSHKey-fm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/workspaces/:id/relationships/tags",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).RemoveWorkspaceTags-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/relationships/tags",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).ListWorkspaceTags-fm",
+      "query": [
+        "name",
+        "page[number]",
+        "page[size]"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/workspaces/:id/relationships/tags",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).AddWorkspaceTags-fm"
     },
     {
       "method": "GET",

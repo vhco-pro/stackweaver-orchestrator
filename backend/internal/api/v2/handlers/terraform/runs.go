@@ -1698,8 +1698,7 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		resourceDestructions = phaseState.Summary.Destructions
 	} else if readsOutput && h.storageClient != nil && readsProgress {
 		// Fallback: parse apply logs from storage (e.g. self-hosted destroy runs) so apply-resources and status update
-		logsKey := models.RunLogKey(run.ID, "apply")
-		if logsBytes, getErr := h.storageClient.Get(c.Request.Context(), logsKey); getErr == nil && len(logsBytes) > 0 {
+		if logsBytes, getErr := logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, "apply"); getErr == nil && len(logsBytes) > 0 {
 			logsStr := string(logsBytes)
 			var plannedResources []logparser.PlannedResource
 			if run.PlanOutput != nil {
@@ -1765,12 +1764,13 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		out := make([]ApplyResourceState, len(applyResources))
 		for i, res := range applyResources {
 			out[i] = ApplyResourceState{
-				Address:      res.Address,
-				Status:       res.Status,
-				Action:       res.Action,
-				ResourceID:   res.ResourceID,
-				ErrorMessage: res.ErrorMessage,
-				Details:      res.Details,
+				Address:       res.Address,
+				Status:        res.Status,
+				Action:        res.Action,
+				ResourceID:    res.ResourceID,
+				ErrorMessage:  res.ErrorMessage,
+				Details:       res.Details,
+				ResourceIndex: res.ResourceIndex,
 			}
 			if res.CreatedAt != nil {
 				out[i].CreatedAt = jsonapi.FormatTime(*res.CreatedAt)
@@ -1841,6 +1841,23 @@ func sliceLogBytes(logs []byte, offset, limit int) []byte {
 func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int, fallback []byte) (io.Reader, int64, bool) {
 	runID := run.ID
 
+	// A re-dispatched phase may have switched to storage while Redis still
+	// holds output from the previous attempt.
+	preferStorage := run.ClaimedPhase == phase && run.PhaseAttempt > 1
+	if phase == "plan" && run.ClaimedPhase == "apply" {
+		// The apply's claim counter excludes the plan's attempts.
+		preferStorage = run.Attempt-run.PhaseAttempt > 1
+	}
+	var stored []byte
+	var err error
+	if preferStorage && h.storageClient != nil {
+		stored, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, runID, phase)
+		if err == nil {
+			logs := sliceLogBytes(stored, offset, limit)
+			return bytes.NewReader(logs), int64(len(logs)), true
+		}
+	}
+
 	if h.logBufferService != nil {
 		ctx := c.Request.Context() // AUD-048: a disconnected log-poller cancels the Redis/MinIO fetch
 		live, size, status, rErr := h.logBufferService.OpenWithStatus(ctx, runID, phase, offset, limit)
@@ -1864,8 +1881,9 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 		return nil, 0, false
 	}
 
-	logsKey := models.RunLogKey(runID, phase)
-	stored, err := h.storageClient.Get(c.Request.Context(), logsKey)
+	if !preferStorage {
+		stored, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, runID, phase)
+	}
 	if errors.Is(err, storage.ErrNotFound) && logarchive.PhaseEnded(run, phase) {
 		// The phase stopped without a completion report. While an attempt runs, the output of the one
 		// before it is left out: it ends with ETX, at which a reader stops.
@@ -1999,8 +2017,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logsKey := models.RunLogKey(run.ID, string(run.Operation))
-			logs, err = h.storageClient.Get(c.Request.Context(), logsKey)
+			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, string(run.Operation))
 			if err != nil {
 				// Return 200 OK with empty body when logs don't exist
 				c.Data(http.StatusOK, "text/plain", []byte(""))
@@ -2077,8 +2094,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logsKey := models.RunLogKey(run.ID, "plan")
-			logs, err = h.storageClient.Get(c.Request.Context(), logsKey)
+			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, "plan")
 			if err != nil {
 				c.Data(http.StatusOK, "text/plain", []byte(""))
 				return
@@ -2160,8 +2176,7 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logsKey := models.RunLogKey(run.ID, "apply")
-			logs, err = h.storageClient.Get(c.Request.Context(), logsKey)
+			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, "apply")
 			if err != nil {
 				c.Data(http.StatusOK, "text/plain", []byte(""))
 				return
