@@ -100,6 +100,67 @@ func runAzureStorageSuite(t *testing.T, endpoint string, skipMissingContainer ma
 	})
 }
 
+// Azure keeps an overwrite's condition on the one request that stores the blob, so the key
+// re-encryption rewrites objects while the installation runs.
+func TestAzureConditionalOverwrite(t *testing.T) {
+	fixture := newAzuriteFixture(t)
+	client := fixture.client(t, fixture.transport, 0)
+	other := fixture.client(t, fixture.transport, 0)
+	ctx := t.Context()
+	if err := storage.ProbeConditionalPut(ctx, client); err != nil {
+		t.Fatalf("the probe of conditional overwrites on Azure: %v", err)
+	}
+	// An object larger than the SDK's single-request threshold is stored the same way, and a lost race
+	// leaves the newer object whole.
+	large := bytes.Repeat([]byte("0123456789abcdef"), 1<<20) // 16 MiB
+	if err := client.Put(ctx, "conditional/large", large); err != nil {
+		t.Fatal(err)
+	}
+	body, etag, err := storage.GetStreamWithETag(ctx, client, "conditional/large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := io.ReadAll(body)
+	_ = body.Close()
+	if err != nil || !bytes.Equal(read, large) {
+		t.Fatalf("reading the large object: %d bytes, %v", len(read), err)
+	}
+	newer := []byte("written by somebody else")
+	if err := other.Put(ctx, "conditional/large", newer); err != nil {
+		t.Fatal(err)
+	}
+	sealed := append([]byte("re-encrypted "), large...)
+	err = storage.PutStreamIfMatch(ctx, client, "conditional/large", bytes.NewReader(sealed), int64(len(sealed)), etag)
+	if !errors.Is(err, storage.ErrObjectChanged) {
+		t.Fatalf("a lost race: %v, want ErrObjectChanged", err)
+	}
+	if got, err := client.Get(ctx, "conditional/large"); err != nil || !bytes.Equal(got, newer) {
+		t.Fatalf("the newer object after a lost race: %q, %v", got, err)
+	}
+	// A winner replaces exactly the version it read.
+	_, etag, err = storage.GetWithETag(ctx, client, "conditional/large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.PutStreamIfMatch(ctx, client, "conditional/large", bytes.NewReader(sealed), int64(len(sealed)), etag); err != nil {
+		t.Fatalf("overwriting the version that was read: %v", err)
+	}
+	if got, err := client.Get(ctx, "conditional/large"); err != nil || !bytes.Equal(got, sealed) {
+		t.Fatalf("the stored object after the overwrite: %d bytes, %v", len(got), err)
+	}
+	// An empty body keeps the condition too.
+	_, etag, err = storage.GetWithETag(ctx, client, "conditional/large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Put(ctx, "conditional/large", newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.PutStreamIfMatch(ctx, client, "conditional/large", bytes.NewReader(nil), 0, etag); !errors.Is(err, storage.ErrObjectChanged) {
+		t.Fatalf("an empty overwrite after a lost race: %v, want ErrObjectChanged", err)
+	}
+}
+
 func TestAzureImmutable(t *testing.T) {
 	fixture := newAzuriteFixture(t)
 	storagetest.RunImmutable(t, fixture.client(t, fixture.transport, 0))

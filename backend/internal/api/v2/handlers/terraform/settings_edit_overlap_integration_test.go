@@ -88,6 +88,8 @@ func TestEditOverlap(t *testing.T) {
 		return sealed
 	}
 	rotatedKey := encrypt("overlap-test-task-key")
+	currentTaskKey := encrypt("currently configured HMAC key")
+	concurrentTaskKey := encrypt("concurrently edited HMAC key")
 	rotatedToken := encrypt("overlap-test-notification-token")
 	taskPath, configPath := "/tasks/"+task.ID, "/notification-configurations/"+config.ID
 	for _, tc := range []struct {
@@ -95,14 +97,14 @@ func TestEditOverlap(t *testing.T) {
 		conflict                                                bool
 	}{
 		{
-			"run task", "run_tasks", task.ID, "enabled = false, hmac_key = 'rotated', association_revision = association_revision + 1", taskPath, "tasks",
+			"run task", "run_tasks", task.ID, "enabled = false, hmac_key = '" + currentTaskKey + "', association_revision = association_revision + 1", taskPath, "tasks",
 			`{"description":"edited","enabled":true}`,
-			"NOT enabled AND hmac_key = 'rotated' AND description = 'edited' AND association_revision = 2 AND destination_revision = 1", false,
+			"NOT enabled AND hmac_key = '" + currentTaskKey + "' AND description = 'edited' AND association_revision = 2 AND destination_revision = 1", false,
 		},
 		{
-			"run task URL and key", "run_tasks", task.ID, "hmac_key = 'rotated again'", taskPath, "tasks",
+			"run task URL and key", "run_tasks", task.ID, "hmac_key = '" + concurrentTaskKey + "'", taskPath, "tasks",
 			`{"description":"again","url":"` + service.URL + `/other"}`,
-			"hmac_key = 'rotated again' AND url = '" + service.URL + "' AND description = 'edited' AND destination_revision = 1", true,
+			"hmac_key = '" + concurrentTaskKey + "' AND url = '" + service.URL + "' AND description = 'edited' AND destination_revision = 1", true,
 		},
 		{
 			"workspace run task", "workspace_tasks", attachment.ID, `stages = '["pre_apply"]'`, "/workspaces/" + f.workspaceID + "/tasks/" + attachment.ID, "workspace-tasks",
@@ -216,5 +218,43 @@ func TestEditOverlap(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunTaskURLChangeRefusesUnreadableHMACKey(t *testing.T) {
+	t.Setenv("STACKWEAVER_RUN_TASKS_ALLOW_PRIVATE", "true")
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the receiver got a handshake without the configured signature")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	f := setupWorkspaceByIDAuthzFixture(t)
+	tasks := repository.NewRunTaskRepository(f.db)
+	orgs := repository.NewOrganizationRepository(f.db)
+	cipher, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewRunTaskHandlerV2(tasks, repository.NewWorkspaceTaskRepository(f.db), orgs,
+		auth.NewService(repository.NewUserRepository(f.db)),
+		rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
+		cipher, runtask.NewService(cipher))
+	f.router.PATCH("/tasks/:id", h.Update)
+	task := &models.RunTask{OrganizationID: f.org.ID, Name: "unreadable", URL: receiver.URL, HMACKey: "sw1:12345678:unreadable"}
+	if err := tasks.Create(task); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tasks.Delete(task.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	rec := wsAuthzRecord(t, f, http.MethodPatch, "/tasks/"+task.ID, `{"data":{"type":"tasks","attributes":{"url":"`+receiver.URL+`/new"}}}`, f.owner.ID)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), task.HMACKey) {
+		t.Errorf("changing the task URL returned %d, want 500 without the stored key", rec.Code)
+	}
+	var reloaded models.RunTask
+	if err := f.db.First(&reloaded, "id = ?", task.ID).Error; err != nil || reloaded.URL != task.URL {
+		t.Fatal("the URL changed even though the configured credential could not be opened")
 	}
 }

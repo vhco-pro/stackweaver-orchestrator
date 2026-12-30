@@ -51,11 +51,18 @@ func orchestratorDuration(key string, fallback, minimum time.Duration) (time.Dur
 }
 
 // databaseProbe is assigned before the watchdog enters Running, the first state that reads it.
+// A process whose encryption key lease ended is not ready, whatever the database answers.
 type databaseProbe struct {
-	db *sql.DB
+	db         *sql.DB
+	checkLease func() error
 }
 
 func (p *databaseProbe) PingContext(ctx context.Context) error {
+	if p.checkLease != nil {
+		if err := p.checkLease(); err != nil {
+			return err
+		}
+	}
 	return p.db.PingContext(ctx)
 }
 

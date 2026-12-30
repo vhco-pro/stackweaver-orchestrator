@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // goldenPath is the catalogue golden file: the schema version, the digest of the migration inputs, the
@@ -27,6 +29,7 @@ const repoRoot = "../../../.."
 var (
 	inputDirs  = []string{"core/models", "backend/internal/services/schema"}
 	inputFiles = []string{
+		"core/repository/encryption_key.go",
 		"core/repository/run_status_migration.go",
 		"core/services/ansible/legacy_syncs.go",
 		"core/services/ansible/notification_seal.go",
@@ -109,5 +112,55 @@ func TestCatalogueGoldenVersion(t *testing.T) {
 	v, err := strconv.Atoi(goldenHeaders(t)["version"])
 	if err != nil || v != baseVersion {
 		t.Fatalf("golden version %q, want %d: rerun TestCatalogueGolden -update after raising baseVersion", goldenHeaders(t)["version"], baseVersion)
+	}
+}
+
+func TestEncryptionRegistryColumnsExistInCatalogue(t *testing.T) {
+	f, err := os.Open(goldenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	sections := map[string]map[string]bool{}
+	var columns map[string]bool
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if section, ok := strings.CutPrefix(line, "== "); ok {
+			columns = make(map[string]bool)
+			sections[section] = columns
+		}
+		if entry, ok := strings.CutPrefix(line, "column "); ok && columns != nil {
+			name, _, _ := strings.Cut(entry, " ")
+			columns[name] = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range []string{"fresh", "upgraded"} {
+		columns := sections[section]
+		if len(columns) == 0 {
+			t.Fatalf("no columns in the %s catalogue", section)
+		}
+		for _, entry := range crypto.EncryptedColumns() {
+			for _, name := range []string{entry.Column, entry.RowKey(), entry.SelectorColumn} {
+				if name != "" && !columns[entry.Table+"."+name] {
+					t.Errorf("%s catalogue is missing %s.%s", section, entry.Table, name)
+				}
+			}
+		}
+		for _, entry := range crypto.SealedObjects() {
+			for _, table := range entry.Tables {
+				rowKey := "id"
+				if table == "state_object_disposals" {
+					rowKey = "state_version_id"
+				}
+				if !columns[table+"."+rowKey] {
+					t.Errorf("%s catalogue is missing %s.%s for %s", section, table, rowKey, entry.Kind)
+				}
+			}
+		}
 	}
 }

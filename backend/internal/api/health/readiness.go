@@ -111,6 +111,20 @@ func Livez() http.Handler {
 	})
 }
 
+// WithEncryptionLease checks the lease on every readiness request, including
+// requests that would otherwise reuse a cached PostgreSQL result.
+func WithEncryptionLease(handler http.Handler, checkLease func() error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/readyz" && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+			if err := checkLease(); err != nil {
+				write(w, req, http.StatusServiceUnavailable, []byte(`{"status":"unavailable","failing":["encryption-key-lease"]}`))
+				return
+			}
+		}
+		handler.ServeHTTP(w, req)
+	})
+}
+
 // write sends a probe answer: JSON, never cached, and no body for HEAD.
 func write(w http.ResponseWriter, req *http.Request, code int, body []byte) {
 	h := w.Header()

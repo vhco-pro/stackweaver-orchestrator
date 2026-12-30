@@ -13,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
 
@@ -33,6 +34,12 @@ type Options struct {
 	// is the key the API reads them with, and only the API's own start passes it: a migration that
 	// may run while the previous release's API still serves leaves it nil and seals nothing.
 	NotificationCrypto *crypto.CryptoService
+
+	// OpenObjectStore opens the object store that the first start reads recent objects of, to prove the
+	// configured keys against what is stored. The API and the migrate command set it, because they link
+	// every backend; without it only S3 is opened. The orchestrator links no Azure code (the objectstore
+	// linkage test), so it passes nothing.
+	OpenObjectStore func(context.Context) (storage.Client, error)
 
 	// TwoRole turns on two-role protection; nil migrates and serves with one login.
 	TwoRole *TwoRole
@@ -82,6 +89,9 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 		if opts.SkipUnversioned && published == 0 {
 			return ErrSkippedUnversioned
 		}
+		if err := m.checkEncryptionKeys(ctx); err != nil {
+			return err
+		}
 		// A run that may meet the previous release's API makes the audit checks that would refuse it
 		// (a missing schema, a trail in another schema, the one-time rename) before it records
 		// anything, so the previous release can still start.
@@ -89,9 +99,6 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 			if err := models.AuditPreflight(ctx, conn); err != nil {
 				return fmt.Errorf("audit integrity step: %w", err)
 			}
-		}
-		if err := checkAnsibleConfigKey(conn); err != nil {
-			return err
 		}
 		if err := m.at("locked"); err != nil {
 			return err
@@ -156,8 +163,11 @@ type migration struct {
 	pool             *gorm.DB
 	opts             Options
 	publishedVersion int
-	seed             seedState
-	applied          map[string]bool
+	encryptionKeys   []models.EncryptionKey
+	// existing says that an earlier start of any release created this database's tables.
+	existing bool
+	seed     seedState
+	applied  map[string]bool
 	// afterCommit holds what the running recorded step wants done once its transaction has committed,
 	// such as logging what it removed: a step that rolls back has removed nothing.
 	afterCommit []func()
@@ -260,6 +270,9 @@ func (m *migration) sequence(ctx context.Context) []step {
 	return []step{
 		{name: "uuid_ossp", kind: mandatory, run: func(db *gorm.DB) error {
 			return db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error
+		}},
+		{name: "encryption_key_record", kind: mandatory, run: func(db *gorm.DB) error {
+			return db.Transaction(m.registerEncryptionKeys)
 		}},
 		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
 		{name: stepNameAutoMigrate, kind: mandatory, run: m.migrateModels},

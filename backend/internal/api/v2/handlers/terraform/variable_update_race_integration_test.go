@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -115,6 +116,9 @@ func TestWorkspaceVariableUpdateRace(t *testing.T) {
 		}
 		if row.Value == plain {
 			t.Error("the value is stored in plain text")
+		}
+		if !crypto.IsSealedEnvelope(row.Value) {
+			t.Error("the sensitive variable does not carry the encryption envelope")
 		}
 		if got, err := vars.GetDecryptedValue(row); err != nil || got != plain {
 			t.Errorf("value reads back as %q (%v), want %q", got, err, plain)

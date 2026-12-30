@@ -8,10 +8,10 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
-	"github.com/michielvha/stackweaver/core/services/encryptionkey"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -19,13 +19,13 @@ import (
 )
 
 // newVCSPoller builds the poller with everything a webhook delivery is dispatched with in the API.
-func newVCSPoller(db *gorm.DB, q *queue.RedisQueue, providers *vcs.ProviderRegistry, githubStatus *vcs.GitHubStatusService, adoStatus *vcs.AzureDevOpsStatusService, s vcspoll.Settings) *vcspoll.Poller {
+func newVCSPoller(db *gorm.DB, q *queue.RedisQueue, providers *vcs.ProviderRegistry, githubStatus *vcs.GitHubStatusService, adoStatus *vcs.AzureDevOpsStatusService, s vcspoll.Settings, keyring *crypto.Keyring) *vcspoll.Poller {
 	jobs, templates := repository.NewAnsibleJobRepository(db), repository.NewAnsibleJobTemplateRepository(db)
 	playbooks, inventories := repository.NewAnsiblePlaybookRepository(db), repository.NewAnsibleInventoryRepository(db)
 	workspaces, items := repository.NewWorkspaceRepository(db), ansible.NewWorkItemService(db, q.Client())
-	variables := variable.NewServiceWithTemplateVariables(
+	variables := variable.NewServiceWithKeyring(
 		repository.NewVariableRepository(db), repository.NewVariableSetRepository(db), workspaces,
-		repository.NewAnsibleJobTemplateVariableRepository(db), encryptionkey.Resolve(encryptionkey.AnsibleKey(os.Getenv)),
+		repository.NewAnsibleJobTemplateVariableRepository(db), keyring,
 	)
 	launches := ansible.NewJobServiceWithVariables(jobs, playbooks, inventories, templates, repository.NewProjectRepository(db), variables, q)
 	launches.SetAllowedRegistries(settings.AllowedRegistries(os.Getenv))

@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/core/audit/audittest"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -112,6 +113,14 @@ func TestKeptState_KeepsWhatAnApplyLeft(t *testing.T) {
 	row := kept[0]
 	if row.Reason != runnercontract.ErrorCodeStateInvalid || row.SizeBytes != int64(len(body)) || row.RunID != a.runID || row.Attempt != 1 {
 		t.Errorf("kept state = %+v, want the reason, the size and the attempt of the apply", row)
+	}
+
+	for part := range row.Parts {
+		ciphertext, err := a.handler.storageClient.Get(t.Context(), models.KeptStatePartKey(row.WorkspaceID, row.ID, part))
+		if err != nil {
+			t.Fatal("the kept state writer did not store a part")
+		}
+		legacy.CheckSealed(t, a.handler.atRest(), string(ciphertext))
 	}
 	if got := a.keptBytes(t, &row); !bytes.Equal(got, body) {
 		t.Errorf("kept bytes = %q, want exactly what was sent", got)

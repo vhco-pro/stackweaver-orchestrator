@@ -165,7 +165,7 @@ func (p *AuthProxy) sessionAttempts(c *gin.Context, entry *sessionEntry, kinds [
 	var subject string
 	switch {
 	case entry.Decoy && entry.LoginName != "":
-		subject = deriveDecoySnowflake(p.decoySecret, "user:"+entry.LoginName)
+		subject = deriveDecoySnowflake(p.decoyKey(), "user:"+entry.LoginName)
 	case entry.Decoy:
 		// A decoy whose login name was not kept is answered without Zitadel and without a count.
 		return nil, true

@@ -3,14 +3,13 @@
 package terraform
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // A run-task access token authorizes its result's callback and the data covered
@@ -32,17 +31,18 @@ type TaskPlanTokenClaims struct {
 	ExpiresAt           int64     `json:"expires_at"`
 }
 
-// taskTokenSecret is the HMAC key, set once at startup (the resolved ENCRYPTION_KEY).
-var taskTokenSecret []byte
+var taskTokenKeys crypto.SigningKeys
 
 // SetTaskTokenSecret installs the signing key. When empty, run-task webhooks cannot be delivered
 // with working callbacks (the orchestrator logs and skips minting).
-func SetTaskTokenSecret(key []byte) { taskTokenSecret = key }
+func SetTaskTokenSecret(key []byte) { SetTaskTokenSigningKeys(crypto.FixedSigningKey(key)) }
+
+func SetTaskTokenSigningKeys(keys crypto.SigningKeys) { taskTokenKeys = keys }
 
 // MintTaskPlanToken returns the access token for one task result of one run, or "" if signing is
 // disabled or the claims are incomplete. The orchestrator mints these when it fires stage webhooks.
 func MintTaskPlanToken(claims TaskPlanTokenClaims) string {
-	if len(taskTokenSecret) == 0 || !claims.valid() {
+	if !claims.valid() {
 		return ""
 	}
 	claims.ExpiresAt = time.Now().Add(taskResultTokenTTL).Unix()
@@ -51,7 +51,15 @@ func MintTaskPlanToken(claims TaskPlanTokenClaims) string {
 		return ""
 	}
 	payload := scopedTaskEncodingPrefix + string(data)
-	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + signTaskTokenPayload(payload)
+	return encodeTaskToken(payload)
+}
+
+func encodeTaskToken(payload string) string {
+	tag := taskTokenKeys.Sign(payload)
+	if tag == "" {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + tag
 }
 
 func (c TaskPlanTokenClaims) valid() bool {
@@ -90,7 +98,7 @@ func verifyTaskResultToken(token string) (taskResultID, runID string, ok bool) {
 }
 
 func signedTaskTokenPayload(token string) (string, bool) {
-	if len(taskTokenSecret) == 0 || len(token) > 4096 {
+	if len(token) > 4096 {
 		return "", false
 	}
 	b64, sig, found := strings.Cut(token, ".")
@@ -102,16 +110,10 @@ func signedTaskTokenPayload(token string) (string, bool) {
 		return "", false
 	}
 	payload := string(payloadBytes)
-	if !hmac.Equal([]byte(sig), []byte(signTaskTokenPayload(payload))) {
+	if !taskTokenKeys.Verify(payload, sig) {
 		return "", false
 	}
 	return payload, true
-}
-
-func signTaskTokenPayload(payload string) string {
-	mac := hmac.New(sha256.New, taskTokenSecret)
-	mac.Write([]byte(payload))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // taskTokenFromAuthHeader extracts a bearer task token from an Authorization header, returning ""

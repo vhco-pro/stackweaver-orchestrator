@@ -9,9 +9,9 @@ import (
 )
 
 func TestAzureDevOpsInstallState_IsReadByItsFieldsAlone(t *testing.T) {
-	before := oauthStateSecret
+	before := oauthStateKeys
 	SetOAuthStateSecret([]byte("state-secret-for-test"))
-	t.Cleanup(func() { oauthStateSecret = before })
+	t.Cleanup(func() { oauthStateKeys = before })
 	user, other := uuid.New(), uuid.New()
 
 	started, ok := readAzureDevOpsInstallState(mintAzureDevOpsInstallState("org", "acme", "/back?a=b|c", user))

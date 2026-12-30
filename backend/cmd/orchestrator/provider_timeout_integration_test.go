@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
 
 	"github.com/alicebob/miniredis/v2"
@@ -105,6 +106,7 @@ func TestOrchestratorGitHubProviderTimeout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			db := schematest.Throwaway(t, "orchestrator_github_", nil)
+			require.NoError(t, schema.Migrate(t.Context(), db, schema.Options{StateCrypto: childKeyring(t)}))
 			fixture := &deliveryFixture{db: db}
 			who := fixture.tenant(t, "github-timeout")
 			identityCheckAfter := time.Now().Add(time.Hour)
@@ -270,7 +272,7 @@ func statusTimeoutEnv(t *testing.T, db *gorm.DB) map[string]string {
 	require.NoError(t, db.Raw("SELECT current_database()").Scan(&database).Error)
 	vars["DATABASE_NAME"] = database
 	putAddress(t, vars, "REDIS", miniredis.RunT(t).Addr())
-	vars["ENCRYPTION_KEY"] = strings.Repeat("12", 32)
+	vars["ENCRYPTION_KEY"] = childEncryptionKey
 	vars["STACKWEAVER_VCS_POLLING"] = "disabled"
 	vars["ORCHESTRATOR_STALL_AFTER"] = testStallLimit.String()
 	return vars
@@ -357,6 +359,7 @@ func TestOrchestratorAzureDevOpsProviderTimeout(t *testing.T) {
 		t.Run(stall, func(t *testing.T) {
 			t.Parallel()
 			db := schematest.Throwaway(t, "orchestrator_azure_", nil)
+			require.NoError(t, schema.Migrate(t.Context(), db, schema.Options{StateCrypto: childKeyring(t)}))
 			fixture := &deliveryFixture{db: db}
 			who := fixture.tenant(t, "azure-timeout")
 			now := time.Now()

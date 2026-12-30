@@ -334,10 +334,10 @@ func (h *RunnerAgentHandler) reportInventory(ctx context.Context, runner *models
 }
 
 // ensurePoolObjects returns the ServiceAccounts and pull Secrets the pool needs (#933, D8).
-func (h *RunnerAgentHandler) ensurePoolObjects(poolID uuid.UUID) []runnercontract.EnsureObject {
+func (h *RunnerAgentHandler) ensurePoolObjects(poolID uuid.UUID) ([]runnercontract.EnsureObject, error) {
 	toCreate, err := repository.NewIdentityBindingRepository(h.db).ToCreate(poolID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	out := make([]runnercontract.EnsureObject, 0, len(toCreate))
 	for _, b := range toCreate {
@@ -349,17 +349,21 @@ func (h *RunnerAgentHandler) ensurePoolObjects(poolID uuid.UUID) []runnercontrac
 		}
 		out = append(out, runnercontract.EnsureObject{Kind: "ServiceAccount", Name: b.ServiceAccount, PoolID: b.AgentPoolID.String(), Annotations: ann})
 	}
-	return append(out, h.pullSecretsToCreate(poolID)...)
+	secrets, err := h.pullSecretsToCreate(poolID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, secrets...), nil
 }
 
 // pullSecretsToCreate are the create-mode registry pull Secrets of the pool, each with the
 // credential of the organization registry credential it is built from (#933, D8). One whose
 // credential is gone is left out: there is nothing to write it from.
-func (h *RunnerAgentHandler) pullSecretsToCreate(poolID uuid.UUID) []runnercontract.EnsureObject {
+func (h *RunnerAgentHandler) pullSecretsToCreate(poolID uuid.UUID) ([]runnercontract.EnsureObject, error) {
 	pulls, err := repository.NewPullSecretRepository(h.db).ToCreate(poolID)
 	if err != nil {
 		logger.Warnf("listing the pull Secrets of pool %s: %v", poolID, err)
-		return nil
+		return nil, nil
 	}
 	var out []runnercontract.EnsureObject
 	for _, p := range pulls {
@@ -371,18 +375,13 @@ func (h *RunnerAgentHandler) pullSecretsToCreate(poolID uuid.UUID) []runnercontr
 			logger.Warnf("pull Secret %s: its registry credential is gone", p.ID)
 			continue
 		}
-		password := ""
-		if cred.Password != "" && h.cryptoService != nil {
-			pw, err := h.cryptoService.Decrypt(cred.Password)
-			if err != nil {
-				logger.Warnf("pull Secret %s: decrypting its registry credential failed", p.ID)
-				continue
-			}
-			password = pw
+		password, err := ansible.OpenCredentialSecret(&cred, "password", cred.Password, h.openSecret)
+		if err != nil {
+			return nil, fmt.Errorf("decrypting the registry credential for pull Secret %q of pool %s: %w", p.SecretName, poolID, err)
 		}
 		out = append(out, runnercontract.EnsureObject{Kind: "Secret", Name: p.SecretName, PoolID: poolID.String(), Registry: p.Registry, Username: cred.Username, Password: password})
 	}
-	return out
+	return out, nil
 }
 
 // hostedDepth is the pending work across the hosted pools of a hosted runner's group, nil for a

@@ -23,7 +23,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
 	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
-	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -205,13 +204,10 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	}
 	probe.db = repository.OpenProbe(dbConfig, connector)
 	defer func() { _ = probe.db.Close() }()
-	// The plan JSON runs store is sealed at rest under ENCRYPTION_KEY (#933, D2, AC73), the key the
-	// API seals it with; the orchestrator reads it for commit statuses and run-task stages.
-	planSealer, err := crypto.NewCryptoService(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
-	if err != nil {
-		logger.Fatalf("Setting up encryption at rest of plan output: %v", err)
-	}
-	models.SetPlanOutputSealer(planSealer)
+	// Every stored secret is sealed and opened through this keyring. The key record picks the key it
+	// seals with once the database schema is ready.
+	keyring := encryptionkey.Process()
+	probe.checkLease = keyring.CheckLease
 	// A run the orchestrator creates (a run trigger's) wakes its pool's launchers once committed
 	// (#933, AC19); the routing sweep below stays the safety net for a lost wakeup.
 	repository.SetRunWaker(wakeup.PoolWaker(redisQueue.Client()))
@@ -234,7 +230,9 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 		}
 	}
 
-	updateVCSTokens := vcsConnectionRepo.UpdateTokensWithContext
+	updateVCSTokens := func(ctx context.Context, conn *models.VCSConnection) error {
+		return vcsConnectionRepo.WithContext(ctx).UpdateRefreshedTokens(conn, keyring.Decrypt)
+	}
 
 	// Initialize Azure DevOps Manager and status service for PR status checks
 	var adoStatusService *vcs.AzureDevOpsStatusService
@@ -249,36 +247,13 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 		logger.Info("Azure DevOps status check service initialized for PR status checks")
 	}
 
-	// Resolve the encryption-at-rest key so the registry can decrypt VCS connection
-	// tokens at rest (#95) and re-encrypt refreshed tokens. Unlike the api/runner -
-	// which require the key for variables/state/credentials and so fail loud (AUD-013)
-	// - the orchestrator only needs it for the optional VCS path, so resolution here is
-	// best-effort: a missing/invalid key logs a warning and leaves crypto nil (tokens
-	// treated as plaintext, exactly as before #95), never crashing the scheduler.
-	var atRestCrypto *crypto.CryptoService
-	if keyBytes, keyErr := crypto.DeriveKey(os.Getenv("ENCRYPTION_KEY")); keyErr != nil {
-		logger.Warnf("VCS token decryption disabled (ENCRYPTION_KEY %v); set it to match the API to enable encrypted VCS connections", keyErr)
-	} else if cs, csErr := crypto.NewCryptoService(keyBytes); csErr != nil {
-		logger.Warnf("VCS token decryption disabled: %v", csErr)
-	} else {
-		atRestCrypto = cs
-	}
-
 	// Create a provider registry for ADO token refresh
-	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, updateVCSTokens, atRestCrypto)
+	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, updateVCSTokens, keyring)
 
-	// Workspace run-notification delivery (tfe_notification_configuration). The HMAC token is decrypted
-	// with the SAME key derivation the API used to encrypt it (encryptionkey.Resolve), not the
-	// orchestrator's VCS crypto above (which uses a different, fail-open derivation and can diverge from
-	// the API's key, and that mismatch would silently deliver unsigned webhooks).
-	var notifCrypto *crypto.CryptoService
-	if kb := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")); len(kb) > 0 {
-		notifCrypto, _ = crypto.NewCryptoService(kb)
-	}
-	if err := vcsRegistry.ConfigureGit(repository.NewGitRemoteRepository(db, notifCrypto), vcsObserver); err != nil {
+	if err := vcsRegistry.ConfigureGit(repository.NewGitRemoteRepository(db, keyring), vcsObserver); err != nil {
 		logger.Fatalf("Configuring Generic Git: %v", err)
 	}
-	notificationSvc := notification.NewService(repository.NewNotificationConfigurationRepository(db), notifCrypto, os.Getenv("STACKWEAVER_APP_URL"))
+	notificationSvc := notification.NewService(repository.NewNotificationConfigurationRepository(db), keyring, os.Getenv("STACKWEAVER_APP_URL"))
 
 	// change_request:created delivery (tfe_team_notification_configuration). The audience is every team
 	// that can reach the change request's workspace, which is an rbac question (a union of direct,
@@ -296,7 +271,6 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	// timeouts, and continues gated runs. Uses the SAME encryptionkey-resolved crypto as the API
 	// (see the notification comment above - the fail-open VCS derivation must not sign webhooks),
 	// both for decrypting snapshot HMAC keys and for minting the callback access tokens.
-	terraformHandlers.SetTaskTokenSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
 	taskStageRepo := repository.NewTaskStageRepository(db)
 	taskResultRepo := repository.NewTaskResultRepository(db)
 	taskProgress, taskCap := taskTimeouts()
@@ -307,7 +281,7 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 		configVerRepo:   configVersionRepo,
 		orgRepo:         repository.NewOrganizationRepository(db),
 		userRepo:        changeRequestUserRepo,
-		taskSvc:         runtask.NewService(notifCrypto),
+		taskSvc:         runtask.NewService(keyring),
 		taskRepo:        repository.NewRunTaskRepository(db),
 		engine:          runtask.NewEngine(runRepo, taskStageRepo),
 		appURL:          os.Getenv("STACKWEAVER_APP_URL"),
@@ -331,10 +305,13 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	if _, err := schema.BinaryVersion(); err != nil {
 		logger.Fatalf("Refusing to start: %v", err)
 	}
-	err = waitForDatabaseSchema(signalCtx, db, schemaTiming)
+	err = waitForDatabaseSchema(signalCtx, db, keyring, schemaTiming)
 	if errors.Is(err, errSchemaWaitTimeout) {
 		line := fmt.Sprintf("orchestrator: start timeout of %s reached while waiting for the database schema; exiting", schemaTiming.failureWindow)
 		watchdog.DeadlineExit(1, line, writeDeadline, os.Exit)
+	}
+	if errors.Is(err, repository.ErrEncryptionKeyRefused) {
+		logger.Fatalf("Refusing to start: %v", err)
 	}
 	var newer *schema.NewerVersionError
 	if errors.As(err, &newer) {
@@ -343,9 +320,22 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	if err != nil || signalCtx.Err() != nil {
 		return
 	}
+	keyLease := repository.NewEncryptionKeyLease(db, keyring, "orchestrator")
+	renewCtx, stopRenewing := context.WithTimeout(signalCtx, schemaTiming.checkTimeout)
+	err = keyLease.Renew(renewCtx)
+	stopRenewing()
+	if signalCtx.Err() != nil {
+		return
+	}
+	if err != nil {
+		logger.Fatalf("Starting the encryption key heartbeat: %v", err)
+	}
+	terraformHandlers.SetTaskTokenSigningKeys(repository.EncryptionSigningKeys(db, keyring))
+	models.SetPlanOutputSealer(keyring)
 	if !watch.Start() {
 		return
 	}
+	wg.Go(func() { keyLease.Run(ctx, logger.Warnf) })
 	go watch.Run(ctx, writeDeadline, os.Exit)
 
 	startLoop := func(name, description string, interval time.Duration, pass func(context.Context, time.Time)) {
@@ -434,7 +424,7 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 		})
 
 		// Poll the repositories behind VCS connections, for what no webhook delivered.
-		poller := newVCSPoller(db, redisQueue, vcsRegistry, statusService, adoStatusService, pollSettings)
+		poller := newVCSPoller(db, redisQueue, vcsRegistry, statusService, adoStatusService, pollSettings, keyring)
 		vcsReporter := watch.Register("vcs-polling", vcspoll.TickInterval)
 		wg.Go(func() { poller.Run(ctx, vcsReporter) })
 

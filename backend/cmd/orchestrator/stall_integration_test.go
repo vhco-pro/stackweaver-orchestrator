@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
 
 	"github.com/alicebob/miniredis/v2"
@@ -79,6 +80,9 @@ func watchdogFixture(t *testing.T, seed bool) string {
 	watchdogFixtureSlots <- struct{}{}
 	t.Cleanup(func() { <-watchdogFixtureSlots })
 	db := schematest.Throwaway(t, "orchestrator_watchdog_", nil)
+	if err := schema.Migrate(t.Context(), db, schema.Options{StateCrypto: childKeyring(t)}); err != nil {
+		t.Fatalf("migrating watchdog fixture: %v", err)
+	}
 	if seed {
 		org := models.Organization{ID: uuid.New(), Name: "watchdog"}
 		project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "watchdog"}
@@ -134,7 +138,7 @@ func startWatchdogChild(t *testing.T, database, mode string) (string, string, *p
 	vars["DATABASE_PASSWORD"], _ = dsn.User.Password()
 	vars["DATABASE_NAME"] = database
 	vars["DATABASE_SSLMODE"] = "disable"
-	vars["ENCRYPTION_KEY"] = strings.Repeat("12", 32)
+	vars["ENCRYPTION_KEY"] = childEncryptionKey
 	vars["AZURE_DEVOPS_CLIENT_ID"] = "watchdog-fixture"
 	vars["AZURE_DEVOPS_CLIENT_SECRET"] = "watchdog-fixture"
 	vars["STACKWEAVER_VCS_POLLING"] = "disabled"

@@ -1,5 +1,5 @@
-version: 71
-inputs: 6590a6fc68a136dac441528216444d2d087ffb67578c10df14b7a10f881929e7
+version: 73
+inputs: 7053abf7e2da6e93ad052ca461ef63cb0c0db6dd1a6d220a68e023aac6ac0170
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -727,6 +727,37 @@ column configuration_versions.vcs_connection_id uuid nullable=YES
 column configuration_versions.vcs_link_generation bigint nullable=YES
 column configuration_versions.vcs_repository character varying(500) nullable=NO default ''::character varying
 column configuration_versions.workspace_id character varying(20) nullable=NO
+column encryption_forgotten_values.digest bytea nullable=NO
+column encryption_forgotten_values.forgotten_at timestamp with time zone nullable=NO
+column encryption_forgotten_values.location text nullable=NO
+column encryption_key_holders.component text nullable=NO
+column encryption_key_holders.instance_id uuid nullable=NO
+column encryption_key_holders.key_ids jsonb nullable=NO
+column encryption_key_holders.sealing_key_id character varying(8) nullable=NO
+column encryption_key_holders.sealing_since timestamp with time zone nullable=NO
+column encryption_key_holders.seen_at timestamp with time zone nullable=NO
+column encryption_key_holders.wanted_key_id character varying(8) nullable=NO
+column encryption_keys.active boolean nullable=NO default false
+column encryption_keys.check_value text nullable=NO
+column encryption_keys.forgotten_at timestamp with time zone nullable=YES
+column encryption_keys.key_id character varying(8) nullable=NO
+column encryption_keys.promoted_at timestamp with time zone nullable=YES
+column encryption_keys.registered_at timestamp with time zone nullable=NO
+column encryption_keys.retired_at timestamp with time zone nullable=YES
+column encryption_keys.seq bigint nullable=NO default nextval('encryption_keys_seq_seq'::regclass)
+column encryption_keys.signing_ended_at timestamp with time zone nullable=YES
+column encryption_reencrypt_runs.columns_rewritten bigint nullable=NO default 0
+column encryption_reencrypt_runs.columns_skipped bigint nullable=NO default 0
+column encryption_reencrypt_runs.failures bigint nullable=NO default 0
+column encryption_reencrypt_runs.finished_at timestamp with time zone nullable=YES
+column encryption_reencrypt_runs.id uuid nullable=NO
+column encryption_reencrypt_runs.objects_rewritten bigint nullable=NO default 0
+column encryption_reencrypt_runs.objects_skipped bigint nullable=NO default 0
+column encryption_reencrypt_runs.settled boolean nullable=NO default false
+column encryption_reencrypt_runs.started_at timestamp with time zone nullable=NO default clock_timestamp()
+column encryption_reencrypt_runs.status character varying(16) nullable=NO
+column encryption_reencrypt_runs.target_key_id character varying(8) nullable=NO
+column encryption_reencrypt_runs.target_seq bigint nullable=NO
 column gcpo_id_c_configurations.created_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.id character varying(24) nullable=NO
 column gcpo_id_c_configurations.organization_id uuid nullable=NO
@@ -914,6 +945,10 @@ column organizations.speculative_plan_management_enabled boolean nullable=YES de
 column organizations.tofu_run_image_id uuid nullable=YES
 column organizations.updated_at timestamp with time zone nullable=YES
 column organizations.user_tokens_enabled boolean nullable=YES default true
+column platform_secrets.created_at timestamp with time zone nullable=NO
+column platform_secrets.name character varying(64) nullable=NO
+column platform_secrets.updated_at timestamp with time zone nullable=NO
+column platform_secrets.value text nullable=NO
 column playbook_snapshot_uploads.attempt bigint nullable=NO
 column playbook_snapshot_uploads.capture_manifest jsonb nullable=YES
 column playbook_snapshot_uploads.cleanup_checked_at timestamp with time zone nullable=YES
@@ -1998,6 +2033,13 @@ index CREATE INDEX idx_configuration_versions_status ON public.configuration_ver
 index CREATE INDEX idx_configuration_versions_upload_token ON public.configuration_versions USING btree (upload_token)
 index CREATE INDEX idx_configuration_versions_uploaded_newest ON public.configuration_versions USING btree (created_at, id) WHERE ((status)::text = 'uploaded'::text)
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
+index CREATE UNIQUE INDEX encryption_forgotten_values_pkey ON public.encryption_forgotten_values USING btree (location)
+index CREATE UNIQUE INDEX encryption_key_holders_pkey ON public.encryption_key_holders USING btree (instance_id)
+index CREATE UNIQUE INDEX encryption_keys_pkey ON public.encryption_keys USING btree (key_id)
+index CREATE UNIQUE INDEX idx_encryption_keys_seq ON public.encryption_keys USING btree (seq)
+index CREATE UNIQUE INDEX uq_encryption_keys_active ON public.encryption_keys USING btree (active) WHERE active
+index CREATE UNIQUE INDEX encryption_reencrypt_runs_pkey ON public.encryption_reencrypt_runs USING btree (id)
+index CREATE INDEX idx_encryption_reencrypt_runs_target_seq ON public.encryption_reencrypt_runs USING btree (target_seq)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX git_credential_projects_pkey ON public.git_credential_projects USING btree (git_credential_id, project_id)
@@ -2050,6 +2092,7 @@ index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizatio
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
+index CREATE UNIQUE INDEX platform_secrets_pkey ON public.platform_secrets USING btree (name)
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
@@ -2413,6 +2456,10 @@ constraint change_requests change_requests_pkey PRIMARY KEY (id)
 constraint change_requests fk_change_requests_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint configuration_versions configuration_versions_pkey PRIMARY KEY (id)
 constraint configuration_versions fk_configuration_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+constraint encryption_forgotten_values encryption_forgotten_values_pkey PRIMARY KEY (location)
+constraint encryption_key_holders encryption_key_holders_pkey PRIMARY KEY (instance_id)
+constraint encryption_keys encryption_keys_pkey PRIMARY KEY (key_id)
+constraint encryption_reencrypt_runs encryption_reencrypt_runs_pkey PRIMARY KEY (id)
 constraint gcpo_id_c_configurations fk_gcpo_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations gcpo_id_c_configurations_pkey PRIMARY KEY (id)
 constraint git_credential_projects git_credential_projects_pkey PRIMARY KEY (git_credential_id, project_id)
@@ -2453,6 +2500,7 @@ constraint organization_member_sources fk_organization_member_sources_organizati
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
+constraint platform_secrets platform_secrets_pkey PRIMARY KEY (name)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)
@@ -3399,6 +3447,37 @@ column configuration_versions.vcs_connection_id uuid nullable=YES
 column configuration_versions.vcs_link_generation bigint nullable=YES
 column configuration_versions.vcs_repository character varying(500) nullable=NO default ''::character varying
 column configuration_versions.workspace_id character varying(20) nullable=NO
+column encryption_forgotten_values.digest bytea nullable=NO
+column encryption_forgotten_values.forgotten_at timestamp with time zone nullable=NO
+column encryption_forgotten_values.location text nullable=NO
+column encryption_key_holders.component text nullable=NO
+column encryption_key_holders.instance_id uuid nullable=NO
+column encryption_key_holders.key_ids jsonb nullable=NO
+column encryption_key_holders.sealing_key_id character varying(8) nullable=NO
+column encryption_key_holders.sealing_since timestamp with time zone nullable=NO
+column encryption_key_holders.seen_at timestamp with time zone nullable=NO
+column encryption_key_holders.wanted_key_id character varying(8) nullable=NO
+column encryption_keys.active boolean nullable=NO default false
+column encryption_keys.check_value text nullable=NO
+column encryption_keys.forgotten_at timestamp with time zone nullable=YES
+column encryption_keys.key_id character varying(8) nullable=NO
+column encryption_keys.promoted_at timestamp with time zone nullable=YES
+column encryption_keys.registered_at timestamp with time zone nullable=NO
+column encryption_keys.retired_at timestamp with time zone nullable=YES
+column encryption_keys.seq bigint nullable=NO default nextval('encryption_keys_seq_seq'::regclass)
+column encryption_keys.signing_ended_at timestamp with time zone nullable=YES
+column encryption_reencrypt_runs.columns_rewritten bigint nullable=NO default 0
+column encryption_reencrypt_runs.columns_skipped bigint nullable=NO default 0
+column encryption_reencrypt_runs.failures bigint nullable=NO default 0
+column encryption_reencrypt_runs.finished_at timestamp with time zone nullable=YES
+column encryption_reencrypt_runs.id uuid nullable=NO
+column encryption_reencrypt_runs.objects_rewritten bigint nullable=NO default 0
+column encryption_reencrypt_runs.objects_skipped bigint nullable=NO default 0
+column encryption_reencrypt_runs.settled boolean nullable=NO default false
+column encryption_reencrypt_runs.started_at timestamp with time zone nullable=NO default clock_timestamp()
+column encryption_reencrypt_runs.status character varying(16) nullable=NO
+column encryption_reencrypt_runs.target_key_id character varying(8) nullable=NO
+column encryption_reencrypt_runs.target_seq bigint nullable=NO
 column gcpo_id_c_configurations.created_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.id character varying(24) nullable=NO
 column gcpo_id_c_configurations.organization_id uuid nullable=NO
@@ -3586,6 +3665,10 @@ column organizations.speculative_plan_management_enabled boolean nullable=YES de
 column organizations.tofu_run_image_id uuid nullable=YES
 column organizations.updated_at timestamp with time zone nullable=YES
 column organizations.user_tokens_enabled boolean nullable=YES default true
+column platform_secrets.created_at timestamp with time zone nullable=NO
+column platform_secrets.name character varying(64) nullable=NO
+column platform_secrets.updated_at timestamp with time zone nullable=NO
+column platform_secrets.value text nullable=NO
 column playbook_snapshot_uploads.attempt bigint nullable=NO
 column playbook_snapshot_uploads.capture_manifest jsonb nullable=YES
 column playbook_snapshot_uploads.cleanup_checked_at timestamp with time zone nullable=YES
@@ -4675,6 +4758,13 @@ index CREATE INDEX idx_configuration_versions_status ON public.configuration_ver
 index CREATE INDEX idx_configuration_versions_upload_token ON public.configuration_versions USING btree (upload_token)
 index CREATE INDEX idx_configuration_versions_uploaded_newest ON public.configuration_versions USING btree (created_at, id) WHERE ((status)::text = 'uploaded'::text)
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
+index CREATE UNIQUE INDEX encryption_forgotten_values_pkey ON public.encryption_forgotten_values USING btree (location)
+index CREATE UNIQUE INDEX encryption_key_holders_pkey ON public.encryption_key_holders USING btree (instance_id)
+index CREATE UNIQUE INDEX encryption_keys_pkey ON public.encryption_keys USING btree (key_id)
+index CREATE UNIQUE INDEX idx_encryption_keys_seq ON public.encryption_keys USING btree (seq)
+index CREATE UNIQUE INDEX uq_encryption_keys_active ON public.encryption_keys USING btree (active) WHERE active
+index CREATE UNIQUE INDEX encryption_reencrypt_runs_pkey ON public.encryption_reencrypt_runs USING btree (id)
+index CREATE INDEX idx_encryption_reencrypt_runs_target_seq ON public.encryption_reencrypt_runs USING btree (target_seq)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX git_credential_projects_pkey ON public.git_credential_projects USING btree (git_credential_id, project_id)
@@ -4727,6 +4817,7 @@ index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizatio
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
+index CREATE UNIQUE INDEX platform_secrets_pkey ON public.platform_secrets USING btree (name)
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
@@ -5091,6 +5182,10 @@ constraint change_requests change_requests_pkey PRIMARY KEY (id)
 constraint change_requests fk_change_requests_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint configuration_versions configuration_versions_pkey PRIMARY KEY (id)
 constraint configuration_versions fk_configuration_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+constraint encryption_forgotten_values encryption_forgotten_values_pkey PRIMARY KEY (location)
+constraint encryption_key_holders encryption_key_holders_pkey PRIMARY KEY (instance_id)
+constraint encryption_keys encryption_keys_pkey PRIMARY KEY (key_id)
+constraint encryption_reencrypt_runs encryption_reencrypt_runs_pkey PRIMARY KEY (id)
 constraint gcpo_id_c_configurations fk_gcpo_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations gcpo_id_c_configurations_pkey PRIMARY KEY (id)
 constraint git_credential_projects git_credential_projects_pkey PRIMARY KEY (git_credential_id, project_id)
@@ -5131,6 +5226,7 @@ constraint organization_member_sources fk_organization_member_sources_organizati
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
+constraint platform_secrets platform_secrets_pkey PRIMARY KEY (name)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)

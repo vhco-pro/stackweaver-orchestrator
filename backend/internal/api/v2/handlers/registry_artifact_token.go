@@ -3,8 +3,6 @@
 package handlers
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"strconv"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // AUD-123 gated the Terraform provider-install byte-stream endpoints (binary / SHA256SUMS / .sig)
@@ -29,13 +28,14 @@ import (
 
 const artifactTokenTTL = 15 * time.Minute
 
-// artifactTokenSecret is the HMAC key for provider-artifact capability tokens, set once at startup.
-var artifactTokenSecret []byte
+var artifactTokenKeys crypto.SigningKeys
 
 // SetArtifactTokenSecret installs the signing key. Wiring passes the resolved ENCRYPTION_KEY (or, in
 // deployments without one, an ephemeral per-process key). When empty, capability tokens are disabled
 // and artifact reads fall back to membership auth only.
-func SetArtifactTokenSecret(key []byte) { artifactTokenSecret = key }
+func SetArtifactTokenSecret(key []byte) { SetArtifactTokenSigningKeys(crypto.FixedSigningKey(key)) }
+
+func SetArtifactTokenSigningKeys(keys crypto.SigningKeys) { artifactTokenKeys = keys }
 
 // artifactScope identifies the artifact set a capability token grants access to: the binary,
 // SHA256SUMS and signature of one publication of a provider version. The publication is the
@@ -51,18 +51,16 @@ func mintArtifactToken(scope string) string {
 }
 
 func mintArtifactTokenAt(scope string, issuedAt time.Time) string {
-	if len(artifactTokenSecret) == 0 {
+	payload := fmt.Sprintf("%s:%d", scope, issuedAt.Add(artifactTokenTTL).Unix())
+	tag := artifactTokenKeys.Sign(payload)
+	if tag == "" {
 		return ""
 	}
-	payload := fmt.Sprintf("%s:%d", scope, issuedAt.Add(artifactTokenTTL).Unix())
-	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + signArtifactPayload(payload)
+	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + tag
 }
 
 // verifyArtifactToken reports whether token is a valid, unexpired capability token for scope.
 func verifyArtifactToken(token, scope string) bool {
-	if len(artifactTokenSecret) == 0 || token == "" {
-		return false
-	}
 	b64, sig, ok := strings.Cut(token, ".")
 	if !ok {
 		return false
@@ -72,7 +70,7 @@ func verifyArtifactToken(token, scope string) bool {
 		return false
 	}
 	payload := string(payloadBytes)
-	if !hmac.Equal([]byte(sig), []byte(signArtifactPayload(payload))) {
+	if !artifactTokenKeys.Verify(payload, sig) {
 		return false
 	}
 	// payload = "<scope>:<exp>"; the scope (namespace/name/version) carries no colon, so the last
@@ -86,10 +84,4 @@ func verifyArtifactToken(token, scope string) bool {
 		return false
 	}
 	return true
-}
-
-func signArtifactPayload(payload string) string {
-	mac := hmac.New(sha256.New, artifactTokenSecret)
-	mac.Write([]byte(payload))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

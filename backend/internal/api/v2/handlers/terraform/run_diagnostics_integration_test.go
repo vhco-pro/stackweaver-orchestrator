@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -47,15 +47,10 @@ func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	cryptoSvc, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const private = "retained private canary\n"
-	sealed, err := cryptoSvc.EncryptAtRest([]byte(private))
-	if err != nil {
-		t.Fatal(err)
-	}
+	cryptoSvc := legacy.Keyring(t)
+	value := legacy.Values(t)["private apply diagnostics"]
+	private := value.Plaintext
+	sealed := []byte(value.Ciphertext)
 	key := runnercontract.PrivateDiagnosticExcerptKey(f.runID, "apply", 1)
 	if err := f.store.Put(t.Context(), key, sealed); err != nil {
 		t.Fatal(err)

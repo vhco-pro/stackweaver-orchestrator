@@ -21,7 +21,7 @@ import (
 )
 
 // MaxPlanModulesBytes bounds the modules archive a plan phase uploads and an apply downloads.
-const MaxPlanModulesBytes = 128 << 20
+const MaxPlanModulesBytes = models.MaxPlanModulesBytes
 
 // PlanModulesStaged answers a staged modules archive: its digest, which the plan upload names.
 type PlanModulesStaged struct {

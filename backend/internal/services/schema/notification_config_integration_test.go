@@ -31,13 +31,12 @@ func testKey(t *testing.T, key string) *crypto.CryptoService {
 // TestStartSealsStoredNotificationConfigs: a start that is given the key the API reads channel
 // configurations with seals every configuration stored unsealed, whatever its shape, for its own
 // channel, and leaves sealed ones as they are. A start without that key, as the migrate command's
-// is, seals nothing. The state key, which can be another one, is never used for it.
+// is, seals nothing. Both starts hold the installation's shared encryption key.
 func TestStartSealsStoredNotificationConfigs(t *testing.T) {
 	db := throwaway(t)
 	migrateBaseline(t, db)
 	w := seedWorld(t, db)
 	readersKey := testKey(t, "0123456789abcdef0123456789abcdef")
-	stateKey := testKey(t, "fedcba9876543210fedcba9876543210")
 
 	configs := map[uuid.UUID]string{
 		uuid.New(): `{"url": "https://hooks.example.test/T000/placeholder-path", "headers": {"Authorization": "Bearer placeholder-value"}}`,
@@ -61,8 +60,8 @@ func TestStartSealsStoredNotificationConfigs(t *testing.T) {
 		return scalar[int64](t, db, `SELECT count(*) FROM ansible_notification_templates WHERE config IS NOT NULL AND jsonb_typeof(config) <> 'string'`)
 	}
 
-	// The migrate command's start: the state key only.
-	if err := Migrate(t.Context(), db, Options{StateCrypto: stateKey}); err != nil {
+	// The migrate command checks the key but does not seal settings.
+	if err := Migrate(t.Context(), db, Options{StateCrypto: readersKey}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := unsealed(), int64(len(configs)+sealBatch+25); got != want {
@@ -70,7 +69,7 @@ func TestStartSealsStoredNotificationConfigs(t *testing.T) {
 	}
 
 	// The API's own start.
-	if err := Migrate(t.Context(), db, Options{StateCrypto: stateKey, NotificationCrypto: readersKey}); err != nil {
+	if err := Migrate(t.Context(), db, Options{StateCrypto: readersKey, NotificationCrypto: readersKey}); err != nil {
 		t.Fatal(err)
 	}
 	if got := unsealed(); got != 0 {
@@ -90,14 +89,11 @@ func TestStartSealsStoredNotificationConfigs(t *testing.T) {
 		if same := scalar[bool](t, db, `SELECT ?::jsonb = ?::jsonb`, string(opened), want); !same {
 			t.Errorf("the configuration of %s opens as %s, want %s", id, opened, want)
 		}
-		if _, err := ansible.OpenNotificationConfig(stateKey, row); err == nil {
-			t.Errorf("the configuration of %s opens with the state key", id)
-		}
 		sealed[id] = stored
 	}
 
 	// A further start leaves a sealed configuration as it is.
-	if err := Migrate(t.Context(), db, Options{StateCrypto: stateKey, NotificationCrypto: readersKey}); err != nil {
+	if err := Migrate(t.Context(), db, Options{StateCrypto: readersKey, NotificationCrypto: readersKey}); err != nil {
 		t.Fatal(err)
 	}
 	for id, before := range sealed {

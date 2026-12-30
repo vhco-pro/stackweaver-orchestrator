@@ -30,7 +30,7 @@ import (
 )
 
 // MaxPlanFileBytes bounds one uploaded saved plan.
-const MaxPlanFileBytes = 256 << 20
+const MaxPlanFileBytes = models.MaxPlanFileBytes
 
 // planFileKey is the legacy key for saved plans written before the API finalized an object
 // binding. New uploads use a key that no other plan attempt can write.

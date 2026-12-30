@@ -17,8 +17,6 @@
 package logtoken
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"strconv"
@@ -26,6 +24,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // Grace is how long a minted token works on its own from when it is issued, and how long an older
@@ -43,11 +42,13 @@ type Credential struct {
 }
 
 // secret is the HMAC key, set once at startup.
-var secret []byte
+var signingKeys crypto.SigningKeys
 
 // SetSecret installs the signing key (the resolved ENCRYPTION_KEY). When empty, tokens are neither
 // minted nor accepted, and a log-read-url carries none.
-func SetSecret(key []byte) { secret = key }
+func SetSecret(key []byte) { SetSigningKeys(crypto.FixedSigningKey(key)) }
+
+func SetSigningKeys(keys crypto.SigningKeys) { signingKeys = keys }
 
 // Mint returns a token for reading runID's logs as cred, or "" when signing is disabled or cred
 // names nothing.
@@ -58,9 +59,6 @@ func Mint(runID string, cred Credential) string {
 // MintAt returns a token minted at now for reading runID's logs as cred, or "" when signing is
 // disabled or cred names nothing.
 func MintAt(runID string, cred Credential, now time.Time) string {
-	if len(secret) == 0 {
-		return ""
-	}
 	var kind, id string
 	switch {
 	case cred.APIKeyID != uuid.Nil:
@@ -71,7 +69,11 @@ func MintAt(runID string, cred Credential, now time.Time) string {
 		return ""
 	}
 	payload := fmt.Sprintf("%s:%s:%s:%d", runID, kind, id, now.Add(TTL).Unix())
-	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + sign(payload)
+	tag := sign(payload)
+	if tag == "" {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + tag
 }
 
 // Verify checks that token is a valid, unexpired, correctly signed token for runID and returns the
@@ -87,9 +89,6 @@ func Verify(token, runID string) (Credential, bool) {
 // passed; a nil runAlive refuses tokens past their embedded expiry. An error returned by runAlive
 // is returned to the caller so transient lookup failures are not confused with invalid tokens.
 func VerifyWithRun(token, runID string, now time.Time, runAlive func() (bool, error)) (Credential, bool, error) {
-	if len(secret) == 0 {
-		return Credential{}, false, nil
-	}
 	b64, sig, ok := strings.Cut(token, ".")
 	if !ok {
 		return Credential{}, false, nil
@@ -99,7 +98,7 @@ func VerifyWithRun(token, runID string, now time.Time, runAlive func() (bool, er
 		return Credential{}, false, nil
 	}
 	payload := string(payloadBytes)
-	if !hmac.Equal([]byte(sig), []byte(sign(payload))) {
+	if !signingKeys.Verify(payload, sig) {
 		return Credential{}, false, nil
 	}
 	parts := strings.Split(payload, ":")
@@ -139,7 +138,5 @@ func VerifyWithRun(token, runID string, now time.Time, runAlive func() (bool, er
 }
 
 func sign(payload string) string {
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(payload))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return signingKeys.Sign(payload)
 }

@@ -11,7 +11,9 @@ import (
 
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -44,8 +46,9 @@ var defaultSchemaWaitTiming = schemaWaitTiming{
 var errSchemaWaitTimeout = errors.New("schema checks exceeded the failure window")
 
 // waitForDatabaseSchema keeps the retry diagnostics off the check loop so a full
-// output pipe cannot prevent a database failure from ending startup.
-func waitForDatabaseSchema(ctx context.Context, db *gorm.DB, timing schemaWaitTiming) error {
+// output pipe cannot prevent a database failure from ending startup. It also waits for the key
+// record, and ends with ErrEncryptionKeyRefused when keyring does not match it.
+func waitForDatabaseSchema(ctx context.Context, db *gorm.DB, keyring *crypto.Keyring, timing schemaWaitTiming) error {
 	db = db.Session(&gorm.Session{Logger: db.Logger.LogMode(gormlogger.Silent)})
 	messages := make(chan string, 1)
 	defer close(messages)
@@ -55,7 +58,15 @@ func waitForDatabaseSchema(ctx context.Context, db *gorm.DB, timing schemaWaitTi
 		}
 	}()
 	return waitForSchema(ctx, func(ctx context.Context) ([]string, error) {
-		return schemaReady(ctx, db)
+		missing, err := schemaReady(ctx, db)
+		if err != nil || len(missing) != 0 {
+			return missing, err
+		}
+		err = repository.UseRecordedEncryptionKey(db.WithContext(ctx), keyring)
+		if errors.Is(err, repository.ErrEncryptionKeysUninitialized) {
+			return []string{"encryption key record"}, nil
+		}
+		return nil, err
 	}, timing, func(format string, args ...any) {
 		select {
 		case messages <- fmt.Sprintf(format, args...):
@@ -90,7 +101,7 @@ func waitForSchema(ctx context.Context, check func(context.Context) ([]string, e
 			return ctx.Err()
 		}
 		var newer *schema.NewerVersionError
-		if errors.As(err, &newer) {
+		if errors.As(err, &newer) || errors.Is(err, repository.ErrEncryptionKeyRefused) {
 			return err
 		}
 

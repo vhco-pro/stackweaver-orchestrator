@@ -70,6 +70,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
 	"github.com/michielvha/stackweaver/backend/internal/services/sessions"
 	"github.com/michielvha/stackweaver/backend/internal/services/totp"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -356,6 +357,17 @@ func goldenDB(t *testing.T) (*gorm.DB, string) {
 	// protection after AutoMigrate, so every golden case runs against the protected audit schema.
 	if err := models.MigrateAll(db); err != nil {
 		t.Fatalf("migrate %s: %v", name, err)
+	} // The API records its encryption key when it migrates, and demoseed seeds under a recorded key only.
+	// The harness runs both on the development key.
+	if err := db.AutoMigrate(&models.EncryptionKey{}, &models.EncryptionKeyHolder{}); err != nil {
+		t.Fatalf("create the encryption key tables of %s: %v", name, err)
+	}
+	ring, err := crypto.NewKeyring(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.RegisterEncryptionKeys(db, nil, ring); err != nil {
+		t.Fatalf("record the encryption key of %s: %v", name, err)
 	}
 
 	t.Cleanup(func() {
@@ -1117,7 +1129,7 @@ func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth
 		t.Fatal(err)
 	}
 	router, _ := routes.SetupRoutes(
-		db, probe, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy, options...,
+		db, probe, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy, nil, options...,
 	)
 	return router
 }
@@ -1962,7 +1974,7 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 
 	// The OIDC proxy has no storage or Redis dependency.
 	t.Setenv("STORAGE_BACKEND", "disabled")
-	router, _ := routes.SetupRoutes(db, nil, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, proxy)
+	router, _ := routes.SetupRoutes(db, nil, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, proxy, nil)
 	return router, requested
 }
 

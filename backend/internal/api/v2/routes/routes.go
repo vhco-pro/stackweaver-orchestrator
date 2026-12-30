@@ -5,7 +5,6 @@ package routes
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/url"
@@ -75,6 +74,8 @@ type setupConfig struct {
 	mutationAuthority      handlers.MutationAdmissionAuthority
 	publicationCapacity    *state.PublicationCapacity
 	keyQueues              KeyQueues
+	keyring                *crypto.Keyring
+	signingKeys            crypto.SigningKeys
 	metrics                *metrics.Metrics
 	registryPublishLimiter *handlers.RegistryPublishLimiter
 	vcsPollingEnabled      bool
@@ -102,6 +103,16 @@ func WithAuditVerifyLimits(maxOpenConns int, writeTimeout time.Duration) Option 
 	return func(c *setupConfig) {
 		c.verifyMaxOpenConns, c.verifyWriteTimeout, c.verifyLimitsSet = maxOpenConns, writeTimeout, true
 	}
+}
+
+// WithEncryptionKeyring gives the routes the same keyring as the API's startup writers.
+func WithEncryptionKeyring(keyring *crypto.Keyring) Option {
+	return func(c *setupConfig) { c.keyring = keyring }
+}
+
+// WithEncryptionSigningKeys selects the installation's signing keys for the v2 routes.
+func WithEncryptionSigningKeys(keys crypto.SigningKeys) Option {
+	return func(c *setupConfig) { c.signingKeys = keys }
 }
 
 // WithAuditProtection tells the protection route the mode the API verified when it started. Without it the
@@ -209,6 +220,18 @@ func SetupV2Routes(
 	for _, o := range opts {
 		o(&cfg)
 	}
+	atRestCrypto := cfg.keyring
+	if atRestCrypto == nil {
+		keys, err := encryptionkey.Build(os.Getenv)
+		if err != nil {
+			logger.Fatalf("%v", err)
+			return nil
+		}
+		for _, notice := range keys.Notices {
+			logger.Warnf("%s", notice)
+		}
+		atRestCrypto = keys.Keyring
+	}
 	connectRedis := cfg.redisConnector()
 	// OIDC Discovery Endpoints (unauthenticated - Azure AD calls these to verify tokens)
 	// These must be on the root router, not under /api/v2/, and without auth middleware
@@ -243,23 +266,14 @@ func SetupV2Routes(
 	orgResolver := middleware.NewDBOrgResolver(db)
 	v2.Use(middleware.OrgResolutionWall(orgResolver))
 
-	// Shared AES-256-GCM service for encryption at rest (#95): state objects, sensitive
-	// output values, and VCS connection tokens all encrypt under the single ENCRYPTION_KEY.
-	// nil when no valid key is configured (dev/legacy) - every consumer treats nil as
-	// "store plaintext", preserving backward compatibility with pre-encryption data.
-	var atRestCrypto *crypto.CryptoService
-	if keyBytes := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")); len(keyBytes) > 0 {
-		if cs, cErr := crypto.NewCryptoService(keyBytes); cErr == nil {
-			atRestCrypto = cs
-		} else {
-			logger.Warnf("Encryption at rest disabled: %v", cErr)
-		}
+	signingKeys := cfg.signingKeys
+	if signingKeys == nil {
+		signingKeys = crypto.FixedSigningKey(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
 	}
-
-	// AUD-045: sign run-scoped log-read tokens with the deployment's ENCRYPTION_KEY (stable across
-	// restarts). When unset, the log-read-url is emitted without a token and the CLI authenticates
-	// with its Authorization header.
-	logtoken.SetSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
+	logtoken.SetSigningKeys(signingKeys)
+	terraformHandlers.SetTaskTokenSigningKeys(signingKeys)
+	handlers.SetOAuthStateSigningKeys(signingKeys)
+	handlers.SetArtifactTokenSigningKeys(signingKeys)
 	if authService != nil && db != nil {
 		authService.SetRunLogLookup(func(ctx context.Context, runID string) (*models.Run, error) {
 			var run models.Run
@@ -272,14 +286,6 @@ func SetupV2Routes(
 			return &run, nil
 		})
 	}
-	// Run-task access tokens (webhook access_token → callback / plan-json / config download) use the
-	// same key; the orchestrator (which mints them at delivery) resolves the identical key.
-	terraformHandlers.SetTaskTokenSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
-	// AUD-155: sign the Azure DevOps OAuth `state` with the same key so the callback can prove it
-	// minted the state (the flow is stateless - no session store). An unset key fails state
-	// verification closed rather than trusting a forgeable state.
-	handlers.SetOAuthStateSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
-
 	// VCS Provider Registry (multi-provider support)
 	azureDevOpsManager, err := vcs.NewAzureDevOpsManager()
 	if err != nil {
@@ -303,7 +309,7 @@ func SetupV2Routes(
 		azureDevOpsManager.SetObserver(vcsObserver)
 	}
 	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, func(ctx context.Context, conn *models.VCSConnection) error {
-		return repository.NewVCSConnectionRepository(db).WithContext(ctx).UpdateTokens(conn)
+		return repository.NewVCSConnectionRepository(db).WithContext(ctx).UpdateRefreshedTokens(conn, atRestCrypto.Decrypt)
 	}, atRestCrypto)
 	gitRemoteRepo := repository.NewGitRemoteRepository(db, atRestCrypto)
 	if err := vcsRegistry.ConfigureGit(gitRemoteRepo, vcsObserver); err != nil {
@@ -1018,13 +1024,10 @@ func SetupV2Routes(
 	v2.GET("/kept-states/:id/download", keptStateHandler.Download)
 	v2.DELETE("/kept-states/:id", keptStateHandler.Delete)
 
-	// Get encryption key for variables. Fails loud on a missing/insecure key
-	// (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
-	variableEncryptionKeyBytes := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY"))
-	workspaceHandler.SetProjectMoveVariableKey(variableEncryptionKeyBytes)
+	workspaceHandler.SetProjectMoveKeyring(atRestCrypto)
 	// Create variable service with workspace support for platform variables
 	// Note: variableSetRepo is created later, but we can still use workspace repo for platform vars
-	variableService := variable.NewServiceWithVariableSetsAndWorkspace(variableRepo, nil, workspaceRepo, variableEncryptionKeyBytes)
+	variableService := variable.NewServiceWithKeyring(variableRepo, nil, workspaceRepo, nil, atRestCrypto)
 
 	// Variables Handlers
 	variableHandler := terraformHandlers.NewVariableHandlerV2(variableRepo, workspaceRepo, authService, rbacService, variableService)
@@ -1058,7 +1061,7 @@ func SetupV2Routes(
 
 	// Update variable service to include variable set repo (for variable set support in GetVariablesForRun)
 	// This allows platform variables + variable sets to work together
-	variableService = variable.NewServiceWithVariableSetsAndWorkspace(variableRepo, variableSetRepo, workspaceRepo, variableEncryptionKeyBytes)
+	variableService = variable.NewServiceWithKeyring(variableRepo, variableSetRepo, workspaceRepo, nil, atRestCrypto)
 	// Update the handler with the new service
 	variableHandler = terraformHandlers.NewVariableHandlerV2(variableRepo, workspaceRepo, authService, rbacService, variableService)
 	variableHandler.SetRepositories(orgRepo, projectRepo)
@@ -1369,7 +1372,7 @@ func SetupV2Routes(
 			// Push events also launch templates that opted into webhook launches
 			appHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
-				newWebhookTemplateLaunchService(db, ansibleQueueForWebhook, vcsRegistry, vcsConnectionRepo),
+				newWebhookTemplateLaunchService(db, ansibleQueueForWebhook, vcsRegistry, vcsConnectionRepo, atRestCrypto),
 			)
 			// GitHub sends no delivery above 25 MB, so a larger body is refused before it is read
 			// and before the signature check.
@@ -1478,7 +1481,7 @@ func SetupV2Routes(
 			// Push events also launch templates that opted into webhook launches
 			adoHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
-				newWebhookTemplateLaunchService(db, ansibleQueueForADO, vcsRegistry, vcsConnectionRepo),
+				newWebhookTemplateLaunchService(db, ansibleQueueForADO, vcsRegistry, vcsConnectionRepo, atRestCrypto),
 			)
 
 			// Service Hook receiver (Azure DevOps sends push/PR events here)
@@ -1507,23 +1510,6 @@ func SetupV2Routes(
 	// authService + orgRepo let it gate PRIVATE providers on org membership (AUD-123).
 	providerHandler := handlers.NewRegistryProviderHandler(providerService, gpgKeyRepo, authService, orgRepo, storageClient, orgResolver)
 	providerHandler.SetPublicURL(os.Getenv("STACKWEAVER_PUBLIC_URL"))
-
-	// AUD-147: sign short-TTL provider-artifact capability URLs so `terraform init` can fetch a
-	// private provider's binary/SHA256SUMS/.sig (Terraform sends no credentials to those URLs, which
-	// AUD-123 gated on membership). Prefer the deployment's ENCRYPTION_KEY (stable across restarts and
-	// instances, like the AUD-045 log token); fall back to an ephemeral per-process key when unset so
-	// the capability URLs still work in dev.
-	if artifactKey := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")); len(artifactKey) > 0 {
-		handlers.SetArtifactTokenSecret(artifactKey)
-	} else {
-		ephemeral := make([]byte, 32)
-		if _, err := rand.Read(ephemeral); err != nil {
-			logger.Warnf("registry: could not generate an ephemeral artifact-URL signing key: %v", err)
-		} else {
-			handlers.SetArtifactTokenSecret(ephemeral)
-			logger.Warnf("registry: ENCRYPTION_KEY unset - signing provider-artifact capability URLs with an ephemeral per-process key (set ENCRYPTION_KEY for stability across restarts/instances)")
-		}
-	}
 
 	// tfe_registry_provider resource CRUD (go-tfe registry-providers surface).
 	providerResourceHandler := handlers.NewRegistryProviderResourceHandler(providerRepo, providerVersionRepo, orgRepo, authService, rbacService)
@@ -1693,10 +1679,6 @@ func SetupV2Routes(
 		ansibleRedisQueue = rq
 	}
 
-	// Get encryption key for Ansible credentials. Fails loud on a missing/insecure
-	// key (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
-	encryptionKeyBytes := encryptionkey.Resolve(encryptionkey.AnsibleKey(os.Getenv))
-
 	// Setup Ansible routes
 	ansibleServices := SetupAnsibleRoutes(
 		v2,
@@ -1711,7 +1693,7 @@ func SetupV2Routes(
 		authService,
 		rbacService,
 		ansibleRedisQueue,
-		encryptionKeyBytes,
+		atRestCrypto,
 		vcsRegistry,
 		vcsConnectionRepo,
 		cfg.keyQueues.InventoryDeletes,
@@ -1748,19 +1730,13 @@ func SetupV2Routes(
 	// Initialize ansible config repo (not already created above)
 	ansibleConfigRepo := repository.NewAnsibleConfigRepository(db)
 
-	// Use the same encryption key as Ansible credentials so we can decrypt for self-hosted runner artifacts
-	var runnerCryptoSvc *crypto.CryptoService
-	if len(encryptionKeyBytes) > 0 {
-		runnerCryptoSvc, _ = crypto.NewCryptoService(encryptionKeyBytes)
-	}
-
 	// Initialize inventory service for generating proper Ansible inventory content
 	runnerInventoryService := ansible.NewInventoryService(ansibleInventoryRepo, orgRepo)
 
 	runnerAgentHandler := handlers.NewRunnerAgentHandlerWithRepos(
 		runnerRepo, runnerJobExecRepo, agentPoolRepo, tokenAPIKeyService,
 		ansibleJobRepo, ansiblePlaybookRepo, ansibleInventoryRepo,
-		ansibleCredentialRepo, ansibleConfigRepo, runnerInventoryService, vcsRegistry, runnerCryptoSvc,
+		ansibleCredentialRepo, ansibleConfigRepo, runnerInventoryService, vcsRegistry, atRestCrypto,
 		variableService, storageClient, db,
 	)
 	runnerAgentHandler.SetRBACService(rbacService)
@@ -1839,7 +1815,7 @@ func SetupV2Routes(
 		// then bind each job to that runner's org/pool/assignment. Registered after
 		// /register so the middleware does not apply to it.
 		runnerAuthed := runnerAgent.Group("")
-		runnerAuthed.Use(middleware.RunnerAuth(runnerRepo, &middleware.LauncherTrust{Permissions: rbacService}), runnerRateLimit)
+		runnerAuthed.Use(middleware.RunnerAuth(runnerRepo, &middleware.LauncherTrust{Permissions: rbacService}), runnerRateLimit, middleware.RequireEncryptionLease(atRestCrypto))
 		{
 			// A job token (#933, D1) reaches one job's data and nothing that acts for the runner.
 			runnerAuthed.POST("/heartbeat", middleware.RequireRunnerToken(), middleware.RequireJobTokenLauncher(), runnerAgentHandler.Heartbeat)
@@ -1917,25 +1893,17 @@ func SetupV2Routes(
 	return ansibleServices
 }
 
-// ansibleEncryptionKeyBytes derives the 32-byte AES key from
-// ANSIBLE_ENCRYPTION_KEY / ENCRYPTION_KEY, failing loud on a missing/insecure
-// key (AUD-013) unless DEV_INSECURE_KEY=1 is set.
-func ansibleEncryptionKeyBytes() []byte {
-	return encryptionkey.Resolve(encryptionkey.AnsibleKey(os.Getenv))
-}
-
 // newWebhookTemplateLaunchService builds the job service used by VCS push
 // webhooks to launch templates with launch_on_webhook: full variable-set
 // merging, update-on-launch gating, and server-side clone-URL resolution -
 // identical semantics to UI launches.
-func newWebhookTemplateLaunchService(db *gorm.DB, q queue.Queue, vcsRegistry *vcs.ProviderRegistry, vcsConnectionRepo *repository.VCSConnectionRepository) *ansible.JobService {
-	encryptionKey := ansibleEncryptionKeyBytes()
-	variableService := variable.NewServiceWithTemplateVariables(
+func newWebhookTemplateLaunchService(db *gorm.DB, q queue.Queue, vcsRegistry *vcs.ProviderRegistry, vcsConnectionRepo *repository.VCSConnectionRepository, keyring *crypto.Keyring) *ansible.JobService {
+	variableService := variable.NewServiceWithKeyring(
 		repository.NewVariableRepository(db),
 		repository.NewVariableSetRepository(db),
 		repository.NewWorkspaceRepository(db),
 		repository.NewAnsibleJobTemplateVariableRepository(db),
-		encryptionKey,
+		keyring,
 	)
 	jobService := ansible.NewJobServiceWithVariables(
 		repository.NewAnsibleJobRepository(db),

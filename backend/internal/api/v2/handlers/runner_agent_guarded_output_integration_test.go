@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 )
@@ -81,6 +83,16 @@ func TestGuardedOutputRefusesExpiredOriginalReporterAndUnsignedProgress(t *testi
 	}
 	t.Cleanup(func() { _ = f.db.Delete(&public).Error })
 	request("apply-job", runnercontract.JobOutputRequest{PrivateDiagnostics: []byte("diagnostic-canary")}, http.StatusOK)
+	keyring, err := crypto.NewCryptoService(secretVarsTestKey)
+	if err != nil {
+		t.Fatal("constructing the diagnostic fixture keyring")
+	}
+	ciphertext, err := f.jobDataStore.Get(t.Context(), runnercontract.PrivateDiagnosticExcerptKey(run.ID, "apply", run.Attempt))
+	if err != nil {
+		t.Fatal("the private diagnostic writer did not store the object")
+	}
+	legacy.CheckSealed(t, keyring, string(ciphertext))
+
 	if err := f.db.Model(&hold).Updates(map[string]any{"execution_deadline": now.Add(-time.Minute), "report_deadline": now.Add(-time.Second)}).Error; err != nil {
 		t.Fatal(err)
 	}

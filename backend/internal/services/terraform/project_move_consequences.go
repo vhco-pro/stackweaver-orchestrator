@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/gitcredential"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/oidc"
@@ -84,18 +85,18 @@ type ProjectMovePreview struct {
 
 // ProjectMoveConsequences compares an authorized source and destination for the same workspace.
 // Only names, identifiers and safe effective settings leave the resolvers.
-func ProjectMoveConsequences(db *gorm.DB, source, proposed *models.Workspace, encryptionKey []byte, allowedRegistries []string) (ProjectMovePreview, error) {
+func ProjectMoveConsequences(db *gorm.DB, source, proposed *models.Workspace, keyring *crypto.Keyring, allowedRegistries []string) (ProjectMovePreview, error) {
 	blockers, err := ProjectMoveBlockers(db, proposed, allowedRegistries)
 	if err != nil {
 		return ProjectMovePreview{}, err
 	}
-	out, err := DescribeProjectMove(db, source, proposed, encryptionKey)
+	out, err := DescribeProjectMove(db, source, proposed, keyring)
 	out.Blockers = blockers
 	return out, err
 }
 
 // DescribeProjectMove reads the consequences after the caller has checked blockers.
-func DescribeProjectMove(db *gorm.DB, source, proposed *models.Workspace, encryptionKey []byte) (ProjectMovePreview, error) {
+func DescribeProjectMove(db *gorm.DB, source, proposed *models.Workspace, keyring *crypto.Keyring) (ProjectMovePreview, error) {
 	out := ProjectMovePreview{
 		SourceProjectID: source.ProjectID.String(), DestinationProjectID: proposed.ProjectID.String(),
 		DetachedVariableSets: []string{},
@@ -119,7 +120,7 @@ func DescribeProjectMove(db *gorm.DB, source, proposed *models.Workspace, encryp
 		}
 	}
 	slices.Sort(out.DetachedVariableSets)
-	vars := variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(db), nil, nil, encryptionKey)
+	vars := variable.NewServiceWithKeyring(repository.NewVariableRepository(db), nil, nil, nil, keyring)
 	out.Variables, err = vars.WorkspaceVariableChanges(db.Statement.Context, source, proposed, before.sets, after.sets)
 	if err != nil {
 		return out, err

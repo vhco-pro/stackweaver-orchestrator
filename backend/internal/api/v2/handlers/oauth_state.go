@@ -3,12 +3,12 @@
 package handlers
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // AUD-155: the Azure DevOps OAuth `state` parameter carried a uuid nonce that was generated at
@@ -41,38 +41,37 @@ const (
 	stateGitHubAppChoose oauthStatePurpose = "github-app-choose"
 )
 
-// oauthStateSecret is the HMAC key for signed OAuth state, set once at startup from ENCRYPTION_KEY.
-var oauthStateSecret []byte
+var oauthStateKeys crypto.SigningKeys
 
 // SetOAuthStateSecret installs the signing key (the resolved ENCRYPTION_KEY). When empty, state
 // verification fails closed (every callback is rejected) rather than silently trusting an
 // unsigned state.
-func SetOAuthStateSecret(key []byte) { oauthStateSecret = key }
+func SetOAuthStateSecret(key []byte) { SetOAuthStateSigningKeys(crypto.FixedSigningKey(key)) }
+
+func SetOAuthStateSigningKeys(keys crypto.SigningKeys) { oauthStateKeys = keys }
 
 // mintOAuthState wraps the business payload (e.g. "org|adoOrg|return|nonce") in a signed,
 // expiring envelope for the given flow, safe to pass through an OAuth redirect. Returns "" when
 // signing is disabled.
 func mintOAuthState(purpose oauthStatePurpose, payload string) string {
-	if len(oauthStateSecret) == 0 {
-		return ""
-	}
 	body := base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." +
 		strconv.FormatInt(time.Now().Add(oauthStateTTL).Unix(), 10)
-	return body + "." + signOAuthState(purpose, body)
+	tag := signOAuthState(purpose, body)
+	if tag == "" {
+		return ""
+	}
+	return body + "." + tag
 }
 
 // verifyOAuthState returns the original payload when state is a valid, unexpired, correctly-signed
 // envelope minted by this deployment for the given flow; otherwise ok is false. Fails closed when
 // no secret is set.
 func verifyOAuthState(purpose oauthStatePurpose, state string) (string, bool) {
-	if len(oauthStateSecret) == 0 {
-		return "", false
-	}
 	body, sig, ok := cutLast(state, ".")
 	if !ok {
 		return "", false
 	}
-	if !hmac.Equal([]byte(sig), []byte(signOAuthState(purpose, body))) {
+	if !oauthStateKeys.Verify(string(purpose)+"\x00"+body, sig) {
 		return "", false
 	}
 	b64, expStr, ok := strings.Cut(body, ".")
@@ -93,11 +92,7 @@ func verifyOAuthState(purpose oauthStatePurpose, state string) (string, bool) {
 // signOAuthState signs the purpose together with the body. The purposes are fixed constants
 // and the separator cannot occur in one, so no two (purpose, body) pairs sign the same input.
 func signOAuthState(purpose oauthStatePurpose, body string) string {
-	mac := hmac.New(sha256.New, oauthStateSecret)
-	mac.Write([]byte(purpose))
-	mac.Write([]byte{0})
-	mac.Write([]byte(body))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return oauthStateKeys.Sign(string(purpose) + "\x00" + body)
 }
 
 // cutLast splits s on the final occurrence of sep (the signature is appended last, and the body

@@ -3,13 +3,13 @@
 package handlers
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // loginCodeKeyLabel is the HKDF label of the key stored authorization codes are signed with.
@@ -41,21 +41,25 @@ func loginCodeKey(encryptionKey []byte) []byte {
 }
 
 // sealLoginCode encodes entry with a signature over all of it: base64(json) "." signature.
-func sealLoginCode(key []byte, entry storedAuthCode) (string, error) {
+func sealLoginCode(keys crypto.SigningKeys, entry storedAuthCode) (string, error) {
 	raw, err := json.Marshal(entry)
 	if err != nil {
 		return "", fmt.Errorf("encoding the authorization code: %w", err)
 	}
 	body := base64.RawURLEncoding.EncodeToString(raw)
-	return body + "." + signLoginCode(key, body), nil
+	tag := keys.Sign(body)
+	if tag == "" {
+		return "", errors.New("signing the authorization code: the signing key is unavailable")
+	}
+	return body + "." + tag, nil
 }
 
 // openLoginCode returns the entry sealLoginCode stored under code. Redis holds the entry but is
 // not trusted with it: the entry names the user a token is created for, so one that is unsigned,
 // altered, stored under another code or past its expiry is refused.
-func openLoginCode(key []byte, code, sealed string, now time.Time) (storedAuthCode, error) {
+func openLoginCode(keys crypto.SigningKeys, code, sealed string, now time.Time) (storedAuthCode, error) {
 	body, sig, ok := cutLast(sealed, ".")
-	if !ok || !hmac.Equal([]byte(sig), []byte(signLoginCode(key, body))) {
+	if !ok || !keys.Verify(body, sig) {
 		return storedAuthCode{}, errLoginCodeInvalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
@@ -70,10 +74,4 @@ func openLoginCode(key []byte, code, sealed string, now time.Time) (storedAuthCo
 		return storedAuthCode{}, errLoginCodeInvalid
 	}
 	return entry, nil
-}
-
-func signLoginCode(key []byte, body string) string {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(body))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

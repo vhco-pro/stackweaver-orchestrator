@@ -31,7 +31,7 @@ func measuredAPI(t *testing.T) (*metrics.Metrics, *gin.Engine, *httptest.Server)
 	t.Setenv("STORAGE_BACKEND", "disabled")
 	t.Setenv("DEV_INSECURE_KEY", "1")
 	gin.DefaultWriter, gin.DefaultErrorWriter = io.Discard, io.Discard
-	r, _ := routes.SetupRoutes(nil, nil, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, nil)
+	r, _ := routes.SetupRoutes(nil, nil, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, nil, nil)
 	r.GET("/measured/:id", func(c *gin.Context) { c.String(http.StatusOK, "found") })
 	r.POST("/measured/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	r.GET("/measured/:id/absent", func(c *gin.Context) { c.String(http.StatusNotFound, "absent") })

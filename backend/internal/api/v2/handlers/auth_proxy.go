@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -182,10 +183,15 @@ type AuthProxyConfig struct {
 	// same secret so decoy ids are stable across replicas - otherwise
 	// an attacker round-robin'd across replicas sees divergent fake
 	// ids while a real user's ids stay stable, distinguishing real
-	// vs decoy. When nil, `NewAuthProxy` derives the keys from
+	// vs decoy. When nil, `NewAuthProxy` derives the decoy key from
 	// EncryptionKey instead. Read from `STACKWEAVER_DECOY_SECRET`
 	// (base64-encoded ≥32 bytes) in main.go.
 	DecoySecret []byte
+	// StoredDecoySecret supplies the installation's stored decoy secret, which every replica shares
+	// and which keys reset-decoy-secret replaces while they run. DecoySecret wins over it.
+	StoredDecoySecret func() []byte
+	// SigningKeys supplies the installation keys trusted for login-page cookies.
+	SigningKeys crypto.SigningKeys
 
 	// BFFClientID and BFFClientSecret are the confidential client the API completes browser
 	// sign-in with. Without them browser sign-in is unavailable.
@@ -204,9 +210,8 @@ type AuthProxyConfig struct {
 	SignIn          browserSignIn
 	BrowserSessions *auth.Sessions
 
-	// EncryptionKey is the install's resolved ENCRYPTION_KEY. When DecoySecret is unset, the
-	// session-cookie key and the decoy-id key are derived from it, so every replica of an
-	// install (which all share ENCRYPTION_KEY) signs and verifies the same cookies.
+	// EncryptionKey is the installation's resolved ENCRYPTION_KEY. It supplies
+	// the decoy key when neither DecoySecret nor StoredDecoySecret is set.
 	EncryptionKey []byte
 	// LoginNameLockoutThreshold is the number of failed password
 	// attempts per loginName within `LoginNameLockoutWindow` that
@@ -257,10 +262,8 @@ type AuthProxy struct {
 	// real user's ids do.
 	decoySecret []byte
 
-	// sessionCookieKey signs the login UI's `sessions` and verification-check cookies. It is
-	// STACKWEAVER_DECOY_SECRET when set, otherwise derived from ENCRYPTION_KEY with its own HKDF
-	// label, so it never equals the decoy-id key.
-	sessionCookieKey []byte
+	// sessionCookieKeys sign and verify the login UI's cookies.
+	sessionCookieKeys crypto.SigningKeys
 
 	// decoyOrgIDs tracks every fake organization id the proxy has
 	// issued via `deriveDecoySnowflake(secret, "org:"+loginName)` in
@@ -337,6 +340,7 @@ func NewAuthProxy(config AuthProxyConfig) *AuthProxy {
 	// Decoy-id and session-cookie HMAC keys (Round 21 Finding 1): STACKWEAVER_DECOY_SECRET when
 	// set, otherwise derived from ENCRYPTION_KEY so every replica shares them (proxySecrets).
 	secret, cookieKey := proxySecrets(config)
+	sessionKeys := deriveSigningKeys(config.SigningKeys, sessionCookieKeyLabel, cookieKey)
 
 	p := &AuthProxy{
 		config: config,
@@ -351,7 +355,7 @@ func NewAuthProxy(config AuthProxyConfig) *AuthProxy {
 		userReadyTimeout:   defaultUserReadyTimeout,
 		LoginNameLimiter:   middleware.NewLoginNameRateLimiter(lockoutThreshold, lockoutWindow),
 		decoySecret:        secret,
-		sessionCookieKey:   cookieKey,
+		sessionCookieKeys:  sessionKeys,
 		decoyOrgIDsEntries: make(map[string]*list.Element),
 		decoyOrgIDsLRU:     list.New(),
 		decoyOrgIDsCap:     defaultDecoyOrgIDsCap,
@@ -1017,21 +1021,13 @@ func respondError(c *gin.Context, status int, message string) {
 
 // sessionCookieHMACDomain is the domain-separation tag prepended to the
 // HMAC input so the session-cookie HMAC tag can never be confused with
-// any other HMAC use of the same `sessionCookieKey`. Round 25 Wave 6 (item 19
+// any other HMAC use of the same key. Round 25 Wave 6 (item 19
 // / R25a #3).
 const sessionCookieHMACDomain = "stackweaver-session-cookie-v1:"
 
-// signSessionCookie computes the HMAC-SHA256 tag for `payload` using
-// `sessionCookieKey` (STACKWEAVER_DECOY_SECRET when configured, otherwise derived from
-// ENCRYPTION_KEY, so every replica shares it). The tag is
-// returned as base64url-no-padding so it's a fixed 43 chars, separated
-// from the payload by a `.` (which never appears in base64url). Round
-// 25 Wave 6 (item 19 / R25a #3).
+// signSessionCookie returns the base64url HMAC tag using the current signing key.
 func (p *AuthProxy) signSessionCookie(payload []byte) string {
-	mac := hmac.New(sha256.New, p.sessionCookieKey)
-	mac.Write([]byte(sessionCookieHMACDomain))
-	mac.Write(payload)
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return p.sessionCookieKeys.Sign(sessionCookieHMACDomain + string(payload))
 }
 
 // verifySessionCookie returns the JSON payload of `cookieVal` if the
@@ -1047,14 +1043,7 @@ func (p *AuthProxy) verifySessionCookie(cookieVal string) ([]byte, bool) {
 	}
 	tag := cookieVal[:idx]
 	payload := cookieVal[idx+1:]
-	expected, err := base64.RawURLEncoding.DecodeString(tag)
-	if err != nil {
-		return nil, false
-	}
-	mac := hmac.New(sha256.New, p.sessionCookieKey)
-	mac.Write([]byte(sessionCookieHMACDomain))
-	mac.Write([]byte(payload))
-	if !hmac.Equal(expected, mac.Sum(nil)) {
+	if !p.sessionCookieKeys.Verify(sessionCookieHMACDomain+payload, tag) {
 		return nil, false
 	}
 	return []byte(payload), true
@@ -1112,8 +1101,8 @@ func (p *AuthProxy) writeSessionCookie(c *gin.Context, entries []sessionEntry) {
 			logger.Warnf("Failed to marshal sessions cookie: %s", failure.Class(err))
 			return
 		}
-		signed := p.signSessionCookie(data) + "." + string(data)
-		if len(url.QueryEscape(signed)) <= SessionCookieMaxBytes || len(entries) <= 1 {
+		tagAndDelimiterBytes := base64.RawURLEncoding.EncodedLen(sha256.Size) + 1
+		if tagAndDelimiterBytes+len(url.QueryEscape(string(data))) <= SessionCookieMaxBytes || len(entries) <= 1 {
 			break
 		}
 		// Remove the oldest entry (first element).
@@ -1125,7 +1114,11 @@ func (p *AuthProxy) writeSessionCookie(c *gin.Context, entries []sessionEntry) {
 		logger.Warnf("Failed to marshal sessions cookie: %s", failure.Class(err))
 		return
 	}
-	signed := p.signSessionCookie(data) + "." + string(data)
+	tag := p.signSessionCookie(data)
+	if tag == "" {
+		return
+	}
+	signed := tag + "." + string(data)
 
 	maxAge := 0 // session-only (DR-7)
 	// Secure tracks the browser-visible scheme, not just GIN_MODE. Gating it
@@ -1777,7 +1770,7 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 		}
 		var decoyOrgID string
 		if probedLoginName != "" {
-			decoyOrgID = deriveDecoySnowflake(p.decoySecret, "org:"+probedLoginName)
+			decoyOrgID = deriveDecoySnowflake(p.decoyKey(), "org:"+probedLoginName)
 		}
 
 		// Publish: cookie + decoyOrg registry + response body.
@@ -2439,7 +2432,7 @@ func (p *AuthProxy) GetSession(c *gin.Context) {
 	// with deterministic hash-derived ids so repeated probes of the
 	// same unknown loginName look identical to a real user.
 	if entry := p.findSessionEntry(c, sessionID); entry != nil && entry.Decoy {
-		c.Data(http.StatusOK, "application/json", buildDecoyGetSessionResponse(entry, p.decoySecret, p.zitadelSessionLifetime()))
+		c.Data(http.StatusOK, "application/json", buildDecoyGetSessionResponse(entry, p.decoyKey(), p.zitadelSessionLifetime()))
 		return
 	}
 
@@ -2567,7 +2560,7 @@ func (p *AuthProxy) SearchSessions(c *gin.Context) {
 	// All entries are decoys → no upstream call needed; synthesize the
 	// whole response.
 	if len(realIDs) == 0 {
-		body := buildDecoySearchSessionsResponse(decoyEntries, p.decoySecret, p.zitadelSessionLifetime())
+		body := buildDecoySearchSessionsResponse(decoyEntries, p.decoyKey(), p.zitadelSessionLifetime())
 		c.Data(http.StatusOK, "application/json", body)
 		return
 	}
@@ -2589,7 +2582,7 @@ func (p *AuthProxy) SearchSessions(c *gin.Context) {
 	// one row per cookie session, matching the row count + shape of a
 	// real all-real result.
 	if statusCode == http.StatusOK && len(decoyEntries) > 0 {
-		spliced := spliceDecoyRowsIntoSearchResponse(respBody, decoyEntries, p.decoySecret, p.zitadelSessionLifetime())
+		spliced := spliceDecoyRowsIntoSearchResponse(respBody, decoyEntries, p.decoyKey(), p.zitadelSessionLifetime())
 		if spliced != nil {
 			c.Data(http.StatusOK, "application/json", spliced)
 			return
@@ -3498,7 +3491,7 @@ func (p *AuthProxy) userScopedProxyWithMethod(c *gin.Context, method, zitadelPat
 				matchedReal = append(matchedReal, *e)
 			}
 			if e.Decoy && e.LoginName != "" {
-				if deriveDecoySnowflake(p.decoySecret, "user:"+e.LoginName) == targetUserID {
+				if deriveDecoySnowflake(p.decoyKey(), "user:"+e.LoginName) == targetUserID {
 					matchedDecoy = e
 				}
 			}
@@ -3726,7 +3719,7 @@ func (p *AuthProxy) gateUserCode(c *gin.Context, userID string) (decoy, ok bool)
 				break
 			}
 			if e.Decoy && e.LoginName != "" {
-				if deriveDecoySnowflake(p.decoySecret, "user:"+e.LoginName) == userID {
+				if deriveDecoySnowflake(p.decoyKey(), "user:"+e.LoginName) == userID {
 					matchedDecoy = true
 				}
 			}

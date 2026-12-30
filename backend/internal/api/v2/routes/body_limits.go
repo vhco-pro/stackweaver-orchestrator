@@ -5,10 +5,10 @@ package routes
 import (
 	"encoding/base64"
 	"os"
-	"strconv"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 const (
@@ -31,10 +31,7 @@ var maxStateVersionBodyBytes = 2*int64(base64.StdEncoding.EncodedLen(handlers.Ma
 // maxConfigurationUploadBytes is the limit of a configuration archive: 500 MiB, or
 // STACKWEAVER_MAX_CONFIG_UPLOAD_MB.
 func maxConfigurationUploadBytes() int64 {
-	if mb, err := strconv.ParseInt(os.Getenv("STACKWEAVER_MAX_CONFIG_UPLOAD_MB"), 10, 64); err == nil && mb > 0 {
-		return mb << 20
-	}
-	return 500 << 20
+	return int64(settings.ConfigurationUploadBytes(os.Getenv))
 }
 
 // LargeBodyLimits returns the routes that take a body larger than middleware.DefaultMaxBodyBytes,

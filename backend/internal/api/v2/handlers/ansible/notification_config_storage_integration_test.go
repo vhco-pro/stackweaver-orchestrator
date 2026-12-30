@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 )
@@ -41,7 +42,9 @@ func TestNotificationConfigIsStoredSealed(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "hooks.example.test/T000/placeholder-path") || !strings.Contains(body, "Bearer placeholder-value") {
 		t.Fatalf("PATCH = %d, want 200 with the settings: %s", code, body)
 	}
-	assertSealed(t, c.storedChannel(t), "https://hooks.example.test/T000/placeholder-path")
+	stored := c.storedChannel(t)
+	assertSealed(t, stored, "https://hooks.example.test/T000/placeholder-path")
+	legacy.CheckSealed(t, c.crypto, stored.Secret)
 
 	// Created.
 	var org models.Organization

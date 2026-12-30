@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -133,7 +134,11 @@ func TestProjectMoveConsequences(t *testing.T) {
 	before, after := *ws, *ws
 	before.Project, after.Project, after.ProjectID = *source, *destination, destination.ID
 	before.Project.Organization, after.Project.Organization = *org, *org
-	preview, err := ProjectMoveConsequences(db.WithContext(t.Context()), &before, &after, key, nil)
+	keyring, err := crypto.NewCryptoService(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := ProjectMoveConsequences(db.WithContext(t.Context()), &before, &after, keyring, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

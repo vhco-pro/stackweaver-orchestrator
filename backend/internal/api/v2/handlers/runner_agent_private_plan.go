@@ -26,7 +26,7 @@ func (h *RunnerAgentHandler) capturePrivatePlan(ctx context.Context, run *models
 		}
 		return nil
 	}
-	if len(output) > 128<<20 || !strings.HasPrefix(strings.TrimSpace(output), "{") || !json.Valid([]byte(output)) {
+	if len(output) > models.MaxPrivatePlanJSONBytes || !strings.HasPrefix(strings.TrimSpace(output), "{") || !json.Valid([]byte(output)) {
 		return errors.New("the reported plan JSON is invalid or exceeds its artifact limit")
 	}
 	digest := sha256.Sum256([]byte(output))

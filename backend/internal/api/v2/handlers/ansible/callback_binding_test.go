@@ -114,7 +114,7 @@ func newCallbackFixture(t *testing.T) *callbackFixture {
 	f.keys = apikey.NewService(repository.NewAPIKeyRepository(db), repository.NewOrganizationRepository(db), repository.NewProjectRepository(db), repository.NewTeamRepository(db))
 	authService := auth.NewService(repository.NewUserRepository(db))
 	authService.SetAPIKeyService(f.keys)
-	f.router, f.services = routes.SetupRoutes(db, nil, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, nil, nil)
+	f.router, f.services = routes.SetupRoutes(db, nil, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, nil, nil, nil)
 	return f
 }
 

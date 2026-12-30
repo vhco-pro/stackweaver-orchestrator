@@ -5,6 +5,7 @@
 package terraform
 
 import (
+	"bytes"
 	"crypto/md5" //nolint:gosec // Required by the state upload contract.
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +29,32 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+func TestSingleSensitiveOutputRefusesUnreadableValue(t *testing.T) {
+	f := setupStateVersionContract(t)
+	ring, err := crypto.NewKeyring(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, resources := repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db)
+	svc := state.NewService(repository.NewStateVersionRepository(f.db), nil, repository.NewWorkspaceRepository(f.db), f.store, state.NewMaterializer(outputs, resources, ring), ring)
+	f.router = stateVersionContractRouterWithService(f.db, f.store, svc)
+	v := models.StateVersion{WorkspaceID: f.workspace.ID, RunID: &f.runID, Version: 1}
+	if err := f.db.Create(&v).Error; err != nil {
+		t.Fatal(err)
+	}
+	out := models.StateVersionOutput{StateVersionID: v.ID, Name: "secret", Sensitive: true, ValueEncrypted: true, Value: "sw1:12345678:unreadable"}
+	if err := f.db.Create(&out).Error; err != nil {
+		t.Fatal(err)
+	}
+	status, body := f.call(t, f.owner.ID, http.MethodGet, "/state-version-outputs/"+out.ID, "")
+	if bytes.Contains(body, []byte(out.Value)) {
+		t.Fatal("the response carries the ciphertext")
+	}
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("The state cannot be opened")) {
+		t.Fatalf("reading an unreadable sensitive output returned %d %s, want 409 that says the state cannot be opened", status, body)
+	}
+}
 
 func TestOutputsRead(t *testing.T) {
 	for _, mode := range []string{"missing", "capacity", "query", "success", "workspace-first", "restricted", "poll", "wrong key"} {

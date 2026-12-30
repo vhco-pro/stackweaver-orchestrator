@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -64,6 +65,9 @@ func TestVarsetVariableUpdateRace(t *testing.T) {
 		}
 		if !row.Sensitive || !row.Encrypted || row.Value == plain {
 			t.Errorf("sensitive %v encrypted %v plain text %v, want a sensitive, encrypted value", row.Sensitive, row.Encrypted, row.Value == plain)
+		}
+		if !crypto.IsSealedEnvelope(row.Value) {
+			t.Error("the sensitive variable does not carry the encryption envelope")
 		}
 		if got, err := vars.GetDecryptedVariableSetValue(row); err != nil || got != plain {
 			t.Errorf("value reads back as %q (%v), want %q", got, err, plain)

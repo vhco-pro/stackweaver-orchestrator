@@ -174,7 +174,7 @@ func TestSetupRoutesPingsItsProbe(t *testing.T) {
 		{"no probe", nil, http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, _ := SetupRoutes(nil, tc.probe, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, nil)
+			r, _ := SetupRoutes(nil, tc.probe, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, nil, nil)
 			if w := serve(r, http.MethodGet, "/readyz"); w.Code != tc.want {
 				t.Errorf("/readyz answered %d, want %d", w.Code, tc.want)
 			}

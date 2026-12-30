@@ -24,6 +24,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/executor"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -31,10 +32,7 @@ import (
 
 func (f *agentPrepFixture) planModulesRouter(t *testing.T, store *requiredInputStore) (*gin.Engine, *apikey.Service, *crypto.CryptoService) {
 	t.Helper()
-	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	cs := legacy.Keyring(t)
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	h := &RunnerAgentHandler{
 		db:             f.db,
@@ -83,7 +81,8 @@ func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 		t.Fatalf("mint: %d", code)
 	}
 	collectPlanInputs(t, r, "plan-job", run.ID)
-	modules := []byte("modules archive holding private module code: secret-module-body")
+	legacyArchive := legacy.Values(t)["plan module archives"]
+	modules := []byte(legacyArchive.Plaintext)
 	other := []byte("a stale archive from an earlier try")
 	for _, body := range [][]byte{other, modules} {
 		if rec := rawPost(t, r, "plan-job", "/api/v2/runner/jobs/"+run.ID+"/plan-modules", body); rec.Code != http.StatusOK {
@@ -94,6 +93,19 @@ func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 	if rec := rawPost(t, r, "plan-job", "/api/v2/runner/jobs/"+run.ID+"/plan-modules", modules); rec.Code != http.StatusOK {
 		t.Fatalf("restage: %d", rec.Code)
 	}
+	key := models.PlanModulesObjectKey(run.ID, 1, digestOf(modules))
+	raw, err := store.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal("the staged modules archive was not stored")
+	}
+	legacy.CheckSealed(t, cs, string(raw))
+	opened, err := cs.DecryptAtRest(raw, nil)
+	if err != nil || !bytes.Equal(opened, modules) {
+		t.Fatal("the current archive did not open to the staged bytes")
+	}
+	if err := store.Put(t.Context(), key, []byte(legacyArchive.Ciphertext)); err != nil {
+		t.Fatal("storing the legacy staged modules archive")
+	}
 	plan := []byte("PK\x03\x04 saved plan")
 	if rec := uploadPlanNaming(t, r, "plan-job", run.ID, plan, digestOf(modules)); rec.Code != http.StatusOK {
 		t.Fatalf("plan upload: %d (%s)", rec.Code, rec.Body.String())
@@ -101,14 +113,6 @@ func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 	artifact, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
 	if err != nil || !found || hex.EncodeToString(artifact.ModulesDigest) != digestOf(modules) || artifact.ModulesSizeBytes != int64(len(modules)) {
 		t.Fatalf("plan record modules binding = %x/%d, %v %v", artifact.ModulesDigest, artifact.ModulesSizeBytes, found, err)
-	}
-	key := models.PlanModulesObjectKey(run.ID, 1, digestOf(modules))
-	raw, err := store.Get(t.Context(), key)
-	if err != nil || bytes.Contains(raw, []byte("secret-module-body")) {
-		t.Fatalf("stored archive missing or readable as plaintext: %v", err)
-	}
-	if opened, err := cs.DecryptAtRest(raw, nil); err != nil || !bytes.Equal(opened, modules) {
-		t.Fatalf("stored archive does not open: %v", err)
 	}
 	if _, err := store.Get(t.Context(), models.PlanModulesObjectKey(run.ID, 1, digestOf(other))); err == nil {
 		t.Fatal("a staged archive the plan does not name survived finalization")
