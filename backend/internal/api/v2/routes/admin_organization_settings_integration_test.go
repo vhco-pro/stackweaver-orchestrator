@@ -97,7 +97,10 @@ func TestAdminOrganizationSettings_SetByANonMember(t *testing.T) {
 				t.Helper()
 				adminOrganizationPatch(t, f, f.orgA.Name, caller.token, caller.cookie, attrs, http.StatusOK)
 			}
-			patch(`{"hosted-max-concurrent-jobs":null}`)
+			// Hosted reservations span all pools in a group, so give this fixture both groups.
+			originalGroup := "settings-" + uuid.NewString()
+			movedGroup := originalGroup + "-moved"
+			patch(fmt.Sprintf(`{"hosted-max-concurrent-jobs":null,"hosted-placement-group":%q}`, originalGroup))
 			pool, err := repository.NewAgentPoolRepository(f.db).GetHosted(f.orgA.ID)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, f.db.Delete(pool).Error) })
@@ -110,7 +113,7 @@ func TestAdminOrganizationSettings_SetByANonMember(t *testing.T) {
 				seedAdminOrganizationSettingRow(t, f.db, r)
 				return r
 			}
-			original, blue := launcher("default"), launcher("blue")
+			original, moved := launcher(originalGroup), launcher(movedGroup)
 			project := &models.Project{OrganizationID: f.orgA.ID, Name: "settings-" + uuid.NewString()[:8]}
 			seedAdminOrganizationSettingRow(t, f.db, project)
 			var runs []string
@@ -168,13 +171,13 @@ func TestAdminOrganizationSettings_SetByANonMember(t *testing.T) {
 				require.Equal(t, &original.ID, held.RunnerID)
 			}
 
-			patch(`{"hosted-placement-group":"blue"}`)
+			patch(fmt.Sprintf(`{"hosted-placement-group":%q}`, movedGroup))
 			require.ErrorIs(t, claim(runs[1]), repository.ErrClaimForbidden)
 			// A refused start leaves the reservation until it is released.
 			release(original, runs[1:2])
-			patch(`{"hosted-max-concurrent-jobs":2,"hosted-placement-group":"blue","cache-size-limit":100}`)
+			patch(fmt.Sprintf(`{"hosted-max-concurrent-jobs":2,"hosted-placement-group":%q,"cache-size-limit":100}`, movedGroup))
 			reserve(original)
-			reserve(blue, runs[1:2]...)
+			reserve(moved, runs[1:2]...)
 			var running models.Run
 			require.NoError(t, f.db.Take(&running, "id = ?", runs[0]).Error)
 			require.Equal(t, &original.ID, running.RunnerID)
