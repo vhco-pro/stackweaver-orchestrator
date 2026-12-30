@@ -126,7 +126,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		}
 		switch kind {
 		case models.JobTypeAnsibleJob:
-			job, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(ctx, jobID, runnerID, settings.RunTimeoutLimits(os.Getenv), req)
+			job, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(ctx, jobID, runnerID, settings.RunTimeoutLimits(os.Getenv), req, ansible.RenderClaimInventory)
 			if err != nil {
 				return err
 			}

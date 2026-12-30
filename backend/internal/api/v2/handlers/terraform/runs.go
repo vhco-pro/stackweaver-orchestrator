@@ -1390,7 +1390,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	version, err := h.stateVersionRepo.GetByRunID(run)
+	version, err := h.stateVersionRepo.GetByRunID(run, workspace.ProjectID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		apierror.Internal(c, "Reading run state version", err)
 		return

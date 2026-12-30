@@ -87,10 +87,11 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 		workspace   bool
 		speculative bool
 		want        bool
+		wantStatus  models.RunStatus
 	}{
-		{name: "push to a workspace that auto-applies", commit: captureHead, workspace: true, want: true},
-		{name: "push to a workspace that does not", commit: captureNext, want: false},
-		{name: "pull request on a workspace that auto-applies", commit: captureHead, workspace: true, speculative: true, want: false},
+		{name: "push to a workspace that auto-applies", commit: captureHead, workspace: true, want: true, wantStatus: models.RunStatusApplying},
+		{name: "push to a workspace that does not", commit: captureNext, wantStatus: models.RunStatusPlanned},
+		{name: "pull request on a workspace that auto-applies", commit: captureHead, workspace: true, speculative: true, wantStatus: models.RunStatusPlannedAndFinished},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := *f.wsApp
@@ -107,7 +108,7 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 				t.Fatalf("queueCapturedRun: created %v, %v", created, err)
 			}
 			var stored models.Run
-			if err := f.db.Select("auto_apply", "auto_apply_explicit").First(&stored, "id = ?", run.ID).Error; err != nil {
+			if err := f.db.First(&stored, "id = ?", run.ID).Error; err != nil {
 				t.Fatal(err)
 			}
 			if stored.AutoApply != tc.want {
@@ -115,6 +116,17 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 			}
 			if stored.AutoApplyExplicit {
 				t.Error("VCS capture stored an explicit approval")
+			}
+			if err := f.db.Model(&ws).UpdateColumn("auto_apply", !tc.workspace).Error; err != nil {
+				t.Fatal(err)
+			}
+			stored.PlanOutput = models.PlanOutput{"format_version": "1.2", "AddCount": float64(1)}
+			h := &RunnerAgentHandler{db: f.db}
+			if err := h.completeRunPhase(t.Context(), &stored, "plan", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Status != tc.wantStatus {
+				t.Errorf("plan status after editing the workspace = %s, want %s", stored.Status, tc.wantStatus)
 			}
 		})
 	}

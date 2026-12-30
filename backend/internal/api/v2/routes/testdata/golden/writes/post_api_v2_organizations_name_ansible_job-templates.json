@@ -121,6 +121,9 @@
                 "job-type": {
                   "type": "string"
                 },
+                "launch-on-inventory-change": {
+                  "type": "boolean"
+                },
                 "limit": {
                   "type": "string"
                 },
@@ -286,8 +289,10 @@
         "has-host-config-key": false,
         "host-config-key": "",
         "identity-binding-id": null,
+        "inventory-change-launch-error": null,
         "job-slice-count": 2,
         "job-type": "run",
+        "launch-on-inventory-change": false,
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "golden-write-template",
@@ -343,6 +348,17 @@
             "properties": {
               "identity-binding-id": {
                 "type": "string"
+              },
+              "inventory-change-launch-error": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
               },
               "playbook-source-mode": {
                 "type": "string"

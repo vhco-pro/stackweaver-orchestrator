@@ -2073,6 +2073,34 @@ func TestGoldenResponses(t *testing.T) {
 				return
 			}
 			got := h.capture(t, router, rt.Method, rt.Path)
+			if route == "GET /api/v2/ansible/jobs/:id" {
+				var template models.AnsibleJobTemplate
+				if err := h.db.Take(&template, "id = ?", h.families["job-templates"]).Error; err != nil {
+					t.Fatalf("reading the template for the inventory launch: %v", err)
+				}
+				// The job keeps the sync's identifier even if the history row is gone.
+				job := models.AnsibleJob{
+					ProjectID: template.ProjectID, InventoryID: template.InventoryID, PlaybookID: &template.PlaybookID,
+					TemplateID: &template.ID, Name: "inventory change", JobType: models.AnsibleJobTypeRun,
+					LaunchType: models.JobLaunchInventoryChange, TriggerInventorySyncID: new(uuid.New()), Status: models.AnsibleJobStatusSuccessful,
+				}
+				if err := h.db.Create(&job).Error; err != nil {
+					t.Fatalf("seeding the inventory change job: %v", err)
+				}
+				t.Cleanup(func() {
+					if err := h.db.Delete(&job).Error; err != nil {
+						t.Error(err)
+					}
+				})
+				const variantID = "recording_inventory_change_job_id"
+				h.named[variantID] = job.ID.String()
+				variant := h.captureWith(t, router, rt.Method, rt.Path, map[string]string{"id": variantID})
+				if variant.Status != http.StatusOK {
+					t.Fatalf("reading the job an inventory change launched = HTTP %d, want 200", variant.Status)
+				}
+				got.Variants = append(got.Variants, variant.Body)
+				got.NullTypes = append(got.NullTypes, variant.NullTypes...)
+			}
 			if route == "GET /api/v2/runs/:id" {
 				run := &models.Run{ID: h.families["runs"]}
 				t.Cleanup(func() {

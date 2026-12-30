@@ -452,10 +452,15 @@ func TestNullInAnUpdateClearsOrIsRefused(t *testing.T) {
 			}
 
 			absent, body := f.patch(t, m, "")
-			if m.typ != "workspaces" || m.attr != "id" { // the ssh-key route has no other member
-				if absent.status != http.StatusOK || f.stored(t, m) != before {
-					t.Errorf("not sent: %d, stored %q, want 200 and %q: %s", absent.status, f.stored(t, m), before, body)
+			wantAbsentStatus := http.StatusOK
+			if m.route == "workspace ssh-key" {
+				wantAbsentStatus = http.StatusUnprocessableEntity
+				if !strings.Contains(absent.detail(), "data.attributes.id") {
+					t.Errorf("not sent: missing attribute detail: %s", body)
 				}
+			}
+			if stored := f.stored(t, m); absent.status != wantAbsentStatus || stored != before {
+				t.Errorf("not sent: %d, stored %q, want %d and %q: %s", absent.status, stored, wantAbsentStatus, before, body)
 			}
 
 			check := func(value string, refused refusal) answered {

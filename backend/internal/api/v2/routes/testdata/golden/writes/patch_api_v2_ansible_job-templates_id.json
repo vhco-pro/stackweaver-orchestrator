@@ -120,6 +120,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "launch-on-inventory-change": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "launch-on-webhook": {
                   "type": "boolean",
                   "nullable": true
@@ -278,8 +282,10 @@
         "has-host-config-key": true,
         "host-config-key": "\u003csecret\u003e",
         "identity-binding-id": "\u003cuuid\u003e",
+        "inventory-change-launch-error": null,
         "job-slice-count": 1,
         "job-type": "run",
+        "launch-on-inventory-change": false,
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "baseline-compliance",
@@ -372,6 +378,17 @@
         "properties": {
           "attributes": {
             "properties": {
+              "inventory-change-launch-error": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
               "playbook-source-mode": {
                 "type": "string"
               },

@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -15,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/runtask"
+	"gorm.io/gorm"
 )
 
 // RunTaskHandlerV2 serves organization run tasks (tfe_organization_run_task, JSON:API type "tasks"):
@@ -201,6 +203,24 @@ func (h *RunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*models.Ru
 	return t, authedOrg, true
 }
 
+// readableAttachments keeps the attachments whose workspace the caller may read, as the workspace
+// task routes decide it. Managing or seeing an organization's run tasks grants no workspace access.
+func (h *RunTaskHandlerV2) readableAttachments(c *gin.Context, organizationID uuid.UUID, wts []models.WorkspaceTask) ([]models.WorkspaceTask, bool) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		taskError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return nil, false
+	}
+	readable := make([]models.WorkspaceTask, 0, len(wts))
+	for i := range wts {
+		ws := wts[i].Workspace
+		if ws != nil && hasWorkspaceRunTaskAccess(c.Request.Context(), h.rbacService, user.ID, ws, organizationID, rbac.PermissionWorkspaceRead) {
+			readable = append(readable, wts[i])
+		}
+	}
+	return readable, true
+}
+
 // Create handles POST /organizations/:name/tasks.
 func (h *RunTaskHandlerV2) Create(c *gin.Context) {
 	org, ok := h.authOrg(c, c.Param("name"), true, "Organization not found")
@@ -305,7 +325,14 @@ func (h *RunTaskHandlerV2) List(c *gin.Context) {
 	}
 	data := make([]jsonapi.Resource[RunTaskAttributes], 0, len(tasks))
 	for i := range tasks {
-		wts, _ := h.wsTaskRepo.ListByTask(tasks[i].ID)
+		wts, err := h.wsTaskRepo.ListByTask(tasks[i].ID)
+		if err != nil {
+			apierror.Internal(c, "Reading run task attachments", err)
+			return
+		}
+		if wts, ok = h.readableAttachments(c, org.ID, wts); !ok {
+			return
+		}
 		data = append(data, formatRunTask(&tasks[i], org.Name, wts))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, total))
@@ -317,7 +344,14 @@ func (h *RunTaskHandlerV2) Read(c *gin.Context) {
 	if !ok {
 		return
 	}
-	wts, _ := h.wsTaskRepo.ListByTask(t.ID)
+	wts, err := h.wsTaskRepo.ListByTask(t.ID)
+	if err != nil {
+		apierror.Internal(c, "Reading run task attachments", err)
+		return
+	}
+	if wts, ok = h.readableAttachments(c, org.ID, wts); !ok {
+		return
+	}
 	resp := jsonapi.Document{Data: formatRunTask(t, org.Name, wts)}
 	if c.Query("include") == "workspace_tasks" || c.Query("include") == "workspace_tasks.workspace" {
 		included := make([]jsonapi.Resource[WorkspaceTaskAttributes], 0, len(wts))
@@ -425,7 +459,19 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 	if h.cryptoService != nil {
 		decrypt = h.cryptoService.Decrypt
 	}
-	if err := h.repo.Update(&loaded, t, decrypt); err != nil {
+	// The response lists the attachments as they are once the edit is stored. A failed read undoes
+	// the edit.
+	var wts []models.WorkspaceTask
+	var readErr error
+	err := h.repo.Update(&loaded, t, decrypt, func(tx *gorm.DB) error {
+		wts, readErr = repository.NewWorkspaceTaskRepository(tx).ListByTask(t.ID)
+		return readErr
+	})
+	if readErr != nil {
+		apierror.Internal(c, "Reading run task attachments", readErr)
+		return
+	}
+	if err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -436,7 +482,9 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update run task")
 		return
 	}
-	wts, _ := h.wsTaskRepo.ListByTask(t.ID)
+	if wts, ok = h.readableAttachments(c, org.ID, wts); !ok {
+		return
+	}
 	jsonapi.WriteDocument(c, http.StatusOK, formatRunTask(t, org.Name, wts))
 }
 

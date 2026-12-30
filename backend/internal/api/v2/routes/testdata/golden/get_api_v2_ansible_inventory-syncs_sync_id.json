@@ -5,6 +5,7 @@
   "body": {
     "data": {
       "attributes": {
+        "commit": "",
         "created-at": "\u003ctimestamp\u003e",
         "error": "",
         "finished-at": "\u003ctimestamp\u003e",

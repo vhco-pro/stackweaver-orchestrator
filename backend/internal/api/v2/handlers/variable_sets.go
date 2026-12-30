@@ -370,6 +370,10 @@ type UpdateVariableSetRequestV2 struct {
 			Global      *bool   `json:"global,omitempty"`   // TFE: when true, applies to all workspaces
 			Priority    *bool   `json:"priority,omitempty"` // TFE: when true, overrides other variables
 		} `json:"attributes"`
+		Meta struct {
+			ExpectedWorkspaceIDs jsonapi.NotNull[[]string] `json:"expected-workspace-ids,omitempty" doc:"The workspace IDs seen before editing. When sent, with or without the workspaces relationship, the server returns HTTP 409 if the current IDs differ."`
+			ExpectedProjectIDs   jsonapi.NotNull[[]string] `json:"expected-project-ids,omitempty" doc:"The project IDs seen before editing. When sent, with or without the projects relationship, the server returns HTTP 409 if the current IDs differ."`
+		} `json:"meta,omitempty"`
 		Relationships struct {
 			// A list replaces the set's attachments and an empty one removes them all; a relationship
 			// that is not sent leaves them as they are, so the two must stay apart.
@@ -389,10 +393,15 @@ type UpdateVariableSetRequestV2 struct {
 	} `json:"data" binding:"required"`
 }
 
+// targetRefusal answers for an attachment target the set cannot take. It has the signature of
+// jsonapi.WriteError, which is what a request without a stale-list precondition passes.
+type targetRefusal func(c *gin.Context, status int, title, detail string)
+
 // workspacesToAttach returns the workspaces refs name. A set attaches to the workspaces its owner has:
 // those of its project, or of its organization. It writes the JSON:API error for the first reference it
 // refuses and returns false, so a caller stores all of them or none. A workspace named twice counts once.
-func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID) ([]string, bool) {
+// A target the set cannot take is answered through refuse.
+func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID, refuse targetRefusal) ([]string, bool) {
 	if len(refs) == 0 {
 		return nil, true
 	}
@@ -419,11 +428,11 @@ func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *m
 		if variableSet.ProjectID != nil {
 			// One answer for every workspace elsewhere, so it does not tell which ones exist.
 			if err != nil || workspace.ProjectID != *variableSet.ProjectID {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Workspace "+ref.ID+" is not in the project that owns this variable set")
+				refuse(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Workspace "+ref.ID+" is not in the project that owns this variable set")
 				return nil, false
 			}
 		} else if err != nil || !orgProjects[workspace.ProjectID] {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found: "+ref.ID)
+			refuse(c, http.StatusNotFound, "Not Found", "Workspace not found: "+ref.ID)
 			return nil, false
 		}
 		if !slices.Contains(ids, ref.ID) {
@@ -435,7 +444,7 @@ func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *m
 
 // projectsToAttach returns the projects refs name. A project-owned set attaches to its own project only,
 // an organization-owned one to the projects of its organization. It reports as workspacesToAttach does.
-func (h *VariableSetHandlerV2) projectsToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID) ([]uuid.UUID, bool) {
+func (h *VariableSetHandlerV2) projectsToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID, refuse targetRefusal) ([]uuid.UUID, bool) {
 	if len(refs) == 0 {
 		return nil, true
 	}
@@ -457,11 +466,11 @@ func (h *VariableSetHandlerV2) projectsToAttach(c *gin.Context, variableSet *mod
 		}
 		if variableSet.ProjectID != nil {
 			if id != *variableSet.ProjectID {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Project "+ref.ID+" does not own this variable set")
+				refuse(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Project "+ref.ID+" does not own this variable set")
 				return nil, false
 			}
 		} else if !orgProjects[id] {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found: "+ref.ID)
+			refuse(c, http.StatusNotFound, "Not Found", "Project not found: "+ref.ID)
 			return nil, false
 		}
 		if !slices.Contains(ids, id) {
@@ -812,6 +821,7 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 	// error ignored (`// Ignore errors for now`), so a mid-loop failure returned 201 with
 	// variables/assignments silently dropped and no rollback.
 	var variables []*models.VariableSetVariable
+	directs := false
 	if len(req.Data.Relationships.Vars.Data) > 0 {
 		seenKeys := make(map[string]int, len(req.Data.Relationships.Vars.Data))
 		for i, varData := range req.Data.Relationships.Vars.Data {
@@ -901,6 +911,7 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 				return
 			}
 			seenKeys[key] = pos
+			directs = directs || ansible.CheckStoredVariable(category, key, value) != nil
 
 			variable := &models.VariableSetVariable{
 				Key:         key,
@@ -920,20 +931,17 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		}
 	}
 
-	workspaceIDs, ok := h.workspacesToAttach(c, variableSet, req.Data.Relationships.Workspaces.Data)
+	workspaceIDs, ok := h.workspacesToAttach(c, variableSet, req.Data.Relationships.Workspaces.Data, jsonapi.WriteError)
 	if !ok {
 		return
 	}
-	projectIDs, ok := h.projectsToAttach(c, variableSet, req.Data.Relationships.Projects.Data)
+	projectIDs, ok := h.projectsToAttach(c, variableSet, req.Data.Relationships.Projects.Data, jsonapi.WriteError)
 	if !ok {
 		return
 	}
 
-	// A new set: nothing else writes it yet, so its own variables are judged as they are sent.
-	for _, v := range variables {
-		if !h.varsetVariableDirects(v) {
-			continue
-		}
+	// New variables were checked in plaintext, as when adding one to an existing set.
+	if directs {
 		guard, ok := h.guardVarset(c, user.ID, variableSet, variableSet.Global, projectIDs)
 		if !ok {
 			return
@@ -946,7 +954,6 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 			}
 			return
 		}
-		break
 	}
 	if err := h.variableSetRepo.CreateWithRelations(variableSet, variables, workspaceIDs, projectIDs); err != nil {
 		if apierror.ProjectNotFound(c, err) {
@@ -998,6 +1005,22 @@ func (h *VariableSetHandlerV2) keepsOwner(c *gin.Context, variableSet *models.Va
 	return same
 }
 
+var (
+	errVarsetAssignmentsChanged = errors.New("variable set assignments changed")
+	errVarsetTargetRefused      = errors.New("variable set target refused")
+)
+
+func writeVarsetAssignmentsChanged(c *gin.Context) {
+	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The variable set assignments changed. Reload the assignments and review them before saving.")
+}
+
+// sameAttachmentIDs compares a stored list and the IDs the editor saw, independent of order.
+func sameAttachmentIDs(stored, expected []string) bool {
+	slices.Sort(stored)
+	slices.Sort(expected)
+	return slices.Equal(stored, expected)
+}
+
 // UpdateVariableSet handles PATCH /api/v2/varsets/:id or PATCH /api/v2/organizations/:name/varsets/:id
 // TFE spec: PUT/PATCH /api/v2/varsets/:varset_id
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#update-a-variable-set
@@ -1033,6 +1056,12 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	case rels.Parent.Data.Null:
 		jsonapi.WriteNullRefused(c, "data.relationships.parent.data", "a variable set always has an owner")
 		return
+	case req.Data.Meta.ExpectedWorkspaceIDs.Null:
+		jsonapi.WriteNullRefused(c, "data.meta.expected-workspace-ids", "send an empty list if there were no workspace attachments")
+		return
+	case req.Data.Meta.ExpectedProjectIDs.Null:
+		jsonapi.WriteNullRefused(c, "data.meta.expected-project-ids", "send an empty list if there were no project attachments")
+		return
 	}
 	if !h.keepsOwner(c, variableSet, rels.Parent.Data.Value) {
 		return
@@ -1061,16 +1090,46 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		columns["priority"] = *attrs.Priority
 	}
 
+	// A stored list that differs from the one the editor saw is a conflict, whether or not this
+	// request writes that list: a workspace edit of a set that has become project-wide would not do
+	// what the editor saw it do.
+	expectedWorkspaces := req.Data.Meta.ExpectedWorkspaceIDs.Pointer()
+	expectedProjects := req.Data.Meta.ExpectedProjectIDs.Pointer()
+	stale := func(locked *models.VariableSet) bool {
+		currentWorkspaces, currentProjects := attachmentIDs(locked)
+		return expectedWorkspaces != nil && !sameAttachmentIDs(currentWorkspaces, *expectedWorkspaces) ||
+			expectedProjects != nil && !sameAttachmentIDs(currentProjects, *expectedProjects)
+	}
+	// A target can be refused because it was deleted after the editor read the list. That is a
+	// conflict, which tells the editor to reload, so the lists are compared before the refusal.
+	refuse := func(c *gin.Context, status int, title, detail string) {
+		_, err := h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSet.ID, func(_ *gorm.DB, locked *models.VariableSet) (map[string]any, error) {
+			if stale(locked) {
+				return nil, errVarsetAssignmentsChanged
+			}
+			return nil, errVarsetTargetRefused
+		})
+		switch {
+		case errors.Is(err, errVarsetTargetRefused):
+			jsonapi.WriteError(c, status, title, detail)
+		case errors.Is(err, errVarsetAssignmentsChanged):
+			writeVarsetAssignmentsChanged(c)
+		default:
+			logger.Errorf("Failed to check the assignments of variable set %s: %v", variableSet.ID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update variable set")
+		}
+	}
+
 	workspaceRefs, projectRefs := rels.Workspaces.Data.Pointer(), rels.Projects.Data.Pointer()
 	var workspaceIDs []string
 	if workspaceRefs != nil {
-		if workspaceIDs, ok = h.workspacesToAttach(c, variableSet, *workspaceRefs); !ok {
+		if workspaceIDs, ok = h.workspacesToAttach(c, variableSet, *workspaceRefs, refuse); !ok {
 			return
 		}
 	}
 	var projectIDs []uuid.UUID
 	if projectRefs != nil {
-		if projectIDs, ok = h.projectsToAttach(c, variableSet, *projectRefs); !ok {
+		if projectIDs, ok = h.projectsToAttach(c, variableSet, *projectRefs, refuse); !ok {
 			return
 		}
 	}
@@ -1118,6 +1177,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 
 	variableSetID := variableSet.ID
 	variableSet, err = h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSetID, func(tx *gorm.DB, locked *models.VariableSet) (map[string]any, error) {
+		if stale(locked) {
+			return nil, errVarsetAssignmentsChanged
+		}
 		projectsChange := false
 		if projectRefs != nil {
 			var err error
@@ -1153,6 +1215,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		return
 	}
 	switch {
+	case errors.Is(err, errVarsetAssignmentsChanged):
+		writeVarsetAssignmentsChanged(c)
+		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
 		return
@@ -1241,7 +1306,7 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 		return
 	}
 
-	ids, ok := h.workspacesToAttach(c, variableSet, req.Data)
+	ids, ok := h.workspacesToAttach(c, variableSet, req.Data, jsonapi.WriteError)
 	if !ok {
 		return
 	}
@@ -1323,7 +1388,7 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 		return
 	}
 
-	ids, ok := h.projectsToAttach(c, variableSet, req.Data)
+	ids, ok := h.projectsToAttach(c, variableSet, req.Data, jsonapi.WriteError)
 	if !ok {
 		return
 	}

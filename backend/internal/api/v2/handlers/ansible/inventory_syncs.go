@@ -171,6 +171,7 @@ func formatInventorySyncResponse(sync *models.AnsibleInventorySync, includeOutpu
 		HostsDiscovered:  sync.HostsDiscovered,
 		GroupsDiscovered: sync.GroupsDiscovered,
 		Error:            sync.Error,
+		Commit:           sync.Commit,
 		StartedAt:        jsonapi.FormatTimePtr(sync.StartedAt),
 		FinishedAt:       jsonapi.FormatTimePtr(sync.FinishedAt),
 		CreatedAt:        jsonapi.FormatTime(sync.CreatedAt),

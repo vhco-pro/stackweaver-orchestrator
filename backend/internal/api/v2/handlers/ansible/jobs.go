@@ -1298,6 +1298,10 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 		r := jsonapi.ToOne(job.ScheduleID.String(), "schedules")
 		relationships.Schedule = &r
 	}
+	if job.TriggerInventorySyncID != nil {
+		r := jsonapi.ToOne(job.TriggerInventorySyncID.String(), "inventory-syncs")
+		relationships.InventorySync = &r
+	}
 	if job.WorkflowJobID != nil {
 		r := jsonapi.ToOne(job.WorkflowJobID.String(), "ansible-workflow-jobs")
 		relationships.WorkflowJob = &r

@@ -933,6 +933,17 @@
                     "identity-binding-id": {
                       "type": "string"
                     },
+                    "inventory-change-launch-error": {
+                      "type": "object",
+                      "properties": {
+                        "at": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "playbook-source-mode": {
                       "type": "string"
                     },
@@ -1208,6 +1219,49 @@
                       "type": "string"
                     },
                     "slice-group-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "exit-code": {
+                      "type": "integer"
+                    },
+                    "finished-at": {
+                      "type": "string"
+                    },
+                    "placement": {
+                      "properties": {
+                        "identity-binding-id": {
+                          "type": "string"
+                        },
+                        "queue-cap": {
+                          "type": "integer"
+                        },
+                        "queue-in-flight": {
+                          "type": "integer"
+                        },
+                        "queue-position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "runner-id": {
+                      "type": "string"
+                    },
+                    "slice-group-id": {
+                      "type": "string"
+                    },
+                    "started-at": {
                       "type": "string"
                     }
                   }
@@ -2617,6 +2671,17 @@
                       "identity-binding-id": {
                         "type": "string"
                       },
+                      "inventory-change-launch-error": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        }
+                      },
                       "playbook-source-mode": {
                         "type": "string"
                       },
@@ -3255,6 +3320,7 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*ProjectHandlerV2).List-fm",
       "query": [
         "filter[names]",
+        "filter[permissions][create-variable-sets]",
         "filter[permissions][update]",
         "page",
         "page[number]",
@@ -4462,6 +4528,17 @@
                     "properties": {
                       "identity-binding-id": {
                         "type": "string"
+                      },
+                      "inventory-change-launch-error": {
+                        "type": "object",
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        }
                       },
                       "playbook-source-mode": {
                         "type": "string"

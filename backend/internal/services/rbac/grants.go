@@ -219,6 +219,15 @@ func (s *Service) ProjectReadScope(ctx context.Context, userID, orgID uuid.UUID)
 	return c.scope(ResourceTypeProject, PermissionProjectRead), nil
 }
 
+// VariableSetCreateProjectScope lists projects on which CheckVariableSetPermission allows creation.
+func (s *Service) VariableSetCreateProjectScope(ctx context.Context, userID, orgID uuid.UUID) (repository.ReadScope, error) {
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return repository.ReadScope{}, err
+	}
+	return c.scope(ResourceTypeVariableSet, PermissionVariableSets), nil
+}
+
 // PlaybookReadScope returns the projects whose playbooks the caller can read.
 func (s *Service) PlaybookReadScope(ctx context.Context, userID, orgID uuid.UUID) (repository.ReadScope, error) {
 	c, err := s.callerGrants(ctx, userID, orgID)

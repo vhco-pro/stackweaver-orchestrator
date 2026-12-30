@@ -152,9 +152,9 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 		// Fetch teams for this user in this organization
 		teams, err := h.teamRepo.WithContext(c.Request.Context()).GetTeamsByUserIDWithSSOProvider(member.User.ID, org.ID)
 		if err != nil {
-			logger.Warnf("OrganizationMembershipHandlerV2.List - Failed to fetch teams for user %s: %v", member.User.ID, err)
-			// Continue with empty teams array
-			teams = nil
+			logger.Warnf("Reading teams for organization membership %s: %v", member.ID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read the membership's teams")
+			return
 		}
 
 		// Build teams relationship data
@@ -368,9 +368,9 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 	// Fetch teams for this user in this organization
 	teams, err := h.teamRepo.WithContext(c.Request.Context()).GetTeamsByUserIDWithSSOProvider(member.User.ID, org.ID)
 	if err != nil {
-		logger.Warnf("OrganizationMembershipHandlerV2.GetByID - Failed to fetch teams for user %s: %v", member.User.ID, err)
-		// Continue with empty teams array
-		teams = nil
+		logger.Warnf("Reading teams for organization membership %s: %v", member.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read the membership's teams")
+		return
 	}
 
 	// Only the teams the caller may see (team visibility rule).

@@ -23,6 +23,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -106,6 +107,7 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 		c.Next()
 	})
 	router.PATCH("/organizations/:name", orgH.Update)
+	router.GET("/organizations/:name/organization-memberships", memH.List)
 	router.GET("/organization-memberships/:id", memH.GetByID)
 	router.GET("/organizations/:name/teams", teamH.List)
 	router.GET("/organizations/:name/teams/:teamName", teamH.Get)
@@ -190,4 +192,76 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
 		}
 	}
+
+	t.Run("team roster query error is not an empty roster", func(t *testing.T) {
+		const hook = "test:team-membership-read-error"
+		queries := db.Callback().Query()
+		readFailed := false
+		if err := queries.Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]models.OrganizationMember); ok {
+				readFailed = true
+				_ = tx.AddError(errors.New("organization memberships unavailable"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := queries.Remove(hook); err != nil {
+				t.Error(err)
+			}
+		})
+		path := "/teams/" + ownersTeam.ID.String() + "?include=organization-memberships"
+		got := call(http.MethodGet, path, owner.ID, "")
+		if !readFailed {
+			t.Fatal("the request did not reach the roster query")
+		}
+		if got != http.StatusInternalServerError {
+			t.Errorf("reading the team with an unavailable roster = %d, want 500", got)
+		}
+	})
+
+	t.Run("membership team query error is not an empty team list", func(t *testing.T) {
+		assignment := models.TeamMember{TeamID: openTeam.ID, UserID: member.ID}
+		if err := db.Create(&assignment).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Delete(&assignment).Error; err != nil {
+				t.Error(err)
+			}
+		})
+
+		const hook = "test:membership-team-read-error"
+		queries := db.Callback().Query()
+		readFailed := false
+		if err := queries.After("gorm:query").Before("gorm:preload").Register(hook, func(tx *gorm.DB) {
+			if teams, ok := tx.Statement.Dest.(*[]repository.TeamWithSSOProvider); ok && len(*teams) == 1 && (*teams)[0].ID == openTeam.ID {
+				readFailed = true
+				_ = tx.AddError(errors.New("membership team lookup unavailable"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := queries.Remove(hook); err != nil {
+				t.Error(err)
+			}
+		})
+
+		for _, tc := range []struct{ name, path string }{
+			{"list", "/organizations/" + orgA.Name + "/organization-memberships"},
+			{"show", "/organization-memberships/" + memberMembership.ID.String()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				readFailed = false
+				got := call(http.MethodGet, tc.path, owner.ID, "")
+				if !readFailed {
+					t.Fatal("the request did not reach the member's team query")
+				}
+				if got != http.StatusInternalServerError {
+					t.Errorf("reading memberships with an unavailable team lookup = %d, want 500", got)
+				}
+			})
+		}
+	})
 }

@@ -22,9 +22,13 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 }
-              }
+              },
+              "required": [
+                "id"
+              ]
             },
             "id": {
               "type": "string",

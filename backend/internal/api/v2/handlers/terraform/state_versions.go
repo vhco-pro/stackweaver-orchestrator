@@ -1157,8 +1157,14 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		return
 	}
 
-	if err := h.stateService.RemoveResourceFromState(c.Request.Context(), workspaceID, req.Address); err != nil {
+	ctx := c.Request.Context()
+	version, err := h.stateService.RemoveResource(ctx, workspaceID, workspace.ProjectID, req.Address)
+	if err != nil {
 		if apierror.StateMutationConflict(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
+			return
+		}
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			writeWorkspaceProjectChanged(c)
 			return
 		}
 		// Only these errors carry a text for the caller. A storage error names the platform's account.
@@ -1182,14 +1188,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		return
 	}
 
-	// Removing a resource writes a new state version; answer with it, read back as the latest
-	// (RemoveResourceFromState saves it and returns only an error).
-	latest, err := h.stateVersionRepo.GetLatest(workspaceID)
-	if err != nil || latest == nil {
-		apierror.Internal(c, "Failed to read the state version the removal wrote", err)
-		return
-	}
-	h.writeCreatedVersion(c, latest)
+	h.writeCreatedVersion(c, version)
 }
 
 // Delete deletes a state version (StackWeaver-specific feature)

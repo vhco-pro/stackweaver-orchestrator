@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -19,10 +20,18 @@ type AssignSSHKeyRequest struct {
 		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
-			ID json.RawMessage `json:"id"`
+			ID sshKeyIDAttribute `json:"id" binding:"required"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
+
+// sshKeyIDAttribute is data.attributes.id as sent, so AssignSSHKey can tell a missing member, a null
+// and another type apart. The API reference describes it as a required, nullable string: binding's
+// required is read by the document only, the validator skips it on a struct.
+type sshKeyIDAttribute struct{ json.RawMessage }
+
+// NullableElem reports the type the member carries.
+func (sshKeyIDAttribute) NullableElem() reflect.Type { return reflect.TypeFor[string]() }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
 func (r *AssignSSHKeyRequest) PrimaryType() (string, bool) {
@@ -70,8 +79,13 @@ func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 	if !jsonapi.ValidatePatchID(c, req.Data.ID, workspace.ID, "resource") {
 		return
 	}
+	raw := req.Data.Attributes.ID.RawMessage
+	if len(raw) == 0 {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "data.attributes.id: is required (pass null to unassign the SSH key)")
+		return
+	}
 	var keyID *string
-	if raw := req.Data.Attributes.ID; len(raw) > 0 && string(raw) != "null" {
+	if string(raw) != "null" {
 		var id string
 		if err := json.Unmarshal(raw, &id); err != nil || id == "" {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "data.attributes.id: must be an SSH key ID or null")

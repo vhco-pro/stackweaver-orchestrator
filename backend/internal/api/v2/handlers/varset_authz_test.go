@@ -24,6 +24,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -41,6 +42,7 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	varsvc "github.com/michielvha/stackweaver/core/services/variable"
 	"gorm.io/gorm"
 )
 
@@ -112,16 +114,22 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 	orgRepo := repository.NewOrganizationRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
+	varsetRepo := repository.NewVariableSetRepository(db)
+	workspaceRepo := repository.NewWorkspaceRepository(db)
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
 	h := NewVariableSetHandlerV2(
-		repository.NewVariableSetRepository(db),
+		varsetRepo,
 		repository.NewVariableSetVariableRepository(db),
 		orgRepo,
 		repository.NewProjectRepository(db),
-		repository.NewWorkspaceRepository(db),
+		workspaceRepo,
 		nil, // jobTemplateRepo - unused on the tested paths
 		authService,
 		rbacService,
-		nil, // variableService - unused on the tested authz paths
+		varsvc.NewServiceWithVariableSetsAndWorkspace(nil, varsetRepo, workspaceRepo, key),
 	)
 
 	gin.SetMode(gin.TestMode)
@@ -136,6 +144,8 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 	})
 	router.GET("/organizations/:name/varsets", h.ListVariableSets)
 	router.POST("/organizations/:name/varsets", h.CreateVariableSet)
+	projects := NewProjectHandlerV2(repository.NewProjectRepository(db), orgRepo, repository.NewTeamRepository(db), nil, nil, authService, nil, rbacService)
+	router.GET("/organizations/:name/projects", projects.List)
 	router.GET("/organizations/:name/varsets/:id", h.GetVariableSet)
 	router.GET("/varsets/:id", h.GetVariableSet)
 	router.PATCH("/varsets/:id", h.UpdateVariableSet)
@@ -176,6 +186,69 @@ func varsetReq(t *testing.T, f *varsetAuthzFixture, method, path, body string, a
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	return rec.Code
+}
+
+func TestVarsetCreate_ProjectOwnerLookupFollowsCreatePermission(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	other := models.Project{OrganizationID: f.projA.OrganizationID, Name: "other"}
+	if err := f.db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&other).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	var grant models.TeamProjectAccess
+	if err := f.db.Where("project_id = ?", f.projA.ID).First(&grant).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&grant).Updates(map[string]any{"access": "custom", "project_variable_sets": "write"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	org := "/organizations/" + f.orgName
+	projectID := f.projA.ID.String()
+	body := `{"data":{"type":"varsets","attributes":{"name":"owned"},"relationships":{"parent":{"data":{"type":"projects","id":"` + projectID + `"}}}}}`
+	if code, answer := varsetAnswer(t, f, http.MethodPost, org+"/varsets", body, f.projAdmin.ID); code != http.StatusCreated {
+		t.Fatalf("creating with variable-set write alone = %d %s", code, answer)
+	}
+	filter := "?filter[permissions][create-variable-sets]=true"
+	for _, tc := range []struct {
+		name, query string
+		user        uuid.UUID
+		want        []string
+	}{
+		{"ordinary list", "", f.projAdmin.ID, nil},
+		{"owner lookup", filter, f.projAdmin.ID, []string{projectID}},
+		{"owner lookup for an outsider", filter, f.outsider.ID, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := varsetAnswer(t, f, http.MethodGet, org+"/projects"+tc.query, "", tc.user)
+			if code != http.StatusOK {
+				t.Fatalf("listing projects = %d %s", code, body)
+			}
+			var doc struct {
+				Data []struct {
+					ID         string
+					Attributes map[string]any
+				}
+			}
+			if err := json.Unmarshal([]byte(body), &doc); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, project := range doc.Data {
+				got = append(got, project.ID)
+				if len(project.Attributes) != 1 || project.Attributes["name"] != f.projA.Name {
+					t.Errorf("owner choice attributes = %v, want only the project name", project.Attributes)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("project IDs = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }
 
 // TestVarsetAuthz_CrossTenantDenied is the core AUD-101 assertion: an org-B outsider
@@ -885,6 +958,151 @@ func TestVarsetDetach_AllOrNone(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestVarsetUpdate_StaleAttachmentListConflicts(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	workspaces := []string{"ws-" + uuid.NewString()[:16], "ws-" + uuid.NewString()[:16]}
+	project := &models.Project{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, Name: "conflict-" + uuid.NewString()[:8]}
+	if err := f.db.Create(project).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("variable_set_id = ?", f.orgVarset).Delete(&models.VariableSetWorkspace{})
+		f.db.Where("variable_set_id = ?", f.orgVarset).Delete(&models.VariableSetProject{})
+		f.db.Where("id IN ?", workspaces).Delete(&models.Workspace{})
+		f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+	})
+	for _, id := range workspaces {
+		if err := f.db.Create(&models.Workspace{ID: id, ProjectID: f.projA.ID, Name: id}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		relationship, expectedKey string
+		ids                       []string
+	}{
+		{"workspaces", "expected-workspace-ids", workspaces},
+		{"projects", "expected-project-ids", []string{f.projA.ID.String(), project.ID.String()}},
+	} {
+		t.Run(tc.relationship, func(t *testing.T) {
+			path := "/varsets/" + f.orgVarset
+			refs := func(ids ...string) string {
+				var refs []string
+				for _, id := range ids {
+					refs = append(refs, `{"type":"`+tc.relationship+`","id":"`+id+`"}`)
+				}
+				return `[` + strings.Join(refs, ",") + `]`
+			}
+			send := func(method, path, body string, want int) {
+				t.Helper()
+				if got, answer := varsetAnswer(t, f, method, path, body, f.owner.ID); got != want {
+					t.Errorf("%s %s = %d, want %d: %s", method, path, got, want, answer)
+				}
+			}
+			patch := func(name, original string, ids ...string) string {
+				return `{"data":{"type":"varsets","attributes":{"description":"` + name + `"},"meta":{"` +
+					tc.expectedKey + `":` + original + `},"relationships":{"` + tc.relationship + `":{"data":` + refs(ids...) + `}}}}`
+			}
+			relationship := path + "/relationships/" + tc.relationship
+			send(http.MethodPost, relationship, `{"data":`+refs(tc.ids[0])+`}`, http.StatusNoContent)
+			original := `["` + tc.ids[0] + `"]`
+
+			// Both editors saw the first target. One removes it while the other adds a target.
+			if tc.relationship == "workspaces" {
+				send(http.MethodDelete, relationship, `{"data":`+refs(tc.ids[0])+`}`, http.StatusNoContent)
+			} else {
+				send(http.MethodPatch, path, patch("first editor", original), http.StatusOK)
+			}
+			send(http.MethodPatch, path, patch("stale editor", original, tc.ids...), http.StatusConflict)
+			var set models.VariableSet
+			if err := f.db.First(&set, "id = ?", f.orgVarset).Error; err != nil {
+				t.Fatal(err)
+			}
+			if set.Description == "stale editor" {
+				t.Error("the conflicting request changed the description")
+			}
+			var left int64
+			if err := f.db.Table("variable_set_"+tc.relationship).Where("variable_set_id = ?", f.orgVarset).Count(&left).Error; err != nil {
+				t.Fatal(err)
+			}
+			if left != 0 {
+				t.Errorf("conflicting request left %d attachments, want 0", left)
+			}
+			send(http.MethodPatch, path, patch("after reload", `[]`, tc.ids[1]), http.StatusOK)
+		})
+	}
+}
+
+// A workspace edit carries whether the set reached its whole project, without writing that list, so it
+// cannot succeed quietly after another editor attached the project.
+func TestVarsetUpdate_WorkspaceEditAfterTheSetBecameProjectWideConflicts(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	path := "/varsets/" + f.projVarset
+	workspaces := varsetTestWorkspaces(t, f, f.projVarset, 2)
+	if code := varsetReq(t, f, http.MethodPost, path+"/relationships/workspaces",
+		`{"data":[{"type":"workspaces","id":"`+workspaces[0]+`"}]}`, f.projAdmin.ID); code != http.StatusNoContent {
+		t.Fatalf("attaching the workspace = %d, want 204", code)
+	}
+	if code := varsetReq(t, f, http.MethodPost, path+"/relationships/projects",
+		`{"data":[{"type":"projects","id":"`+f.projA.ID.String()+`"}]}`, f.projAdmin.ID); code != http.StatusNoContent {
+		t.Fatalf("attaching the project = %d, want 204", code)
+	}
+	body := `{"data":{"type":"varsets","meta":{"expected-project-ids":[],"expected-workspace-ids":["` + workspaces[0] +
+		`"]},"relationships":{"workspaces":{"data":[{"type":"workspaces","id":"` + workspaces[1] + `"}]}}}}`
+	if code, answer := varsetAnswer(t, f, http.MethodPatch, path, body, f.projAdmin.ID); code != http.StatusConflict {
+		t.Errorf("PATCH = %d, want 409: %s", code, answer)
+	}
+}
+
+// A target deleted since the editor read the list makes the list stale, which the editor recovers from
+// by reloading. A target the set never had is refused as before.
+func TestVarsetUpdate_DeletedOriginalTargetConflicts(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	path := "/varsets/" + f.projVarset
+	workspaces := varsetTestWorkspaces(t, f, f.projVarset, 2)
+	if code := varsetReq(t, f, http.MethodPost, path+"/relationships/workspaces",
+		`{"data":[{"type":"workspaces","id":"`+workspaces[0]+`"}]}`, f.projAdmin.ID); code != http.StatusNoContent {
+		t.Fatalf("attaching the workspace = %d, want 204", code)
+	}
+	if err := f.db.Where("id = ?", workspaces[0]).Delete(&models.Workspace{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	patch := func(original string, ids ...string) string {
+		refs := make([]string, len(ids))
+		for i, id := range ids {
+			refs[i] = `{"type":"workspaces","id":"` + id + `"}`
+		}
+		return `{"data":{"type":"varsets","meta":{"expected-workspace-ids":` + original +
+			`},"relationships":{"workspaces":{"data":[` + strings.Join(refs, ",") + `]}}}}`
+	}
+	if code, answer := varsetAnswer(t, f, http.MethodPatch, path, patch(`["`+workspaces[0]+`"]`, workspaces...), f.projAdmin.ID); code != http.StatusConflict {
+		t.Errorf("PATCH naming the deleted original target = %d, want 409: %s", code, answer)
+	}
+	if code, answer := varsetAnswer(t, f, http.MethodPatch, path, patch(`[]`, "ws-missing"), f.projAdmin.ID); code != http.StatusUnprocessableEntity {
+		t.Errorf("PATCH naming an invalid new target = %d, want 422: %s", code, answer)
+	}
+}
+
+// varsetTestWorkspaces creates workspaces in project A and removes them and the set's attachments after.
+func varsetTestWorkspaces(t *testing.T, f *varsetAuthzFixture, varsetID string, n int) []string {
+	t.Helper()
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = "ws-" + uuid.NewString()[:16]
+	}
+	t.Cleanup(func() {
+		f.db.Where("variable_set_id = ?", varsetID).Delete(&models.VariableSetWorkspace{})
+		f.db.Where("variable_set_id = ?", varsetID).Delete(&models.VariableSetProject{})
+		f.db.Where("id IN ?", ids).Delete(&models.Workspace{})
+	})
+	for _, id := range ids {
+		if err := f.db.Create(&models.Workspace{ID: id, ProjectID: f.projA.ID, Name: id}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ids
 }
 
 // A project's set can never be made global: it would then reach past the workspaces it is attached to.

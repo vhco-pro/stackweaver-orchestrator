@@ -188,9 +188,11 @@ func (h *RunHandlerV2) ListTaskStages(c *gin.Context) {
 	if len(stages) > 0 {
 		canOverride = h.callerCanOverride(c, run)
 	}
-	page, pageSize, _ := paginate(c)
-	data := make([]jsonapi.Resource[TaskStageAttributes], 0, len(stages))
-	for i := range stages {
+	page, pageSize, offset := paginate(c)
+	start := min(offset, len(stages))
+	end := start + min(pageSize, len(stages)-start)
+	data := make([]jsonapi.Resource[TaskStageAttributes], 0, end-start)
+	for i := start; i < end; i++ {
 		data = append(data, formatTaskStage(&stages[i], canOverride))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, int64(len(stages))))

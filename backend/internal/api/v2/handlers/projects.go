@@ -413,25 +413,26 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 	offset := jsonapi.Offset(page, perPage)
 
 	ctx := c.Request.Context()
-	scope := repository.ReadScope{OrganizationID: org.ID, All: true}
-	if c.Query("filter[permissions][update]") == "true" {
-		scope.All = false
+	scope := repository.ReadScope{OrganizationID: org.ID}
+	varsetOwners := c.Query("filter[permissions][create-variable-sets]") == "true"
+	switch {
+	case varsetOwners:
+		if middleware.TokenMayWriteOrg(c, org.ID) {
+			scope, err = h.rbacService.VariableSetCreateProjectScope(ctx, user.ID, org.ID)
+		}
+	case c.Query("filter[permissions][update]") == "true":
 		if middleware.TokenMayWriteOrg(c, org.ID) {
 			scope, err = h.rbacService.ProjectAdminScope(ctx, user.ID, org.ID)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
-				return
-			}
 		}
-	} else {
+	default:
 		scope.All, err = h.rbacService.CheckOrgReadProjects(ctx, user.ID, org.ID)
 		if err == nil && !scope.All {
 			scope, err = h.rbacService.ProjectReadScope(ctx, user.ID, org.ID)
 		}
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
-			return
-		}
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
+		return
 	}
 
 	var names []string
@@ -445,6 +446,23 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 	projects, total, err := h.projectRepo.WithContext(ctx).ListReadableMatching(scope, names, c.Query("q"), perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Listing projects")
+		return
+	}
+
+	if varsetOwners {
+		// Variable set writers may lack general project read access. Return only picker fields.
+		type ownerAttributes struct {
+			Name string `json:"name"`
+		}
+		owners := make([]jsonapi.Resource[ownerAttributes], 0, len(projects))
+		for _, project := range projects {
+			owners = append(owners, jsonapi.Resource[ownerAttributes]{
+				ID:         project.ID.String(),
+				Type:       "projects",
+				Attributes: ownerAttributes{Name: project.Name},
+			})
+		}
+		jsonapi.WriteDocumentMeta(c, http.StatusOK, owners, jsonapi.NewPaginationMeta(page, perPage, total))
 		return
 	}
 

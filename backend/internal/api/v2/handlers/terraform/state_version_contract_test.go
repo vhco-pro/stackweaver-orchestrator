@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -736,6 +737,157 @@ func TestStateVersionContract_FinalizedBindingServesDownloadAndRemoval(t *testin
 	}
 }
 
+func TestStateVersionContract_RemovalAnswersItsOwnVersion(t *testing.T) {
+	f := setupStateVersionContract(t)
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	f.lockBy(t, &f.owner.ID)
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", "")); code != http.StatusCreated {
+		t.Fatalf("uploading state: HTTP %d %s", code, body)
+	}
+	f.lockBy(t, nil)
+	remove := func(address string) stateVersionResource {
+		t.Helper()
+		doc := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"address":%q}}}`, address)
+		code, body := f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource", doc)
+		if code != http.StatusCreated {
+			t.Fatalf("removing %s: HTTP %d %s", address, code, body)
+		}
+		return decodeStateVersion(t, body)
+	}
+
+	// Let the second request commit between the first one's write and its answer.
+	var second *stateVersionResource
+	startedSecond := false
+	callbacks := f.db.Callback().Query()
+	const hook = "test:remove-next-resource-before-answer"
+	if err := callbacks.Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		// The answer reads the output links after the write has committed and been processed.
+		if _, inTransaction := tx.Statement.ConnPool.(gorm.TxCommitter); inTransaction || tx.Statement.Table != "state_version_outputs" || startedSecond {
+			return
+		}
+		startedSecond = true
+		version := remove("null_resource.b")
+		second = &version
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(hook); err != nil {
+			t.Error(err)
+		}
+	})
+	first := remove("null_resource.a")
+	if second == nil || second.Attributes["state-version"] != float64(3) {
+		t.Fatalf("second removal version = %+v, want version 3", second)
+	}
+	if first.Attributes["state-version"] != float64(2) || first.ID == second.ID {
+		t.Fatalf("first removal returned version %v (%s), want version 2 distinct from %s", first.Attributes["state-version"], first.ID, second.ID)
+	}
+	if first.Attributes["resources-processed"] != true {
+		t.Errorf("the first removal's version should report that its resources were processed: %+v", first.Attributes)
+	}
+}
+
+// moveToAnotherProject creates a second project in the workspace's organization and returns the
+// action that moves the workspace there, as a concurrent project move does.
+func (f *stateVersionFixture) moveToAnotherProject(t *testing.T) func() {
+	t.Helper()
+	var source models.Project
+	if err := f.db.Take(&source, "id = ?", f.workspace.ProjectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	destination := &models.Project{ID: uuid.New(), OrganizationID: source.OrganizationID, Name: "moved-" + f.workspace.ID}
+	if err := f.db.Create(destination).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Exec("UPDATE workspaces SET project_id = ? WHERE id = ?", source.ID, f.workspace.ID)
+		f.db.Where("id = ?", destination.ID).Delete(&models.Project{})
+	})
+	return func() {
+		if err := repository.NewWorkspaceRepository(f.db).MoveProject(f.workspace.ID, source.ID, destination.ID); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// beforeRead runs act once, just before the first read of the wrapped reader.
+type beforeRead struct {
+	io.Reader
+	act func()
+}
+
+func (r *beforeRead) Read(p []byte) (int, error) {
+	if r.act != nil {
+		r.act()
+		r.act = nil
+	}
+	return r.Reader.Read(p)
+}
+
+func TestStateVersionContract_RemovalRefusesAProjectMoveAfterAuthorization(t *testing.T) {
+	f := setupStateVersionContract(t)
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	f.lockBy(t, &f.owner.ID)
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", "")); code != http.StatusCreated {
+		t.Fatalf("uploading state: HTTP %d %s", code, body)
+	}
+	f.lockBy(t, nil)
+
+	// The handler reads the request body after it has checked access.
+	body := &beforeRead{Reader: strings.NewReader(`{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`), act: f.moveToAnotherProject(t)}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"/remove-resource", body)
+	req.Header.Set("Content-Type", "application/vnd.api+json")
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "workspace-project-changed") {
+		t.Errorf("removal after a project move: HTTP %d %s, want the project-changed conflict", rec.Code, rec.Body)
+	}
+	var versions int64
+	if err := f.db.Model(&models.StateVersion{}).Where("workspace_id = ?", f.workspace.ID).Count(&versions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if versions != 1 {
+		t.Errorf("state versions = %d, want only the uploaded one", versions)
+	}
+}
+
+func TestStateVersionContract_RemovalReportsProcessingWithoutAnotherRead(t *testing.T) {
+	f := setupStateVersionContract(t)
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	f.lockBy(t, &f.owner.ID)
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", "")); code != http.StatusCreated {
+		t.Fatalf("uploading state: HTTP %d %s", code, body)
+	}
+	f.lockBy(t, nil)
+
+	// Every read of a version outside a transaction fails, as a lost connection would make it.
+	callbacks := f.db.Callback().Query()
+	const hook = "test:fail-version-read"
+	if err := callbacks.Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if _, inTransaction := tx.Statement.ConnPool.(gorm.TxCommitter); !inTransaction && tx.Statement.Table == "state_versions" {
+			_ = tx.AddError(errors.New("version read unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(hook); err != nil {
+			t.Error(err)
+		}
+	})
+
+	code, body := f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource", `{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("removing a resource: HTTP %d %s", code, body)
+	}
+	if version := decodeStateVersion(t, body); version.Attributes["resources-processed"] != true {
+		t.Errorf("the processed version should say so: %+v", version.Attributes)
+	}
+}
+
 func TestStateVersionContract_RemovalRefusesSerialOverflow(t *testing.T) {
 	f := setupStateVersionContract(t)
 	path := "/workspaces/" + f.workspace.ID + "/state-versions"
@@ -1101,6 +1253,85 @@ func TestStateVersionContract_RunBelongsToTheWorkspace(t *testing.T) {
 	code, raw = f.call(t, f.owner.ID, http.MethodGet, "/runs/"+f.runID+"/outputs", "")
 	if code != http.StatusOK || !strings.Contains(string(raw), "eu-west-1") || strings.Contains(string(raw), "elsewhere") {
 		t.Errorf("the run's outputs = %d %s, want its own workspace's", code, raw)
+	}
+}
+
+func TestStateVersionContract_RunOutputsUseItsNewestStateVersion(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.registerRunOutputs()
+	outputs := repository.NewStateVersionOutputRepository(f.db)
+	for i, version := range []models.StateVersion{
+		{ID: "sv-a" + f.workspace.ID[5:], Version: 1, RunID: &f.runID},
+		{ID: "sv-b" + f.workspace.ID[5:], Version: 2, RunID: &f.runID},
+		{ID: "sv-c" + f.workspace.ID[5:], Version: 3},
+	} {
+		version.WorkspaceID = f.workspace.ID
+		if err := f.db.Create(&version).Error; err != nil {
+			t.Fatalf("storing state version %d: %v", version.Version, err)
+		}
+		if err := outputs.ReplaceForStateVersion(version.ID, []models.StateVersionOutput{
+			{Name: "status", Type: `"string"`, Value: []string{`"checkpoint"`, `"final"`, `"unrelated"`}[i]},
+		}); err != nil {
+			t.Fatalf("storing outputs for version %d: %v", version.Version, err)
+		}
+	}
+
+	code, body := f.call(t, f.owner.ID, http.MethodGet, "/runs/"+f.runID+"/outputs", "")
+	if code != http.StatusOK {
+		t.Fatalf("reading run outputs: HTTP %d %s", code, body)
+	}
+	var response struct {
+		Data []struct {
+			Attributes struct{ Value string }
+		}
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Data) != 1 || response.Data[0].Attributes.Value != "final" {
+		t.Fatalf("run outputs = %s, want the run's final value", body)
+	}
+}
+
+func TestStateVersionContract_RunOutputsStayInTheAuthorizedProject(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.registerRunOutputs()
+	outputs := repository.NewStateVersionOutputRepository(f.db)
+	publish := func(number int, value string) {
+		version := models.StateVersion{ID: fmt.Sprintf("sv-%d%s", number, f.workspace.ID[5:]), WorkspaceID: f.workspace.ID, Version: number, RunID: &f.runID}
+		if err := f.db.Create(&version).Error; err != nil {
+			t.Fatalf("storing state version %d: %v", number, err)
+		}
+		if err := outputs.ReplaceForStateVersion(version.ID, []models.StateVersionOutput{{Name: "status", Type: `"string"`, Value: value}}); err != nil {
+			t.Fatalf("storing outputs for version %d: %v", number, err)
+		}
+	}
+	publish(1, `"source"`)
+
+	// Move the workspace and publish in the destination between the access check and the selection.
+	move := f.moveToAnotherProject(t)
+	moved := false
+	callbacks := f.db.Callback().Query()
+	const hook = "test:move-before-version-selection"
+	if err := callbacks.Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table != "state_versions" || moved {
+			return
+		}
+		moved = true
+		move()
+		publish(2, `"destination"`)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(hook); err != nil {
+			t.Error(err)
+		}
+	})
+
+	code, body := f.call(t, f.owner.ID, http.MethodGet, "/runs/"+f.runID+"/outputs", "")
+	if !moved || code != http.StatusNotFound || strings.Contains(string(body), "destination") {
+		t.Fatalf("run outputs after a project move (moved %t): HTTP %d %s, want 404", moved, code, body)
 	}
 }
 
