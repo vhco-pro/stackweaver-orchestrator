@@ -84,6 +84,20 @@ func (m *migration) checkObjectKeySamples(ctx context.Context, catalogue map[str
 		if err := proveObjectRange(ctx, getStore, ring, entry.Kind, referenced, evidence); err != nil {
 			return err
 		}
+		if entry.Kind == "configuration captures" && catalogue["preparations"]["source_archive_key"] {
+			// A preparation's source is already stored while its version is still fetching.
+			q := m.conn.Model(&models.Preparation{}).Select("id", "source_archive_key", "created_at").
+				Where("source_archive_key <> ''")
+			sources, err := boundObjectRange(q, func(row models.Preparation, _ bool) objectSample {
+				return objectSample{row.SourceArchiveKey, row.CreatedAt}
+			})
+			if err != nil {
+				return repository.EncryptionKeyRefusal(entry.Kind)
+			}
+			if err := proveObjectRange(ctx, getStore, ring, entry.Kind, sources, evidence); err != nil {
+				return err
+			}
+		}
 	}
 	listed := make(map[string]objectRange)
 	for _, entry := range crypto.SealedObjects() {

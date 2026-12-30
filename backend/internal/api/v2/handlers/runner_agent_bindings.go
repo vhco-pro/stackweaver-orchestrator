@@ -73,7 +73,8 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 	if placement.Identity != nil {
 		decision.ImagePull = placement.Identity.ImagePull
 	}
-	if image != nil {
+	// An image the platform chose for a preparation is no run image of the organization.
+	if image != nil && image.ID != "" {
 		id, err := uuid.Parse(image.ID)
 		if err != nil {
 			return nil, fmt.Errorf("parsing the run image %q of %s: %w", image.ID, jobID, err)

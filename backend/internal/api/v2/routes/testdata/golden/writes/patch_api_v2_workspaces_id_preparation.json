@@ -1,0 +1,75 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/workspaces/:id/preparation",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "command": "npm ci \u0026\u0026 npx cdktn synth",
+          "directory": "",
+          "tool": "cdk-terrain"
+        },
+        "type": "workspace-preparation"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "directory": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "run-image-id": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "tool": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "terraform.updateWorkspacePreparationRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "command": "npm ci \u0026\u0026 npx cdktn synth",
+        "directory": "",
+        "language": "",
+        "resolved-command": "",
+        "resolved-image": "",
+        "run-image-id": "",
+        "tool": "cdk-terrain"
+      },
+      "id": "\u003cid\u003e",
+      "type": "workspace-preparation"
+    }
+  }
+}

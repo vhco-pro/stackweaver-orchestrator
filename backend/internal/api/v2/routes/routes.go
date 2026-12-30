@@ -35,6 +35,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -357,6 +358,13 @@ func SetupV2Routes(
 	teamWorkspaceAccessHandler := handlers.NewTeamWorkspaceAccessHandlerV2(teamRepo, workspaceRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
 	teamProjectAccessHandler := handlers.NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
 	workspaceHandler := terraformHandlers.NewWorkspaceHandlerV2(workspaceRepo, projectRepo, orgRepo, vcsConnectionRepo, teamRepo, agentPoolRepo, runRepo, authService, activityService, rbacService, vcsRegistry, db)
+	// The preparation tools with the images the operator chose (D3): what a workspace's settings offer and
+	// what a launcher runs.
+	preparationTools, preparationErr := settings.PreparationTable(os.Getenv, preparation.DefaultTable())
+	if preparationErr != nil {
+		logger.Fatalf("Invalid preparation image: %v", preparationErr)
+	}
+	workspaceHandler.SetPreparationTools(preparationTools)
 	workspaceHandler.SetRunnerIsolationAuthority(cfg.runnerIsolation)
 	handlers.NewDeletedResourcesHandler(db, orgRepo, projectRepo, workspaceRepo, authService, rbacService, orgResolver, platformAdmin).Register(v2)
 
@@ -636,6 +644,9 @@ func SetupV2Routes(
 	v2.GET("/workspaces/:id/project-move", workspaceHandler.PreviewProjectMove)
 	// TFE-compatible: PATCH /api/v2/workspaces/:id (for go-tfe UpdateByID, used by tfe_workspace_settings)
 	v2.PATCH("/workspaces/:id", workspaceHandler.UpdateByID)
+	v2.GET("/preparation-tools", workspaceHandler.ListPreparationTools)
+	v2.GET("/workspaces/:id/preparation", workspaceHandler.GetPreparation)
+	v2.PATCH("/workspaces/:id/preparation", workspaceHandler.UpdatePreparation)
 
 	// TFE-compatible: DELETE /api/v2/workspaces/:id (force delete by ID)
 	v2.DELETE("/workspaces/:id", workspaceHandler.DeleteByID)
@@ -824,6 +835,9 @@ func SetupV2Routes(
 	taskStageRepo := repository.NewTaskStageRepository(db)
 	taskResultRepo := repository.NewTaskResultRepository(db)
 	runHandler = terraformHandlers.NewRunHandlerV2(runRepo, workspaceRepo, orgRepo, authService, storageClient, configVersionRepo, vcsConnectionRepo, vcsRegistry, logBufferService, phaseStateRepo, rbacService, stateVersionRepo, stateOutputRepo, atRestCrypto, taskStageRepo, taskResultRepo, orgResolver)
+	runHandler.SetPreparations(repository.NewPreparationRepository(db))
+	v2.GET("/preparations/:id", runHandler.GetPreparation)
+	v2.GET("/preparations/:id/output", runHandler.GetPreparationOutput)
 	runHandler.SetTaskPlanAccessRepo(runTaskRepo)
 
 	// Terraform Runs (TFE-compatible)
@@ -1780,6 +1794,7 @@ func SetupV2Routes(
 	runnerAgentHandler.SetMutationAdmissionAuthority(cfg.mutationAuthority)
 	// images.allowed_registries, checked at job start as it is when a run image is saved (#933, D6).
 	runnerAgentHandler.SetAllowedRegistries(settings.AllowedRegistries(os.Getenv))
+	runnerAgentHandler.SetPreparationTools(preparationTools)
 	// The per-organization caches stay under their cache_size_limit (#933, D7, AC36). Every API
 	// replica sweeps; a sweep that races another deletes nothing twice. A router built without a
 	// database, as some tests build one, starts no sweep.

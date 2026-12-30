@@ -36,6 +36,7 @@ type OrgResolver interface {
 	ByProjectID(id string) (uuid.UUID, error)
 	ByWorkspaceID(id string) (uuid.UUID, error)
 	ByRunID(id string) (uuid.UUID, error)
+	ByPreparationID(id string) (uuid.UUID, error)
 	ByWorkItemID(id string) (uuid.UUID, error)
 	ByIdentityBindingID(id string) (uuid.UUID, error)
 	ByPullSecretID(id string) (uuid.UUID, error)
@@ -195,6 +196,14 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 		if isLauncherToken(c) && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
 			logger.Warnf("org-wall: launcher token denied on %s %s", c.Request.Method, fullPath)
 			denyWall(c, http.StatusForbidden, launcherTokenRefusal)
+			return
+		}
+
+		// A job token is its job's, and a preparation hands it to the repository's own code. It is
+		// refused before anything is looked up, so the answer says nothing about what exists.
+		if kind == models.APIKeyKindJob && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
+			logger.Warnf("org-wall: job token denied on %s %s", c.Request.Method, fullPath)
+			denyWall(c, http.StatusForbidden, "a job token may only reach the runner routes")
 			return
 		}
 

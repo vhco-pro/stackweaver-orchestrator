@@ -11895,6 +11895,50 @@
           }
         }
       },
+      "get-api-v2-preparations-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-preparations-id-output-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-projects-id-ansible-config-error-404": {
         "type": "object",
         "properties": {
@@ -25556,6 +25600,68 @@
           }
         }
       },
+      "patch-api-v2-workspaces-id-preparation-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-workspaces-id-preparation-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "directory": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "run-image-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "tool": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-workspaces-id-relationships-ssh-key-error-400": {
         "type": "object",
         "properties": {
@@ -36397,6 +36503,12 @@
                 }
               }
             }
+          },
+          "toolchain_digests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -36828,6 +36940,21 @@
                 "properties": {
                   "lfs_pointer_count": {
                     "type": "integer"
+                  },
+                  "preparation": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "language": {
+                        "type": "string"
+                      },
+                      "package_manager": {
+                        "type": "string"
+                      },
+                      "tool": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "submodules": {
                     "type": "array",
@@ -37686,6 +37813,12 @@
           },
           "status": {
             "type": "string"
+          },
+          "toolchain_digests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -37715,6 +37848,12 @@
           "runner_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "toolchain_digests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -41991,6 +42130,104 @@
                 },
                 "title": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "preparation-tools-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "languages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "command": {
+                            "type": "string"
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "image": {
+                            "type": "string"
+                          },
+                          "language": {
+                            "type": "string"
+                          },
+                          "package-manager": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "mark": {
+                      "type": "string"
+                    },
+                    "markers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "needs-own-settings": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
                 }
               }
             }
@@ -49560,6 +49797,48 @@
                     "nullable": true
                   }
                 }
+              }
+            }
+          }
+        }
+      },
+      "workspace-preparation-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "directory": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string"
+                  },
+                  "resolved-command": {
+                    "type": "string"
+                  },
+                  "resolved-image": {
+                    "type": "string"
+                  },
+                  "run-image-id": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
               }
             }
           }
@@ -71431,6 +71710,116 @@
         }
       }
     },
+    "/api/v2/preparation-tools": {
+      "get": {
+        "operationId": "get-api-v2-preparation-tools",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/preparation-tools-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/preparation-tools",
+        "tags": [
+          "preparation-tools"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-preparation-tools",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/preparations/{id}": {
+      "get": {
+        "operationId": "get-api-v2-preparations-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-preparations-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/preparations/:id",
+        "tags": [
+          "preparations"
+        ]
+      }
+    },
+    "/api/v2/preparations/{id}/output": {
+      "get": {
+        "operationId": "get-api-v2-preparations-id-output",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most to return in one response.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How far in to start, counted from 0.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-preparations-id-output-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/preparations/:id/output",
+        "tags": [
+          "preparations"
+        ]
+      }
+    },
     "/api/v2/projects/{id}": {
       "delete": {
         "description": "Takes no request body. Answers 409 when the project still owns Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete retains the project and its workspaces, Ansible playbooks and their snapshots, job templates, job history, notification configurations, tag bindings, team access grants and attachment links until purge. An executing operation, a held workspace lock or a workspace that still manages infrastructure answers 409.",
@@ -82411,6 +82800,106 @@
           "key": "get-api-v2-workspaces-id-platform-variables",
           "pagination": []
         }
+      }
+    },
+    "/api/v2/workspaces/{id}/preparation": {
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-preparation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace-preparation-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/workspaces/:id/preparation",
+        "tags": [
+          "workspaces"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-workspaces-id-preparation",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "operationId": "patch-api-v2-workspaces-id-preparation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "command": "npm ci \u0026\u0026 npx cdktn synth",
+                    "directory": "",
+                    "tool": "cdk-terrain"
+                  },
+                  "type": "workspace-preparation"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-workspaces-id-preparation-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace-preparation-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-preparation-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/workspaces/:id/preparation",
+        "tags": [
+          "workspaces"
+        ]
       }
     },
     "/api/v2/workspaces/{id}/project-move": {

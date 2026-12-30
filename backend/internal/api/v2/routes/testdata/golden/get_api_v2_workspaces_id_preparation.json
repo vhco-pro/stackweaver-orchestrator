@@ -1,0 +1,20 @@
+{
+  "method": "GET",
+  "path": "/api/v2/workspaces/:id/preparation",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "command": "",
+        "directory": "",
+        "language": "",
+        "resolved-command": "",
+        "resolved-image": "",
+        "run-image-id": "",
+        "tool": ""
+      },
+      "id": "\u003cid\u003e",
+      "type": "workspace-preparation"
+    }
+  }
+}

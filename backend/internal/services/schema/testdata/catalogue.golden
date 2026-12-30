@@ -1,5 +1,5 @@
-version: 73
-inputs: b373e8353c40b616ed536dc3b02e7a1737dd44244cbf904c89ccded2196b515e
+version: 74
+inputs: 36281c8762c985fc81c855713fd18b7a11bfa2d3c8a1501a93af824db3532ef2
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -716,6 +716,7 @@ column configuration_versions.error_message text nullable=YES
 column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
+column configuration_versions.preparation_settings jsonb nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
 column configuration_versions.speculative boolean nullable=YES default false
@@ -973,6 +974,24 @@ column pool_object_reports.managed_by character varying(20) nullable=YES
 column pool_object_reports.name character varying(253) nullable=NO
 column pool_object_reports.namespace character varying(253) nullable=YES
 column pool_object_reports.reported_at timestamp with time zone nullable=YES
+column preparations.broken_uploads bigint nullable=NO default 0
+column preparations.command text nullable=NO default ''::text
+column preparations.configuration_version_id character varying(20) nullable=YES
+column preparations.created_at timestamp with time zone nullable=YES
+column preparations.directory character varying(1024) nullable=NO default ''::character varying
+column preparations.error_message text nullable=NO default ''::text
+column preparations.finished_at timestamp with time zone nullable=YES
+column preparations.id character varying(24) nullable=NO
+column preparations.image text nullable=NO default ''::text
+column preparations.image_digest character varying(128) nullable=NO default ''::character varying
+column preparations.language character varying(32) nullable=NO default ''::character varying
+column preparations.source_archive_key text nullable=NO default ''::text
+column preparations.started_at timestamp with time zone nullable=YES
+column preparations.status character varying(20) nullable=NO default 'pending'::character varying
+column preparations.tool character varying(64) nullable=NO default ''::character varying
+column preparations.toolchain_digest character varying(128) nullable=NO default ''::character varying
+column preparations.units jsonb nullable=YES
+column preparations.updated_at timestamp with time zone nullable=YES
 column projects.ansible_image_collections jsonb nullable=YES
 column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
@@ -1745,6 +1764,7 @@ column work_items.playbook_snapshot_job_only boolean nullable=NO default false
 column work_items.playbook_snapshot_sequence bigint nullable=NO default 0
 column work_items.playbook_snapshot_source character varying(64) nullable=YES
 column work_items.playbook_snapshot_upload_id uuid nullable=YES
+column work_items.preparation_id character varying(24) nullable=YES
 column work_items.project_id uuid nullable=YES
 column work_items.queued_at timestamp with time zone nullable=YES
 column work_items.requested_commit character varying(64) nullable=YES
@@ -1806,6 +1826,10 @@ column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
 column workspaces.plan_expiry_hours bigint nullable=NO default 336
+column workspaces.preparation_command text nullable=NO default ''::text
+column workspaces.preparation_directory character varying(1024) nullable=NO default ''::character varying
+column workspaces.preparation_run_image_id uuid nullable=YES
+column workspaces.preparation_tool character varying(64) nullable=NO default ''::character varying
 column workspaces.project_id uuid nullable=NO
 column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column workspaces.purge_after timestamp with time zone nullable=YES
@@ -2098,6 +2122,8 @@ index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
 index CREATE UNIQUE INDEX pool_inventory_watermarks_pkey ON public.pool_inventory_watermarks USING btree (agent_pool_id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
+index CREATE UNIQUE INDEX idx_preparations_configuration_version_id ON public.preparations USING btree (configuration_version_id)
+index CREATE UNIQUE INDEX preparations_pkey ON public.preparations USING btree (id)
 index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
@@ -2285,6 +2311,7 @@ index CREATE INDEX idx_webhook_events_organization_id ON public.webhook_events U
 index CREATE UNIQUE INDEX webhook_events_pkey ON public.webhook_events USING btree (id)
 index CREATE UNIQUE INDEX idx_work_items_active_configuration_snapshot ON public.work_items USING btree (run_id) WHERE (((kind)::text = 'configuration_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE UNIQUE INDEX idx_work_items_active_module_tag_snapshot ON public.work_items USING btree (module_id, requested_ref) WHERE (((kind)::text = 'module_tag_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
+index CREATE UNIQUE INDEX idx_work_items_active_preparation ON public.work_items USING btree (preparation_id, kind) WHERE ((preparation_id IS NOT NULL) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE INDEX idx_work_items_agent_pool_id ON public.work_items USING btree (agent_pool_id)
 index CREATE INDEX idx_work_items_comparison_id ON public.work_items USING btree (comparison_id)
 index CREATE INDEX idx_work_items_created_at ON public.work_items USING btree (created_at)
@@ -2294,6 +2321,7 @@ index CREATE INDEX idx_work_items_kind ON public.work_items USING btree (kind)
 index CREATE INDEX idx_work_items_module_id ON public.work_items USING btree (module_id)
 index CREATE INDEX idx_work_items_organization_id ON public.work_items USING btree (organization_id)
 index CREATE INDEX idx_work_items_playbook_id ON public.work_items USING btree (playbook_id)
+index CREATE INDEX idx_work_items_preparation_id ON public.work_items USING btree (preparation_id)
 index CREATE INDEX idx_work_items_project_id ON public.work_items USING btree (project_id)
 index CREATE INDEX idx_work_items_run_id ON public.work_items USING btree (run_id)
 index CREATE INDEX idx_work_items_runner_id ON public.work_items USING btree (runner_id)
@@ -2505,6 +2533,8 @@ constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY 
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)
 constraint pool_object_reports pool_object_reports_pkey PRIMARY KEY (agent_pool_id, kind, name)
+constraint preparations fk_preparations_configuration_version FOREIGN KEY (configuration_version_id) REFERENCES configuration_versions(id) ON DELETE CASCADE
+constraint preparations preparations_pkey PRIMARY KEY (id)
 constraint projects fk_organizations_projects FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint projects fk_projects_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint projects projects_pkey PRIMARY KEY (id)
@@ -3436,6 +3466,7 @@ column configuration_versions.error_message text nullable=YES
 column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
+column configuration_versions.preparation_settings jsonb nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
 column configuration_versions.speculative boolean nullable=YES default false
@@ -3693,6 +3724,24 @@ column pool_object_reports.managed_by character varying(20) nullable=YES
 column pool_object_reports.name character varying(253) nullable=NO
 column pool_object_reports.namespace character varying(253) nullable=YES
 column pool_object_reports.reported_at timestamp with time zone nullable=YES
+column preparations.broken_uploads bigint nullable=NO default 0
+column preparations.command text nullable=NO default ''::text
+column preparations.configuration_version_id character varying(20) nullable=YES
+column preparations.created_at timestamp with time zone nullable=YES
+column preparations.directory character varying(1024) nullable=NO default ''::character varying
+column preparations.error_message text nullable=NO default ''::text
+column preparations.finished_at timestamp with time zone nullable=YES
+column preparations.id character varying(24) nullable=NO
+column preparations.image text nullable=NO default ''::text
+column preparations.image_digest character varying(128) nullable=NO default ''::character varying
+column preparations.language character varying(32) nullable=NO default ''::character varying
+column preparations.source_archive_key text nullable=NO default ''::text
+column preparations.started_at timestamp with time zone nullable=YES
+column preparations.status character varying(20) nullable=NO default 'pending'::character varying
+column preparations.tool character varying(64) nullable=NO default ''::character varying
+column preparations.toolchain_digest character varying(128) nullable=NO default ''::character varying
+column preparations.units jsonb nullable=YES
+column preparations.updated_at timestamp with time zone nullable=YES
 column projects.ansible_image_collections jsonb nullable=YES
 column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
@@ -4465,6 +4514,7 @@ column work_items.playbook_snapshot_job_only boolean nullable=NO default false
 column work_items.playbook_snapshot_sequence bigint nullable=NO default 0
 column work_items.playbook_snapshot_source character varying(64) nullable=YES
 column work_items.playbook_snapshot_upload_id uuid nullable=YES
+column work_items.preparation_id character varying(24) nullable=YES
 column work_items.project_id uuid nullable=YES
 column work_items.queued_at timestamp with time zone nullable=YES
 column work_items.requested_commit character varying(64) nullable=YES
@@ -4526,6 +4576,10 @@ column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
 column workspaces.plan_expiry_hours bigint nullable=NO default 336
+column workspaces.preparation_command text nullable=NO default ''::text
+column workspaces.preparation_directory character varying(1024) nullable=NO default ''::character varying
+column workspaces.preparation_run_image_id uuid nullable=YES
+column workspaces.preparation_tool character varying(64) nullable=NO default ''::character varying
 column workspaces.project_id uuid nullable=NO
 column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column workspaces.purge_after timestamp with time zone nullable=YES
@@ -4823,6 +4877,8 @@ index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
 index CREATE UNIQUE INDEX pool_inventory_watermarks_pkey ON public.pool_inventory_watermarks USING btree (agent_pool_id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
+index CREATE UNIQUE INDEX idx_preparations_configuration_version_id ON public.preparations USING btree (configuration_version_id)
+index CREATE UNIQUE INDEX preparations_pkey ON public.preparations USING btree (id)
 index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
@@ -5010,6 +5066,7 @@ index CREATE INDEX idx_webhook_events_organization_id ON public.webhook_events U
 index CREATE UNIQUE INDEX webhook_events_pkey ON public.webhook_events USING btree (id)
 index CREATE UNIQUE INDEX idx_work_items_active_configuration_snapshot ON public.work_items USING btree (run_id) WHERE (((kind)::text = 'configuration_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE UNIQUE INDEX idx_work_items_active_module_tag_snapshot ON public.work_items USING btree (module_id, requested_ref) WHERE (((kind)::text = 'module_tag_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
+index CREATE UNIQUE INDEX idx_work_items_active_preparation ON public.work_items USING btree (preparation_id, kind) WHERE ((preparation_id IS NOT NULL) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE INDEX idx_work_items_agent_pool_id ON public.work_items USING btree (agent_pool_id)
 index CREATE INDEX idx_work_items_comparison_id ON public.work_items USING btree (comparison_id)
 index CREATE INDEX idx_work_items_created_at ON public.work_items USING btree (created_at)
@@ -5019,6 +5076,7 @@ index CREATE INDEX idx_work_items_kind ON public.work_items USING btree (kind)
 index CREATE INDEX idx_work_items_module_id ON public.work_items USING btree (module_id)
 index CREATE INDEX idx_work_items_organization_id ON public.work_items USING btree (organization_id)
 index CREATE INDEX idx_work_items_playbook_id ON public.work_items USING btree (playbook_id)
+index CREATE INDEX idx_work_items_preparation_id ON public.work_items USING btree (preparation_id)
 index CREATE INDEX idx_work_items_project_id ON public.work_items USING btree (project_id)
 index CREATE INDEX idx_work_items_run_id ON public.work_items USING btree (run_id)
 index CREATE INDEX idx_work_items_runner_id ON public.work_items USING btree (runner_id)
@@ -5231,6 +5289,8 @@ constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY 
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)
 constraint pool_object_reports pool_object_reports_pkey PRIMARY KEY (agent_pool_id, kind, name)
+constraint preparations fk_preparations_configuration_version FOREIGN KEY (configuration_version_id) REFERENCES configuration_versions(id) ON DELETE CASCADE
+constraint preparations preparations_pkey PRIMARY KEY (id)
 constraint projects fk_organizations_projects FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint projects fk_projects_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint projects projects_pkey PRIMARY KEY (id)

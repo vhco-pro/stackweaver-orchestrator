@@ -233,8 +233,13 @@ func TestAuditVerifyRoutes(t *testing.T) {
 			if r := f.post(t, f.router, orgPath, f.tokens[kind], nil); r.code != http.StatusForbidden {
 				t.Fatalf("%s token, known organization: %d, want 403 (%s)", kind, r.code, r.body)
 			}
-			if r := f.post(t, f.router, unknownPath, f.tokens[kind], nil); r.code != http.StatusNotFound {
-				t.Fatalf("%s token, unknown organization: %d, want 404 (%s)", kind, r.code, r.body)
+			// A job token is refused before the organization is looked up.
+			want := http.StatusNotFound
+			if kind == "job" {
+				want = http.StatusForbidden
+			}
+			if r := f.post(t, f.router, unknownPath, f.tokens[kind], nil); r.code != want {
+				t.Fatalf("%s token, unknown organization: %d, want %d (%s)", kind, r.code, want, r.body)
 			}
 		}
 		for _, path := range []string{orgPath, unknownPath} {

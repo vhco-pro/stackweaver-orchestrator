@@ -4435,6 +4435,28 @@
       ]
     },
     {
+      "method": "GET",
+      "path": "/api/v2/preparation-tools",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ListPreparationTools-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/preparations/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPreparation-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/preparations/:id/output",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPreparationOutput-fm",
+      "query": [
+        "limit",
+        "offset"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/projects/:id",
       "mutating": true,
@@ -6425,6 +6447,18 @@
       "path": "/api/v2/workspaces/:id/platform-variables",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*VariableHandlerV2).GetPlatformVariableKeys-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/preparation",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetPreparation-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/workspaces/:id/preparation",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).UpdatePreparation-fm"
     },
     {
       "method": "GET",

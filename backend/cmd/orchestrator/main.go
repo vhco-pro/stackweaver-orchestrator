@@ -449,6 +449,14 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 const dispatchPage = 50
 
 func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.RedisQueue, runRepo *repository.RunRepository) error {
+	// No end of a run reaches its preparation by itself (cancel, discard, supersede, abandon), so the
+	// pass cancels the prepare item of a run that no longer waits.
+	if n, err := repository.NewPreparationRepository(db).CancelEndedItems(ctx); err != nil {
+		logger.Errorf("Failed to cancel the preparations of ended runs: %v", err)
+	} else if n > 0 {
+		logger.Infof("Canceled the preparations of %d ended runs", n)
+	}
+
 	// Runs that wait for a launcher to start their plan or their apply. How long one has waited does
 	// not matter here: the API's runner monitor ends a run that nothing will start.
 	runs, err := runRepo.ListForDispatch(dispatchPage)
@@ -513,7 +521,8 @@ func routeAndConfigure(ctx context.Context, db *gorm.DB, rdb *redis.Client, run 
 }
 
 // requestRunConfiguration creates the configuration_snapshot work item of a run waiting for its
-// plan whose configuration version is fetching (#938). A VCS run with no configuration version at
+// plan whose configuration version is fetching (#938), or, once that snapshot has a preparation, the
+// prepare item it lacks. A VCS run with no configuration version at
 // all, from before #938 or written by an older API replica during a rolling deploy, is converted
 // first: it gets a fetching version for its branch head, attached only while it still has none,
 // so a run another process converted is left as it is. A run whose capture is already waiting or
@@ -560,11 +569,18 @@ func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.C
 		cvID = run.ConfigurationVersionID
 	}
 	var cv models.ConfigurationVersion
-	if err := db.Select("id", "status").First(&cv, "id = ?", *cvID).Error; err != nil {
+	if err := db.Select("id", "status", "preparation_settings").First(&cv, "id = ?", *cvID).Error; err != nil {
 		return fmt.Errorf("loading configuration version %s: %w", *cvID, err)
 	}
 	if cv.Status != models.ConfigurationVersionStatusFetching {
 		return nil
+	}
+	// A version with a tool stays fetching while it is prepared: its snapshot is not asked for again.
+	if cv.PreparationSettings != nil {
+		prepared, err := repository.NewPreparationRepository(db).RequestMissingItem(ctx, run.ID, cv.ID)
+		if err != nil || prepared {
+			return err
+		}
 	}
 	_, err := ansible.NewWorkItemService(db, rdb).RequestConfigurationSnapshot(ctx, run)
 	return err
@@ -845,6 +861,8 @@ func sweepSyncsOfDeletedPools(ctx context.Context, db *gorm.DB) error {
 	var waiting []models.WorkItem
 	err := db.WithContext(ctx).
 		Where("status = ? AND runner_id IS NULL AND agent_pool_id IS NOT NULL", models.WorkItemStatusPending).
+		// A preparation waits for its run, which the dispatch moves to another pool.
+		Where("kind <> ?", models.WorkItemConfigurationPrepare).
 		Where("NOT EXISTS (SELECT 1 FROM agent_pools WHERE agent_pools.id = work_items.agent_pool_id)").
 		Order("created_at").Limit(poollessJobsPerSweep).Find(&waiting).Error
 	if err != nil {
@@ -958,6 +976,11 @@ func routeRun(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.R
 		if res.RowsAffected > 0 {
 			logger.Infof("Run %s routed to pool %s (hosted %t)", run.ID, pool, hosted)
 		}
+	}
+	// A prepare item that waits follows its run's pool, also when the run had that pool already: the
+	// item of a launcher that was lost comes back with the pool it was claimed on.
+	if err := repository.NewPreparationRepository(db).MoveWaitingItem(ctx, run.ID, pool, source); err != nil {
+		return err
 	}
 	if run.RunnerID == nil {
 		wakeup.Publish(ctx, rdb, wakeup.KeyForPool(pool.String(), hosted))

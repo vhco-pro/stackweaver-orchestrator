@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -114,5 +115,73 @@ func TestNeedsFileList(t *testing.T) {
 				t.Errorf("NeedsFileList = %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+// A workspace with a tool matches by its prepare directory, because the generated working directory
+// never appears in a commit (D10).
+func TestPreparedWorkspacePathRules(t *testing.T) {
+	const generated = "cdktf.out/stacks/network"
+	for _, test := range []struct {
+		name, prepare, prefixes, patterns, changed string
+		want                                       bool
+	}{
+		{"file in the prepare directory", "infra", "", "", "infra/main.ts", true},
+		{"file beside it", "infra", "", "", "infrastructure/main.ts", false},
+		{"the generated directory does not count", "infra", "", "", generated + "/cdk.tf.json", false},
+		{"the root matches every change", "", "", "", "docs/a.md", true},
+		{"a dot is the root", ".", "", "", "docs/a.md", true},
+		{"the root with a prefix matches the prefix", "", `["stacks"]`, "", "stacks/main.ts", true},
+		{"the root with a prefix matches nothing else", ".", `["stacks"]`, "", "docs/a.md", false},
+		{"a prefix adds to the prepare directory", "infra", `["shared"]`, "", "shared/a.ts", true},
+		{"patterns win over the directory", "infra", "", `["*.json"]`, "infra/main.ts", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ws := &models.Workspace{
+				FileTriggersEnabled: true, WorkingDirectory: generated, PreparationTool: "cdk-terrain",
+				PreparationDirectory: test.prepare, TriggerPrefixes: test.prefixes, TriggerPatterns: test.patterns,
+			}
+			if got := WorkspaceAffected(ws, Files{Complete: true, Paths: []string{test.changed}}); got != test.want {
+				t.Errorf("affected by %q = %t, want %t", test.changed, got, test.want)
+			}
+		})
+	}
+	root := &models.Workspace{FileTriggersEnabled: true, WorkingDirectory: generated, PreparationTool: "cdk-terrain", PreparationDirectory: "."}
+	if NeedsFileList(root) {
+		t.Error("a root prepare directory without prefixes needs no file list")
+	}
+	below := &models.Workspace{FileTriggersEnabled: true, PreparationTool: "cdk-terrain", PreparationDirectory: "infra"}
+	if !NeedsFileList(below) {
+		t.Error("a prepare directory narrows the changes, so its file list is needed")
+	}
+}
+
+// A workspace moved while its delivery was handled keeps that decision only when no setting that
+// decides the match has changed, and the tool settings decide it too (D10).
+func TestSameMatchSettings(t *testing.T) {
+	image, other := uuid.New(), uuid.New()
+	read := models.Workspace{
+		VCSBranch: "main", PreparationTool: "cdk-terrain", PreparationCommand: "make", PreparationDirectory: "infra",
+		PreparationRunImageID: &image,
+	}
+	same := read
+	copied := image
+	same.PreparationRunImageID = &copied
+	if !sameMatchSettings(&read, &same) {
+		t.Error("equal settings read twice differ")
+	}
+	for name, change := range map[string]func(*models.Workspace){
+		"tool":      func(w *models.Workspace) { w.PreparationTool = "custom" },
+		"command":   func(w *models.Workspace) { w.PreparationCommand = "make all" },
+		"directory": func(w *models.Workspace) { w.PreparationDirectory = "app" },
+		"image":     func(w *models.Workspace) { w.PreparationRunImageID = &other },
+		"no image":  func(w *models.Workspace) { w.PreparationRunImageID = nil },
+		"branch":    func(w *models.Workspace) { w.VCSBranch = "next" },
+	} {
+		current := read
+		change(&current)
+		if sameMatchSettings(&read, &current) {
+			t.Errorf("a changed %s keeps the delivery's decision", name)
+		}
 	}
 }

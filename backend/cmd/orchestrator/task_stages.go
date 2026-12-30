@@ -224,6 +224,19 @@ func runTaskBase(stage *models.TaskStage, run *models.Run, org *models.Organizat
 	}
 }
 
+// stagePayload is runTaskBase with the directory the run works in, which a prepared configuration
+// keeps from its version. A directory that cannot be read leaves the workspace's.
+func (d *taskStageDeps) stagePayload(ctx context.Context, stage *models.TaskStage, run *models.Run, org *models.Organization) runtask.Request {
+	base := runTaskBase(stage, run, org, d.appURL)
+	directory, err := d.runRepo.WorkingDirectory(ctx, run)
+	if err != nil {
+		logger.Warnf("task stages: %v", err)
+		return base
+	}
+	base.WorkspaceWorkingDirectory = directory
+	return base
+}
+
 // fireStageWebhooks POSTs one signed request per task result of a freshly claimed stage. Delivery
 // failure marks that result `unreachable` (TFE semantics); the engine folds verdicts as callbacks
 // arrive (or immediately, if every delivery failed).
@@ -231,7 +244,7 @@ func runTaskBase(stage *models.TaskStage, run *models.Run, org *models.Organizat
 // Delivery checks follow ctx, the item's time limit. Result writes and the final fold can still
 // run after the deadline.
 func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.TaskStage, run *models.Run, org *models.Organization) {
-	base := runTaskBase(stage, run, org, d.appURL)
+	base := d.stagePayload(ctx, stage, run, org)
 	if run.CreatedBy != nil {
 		if u, err := d.userRepo.WithContext(ctx).GetByID(*run.CreatedBy); err == nil {
 			base.RunCreatedBy = u.Email

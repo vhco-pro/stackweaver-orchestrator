@@ -2337,6 +2337,7 @@ func recordGoldenRead(t *testing.T, got goldenFixture, nullTypes map[string][]*o
 // as coverage. A VCS connection is seeded only for the reads the database answers alone
 // (seedVCSConnection); the ones that ask the provider keep their not-found path.
 var unseededFamilies = []string{
+	"preparations",
 	"state-versions",
 	"state-version-outputs",
 	"configuration-versions",

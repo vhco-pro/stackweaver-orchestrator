@@ -32,6 +32,7 @@ import (
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -57,6 +58,8 @@ type WorkspaceHandlerV2 struct {
 	db                   *gorm.DB
 	// recorder writes the workspace's create, update and delete events; nil records nothing.
 	recorder coreaudit.Recorder
+	// tools replaces the built-in preparation definitions when set.
+	tools *preparation.Table
 	// nameChecked, set only by tests, runs after a request found its workspace name free.
 	nameChecked        func()
 	projectMoveKeyring *crypto.Keyring

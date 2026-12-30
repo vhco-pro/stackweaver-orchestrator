@@ -10,6 +10,7 @@ var (
 	rOrgMembership          = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByOrgMembershipID(v) }
 	rProject                = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByProjectID(v) }
 	rWorkspace              = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByWorkspaceID(v) }
+	rPreparation            = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByPreparationID(v) }
 	rRun                    = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByRunID(v) }
 	rWorkItem               = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByWorkItemID(v) }
 	rIdentityBinding        = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByIdentityBindingID(v) }
@@ -127,6 +128,10 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/terraform-versions":     handlerScopedRoute(),
 	"/api/v2/admin/terraform-versions/:id": handlerScopedRoute(),
 	"/api/v2/terraform-versions":           agnostic(),
+	// The built-in tool definitions, the same for every organization.
+	"/api/v2/preparation-tools":       agnostic(),
+	"/api/v2/preparations/:id":        resource("id", rPreparation),
+	"/api/v2/preparations/:id/output": resource("id", rPreparation),
 	// TFE GitHub App installations (#938). No organization in the path: the handler answers only
 	// with installations connected in the caller's organizations, an organization token's own
 	// organization alone, and never consults the token owner's memberships for such a token.
@@ -258,6 +263,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/terraform/workspaces/:id":                                           resource("id", rWorkspace),
 	"/api/v2/workspaces/:id":                                                     resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/varsets":                                             concealedResource("id", rWorkspace),
+	"/api/v2/workspaces/:id/preparation":                                         resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/relationships/ssh-key":                               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/tag-bindings":                                        resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),

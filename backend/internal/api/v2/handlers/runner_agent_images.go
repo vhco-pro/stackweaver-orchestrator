@@ -3,9 +3,11 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -103,18 +106,9 @@ func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *u
 	if err != nil || img == nil {
 		return nil, err
 	}
-	out := &runnercontract.JobImage{
-		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: string(resolved.Level),
-		Kind: img.Kind, PullCredential: img.RegistryCredentialID != nil,
-	}
-	if pool != nil {
-		ps, err := repository.NewPullSecretRepository(h.db).ForRegistry(*pool, imageRegistryHost(img.Image))
-		if err != nil {
-			return nil, err
-		}
-		if ps != nil {
-			out.PullSecret = ps.SecretName
-		}
+	out, err := h.placedRunImage(img, string(resolved.Level), pool)
+	if err != nil {
+		return nil, err
 	}
 	if table != nil {
 		if err := h.db.Model(table).Where("id = ?", jobID).Updates(map[string]any{
@@ -161,8 +155,14 @@ func (h *RunnerAgentHandler) recordedJobImage(placement models.JobPlacement, poo
 	if err != nil || img == nil {
 		return nil, err
 	}
+	return h.placedRunImage(img, placement.ImageLevel, pool)
+}
+
+// placedRunImage is a run image as a launcher places it, with the pull Secret the job's pool offers for
+// its registry.
+func (h *RunnerAgentHandler) placedRunImage(img *models.RunImage, level string, pool *uuid.UUID) (*runnercontract.JobImage, error) {
 	out := &runnercontract.JobImage{
-		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: placement.ImageLevel,
+		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: level,
 		Kind: img.Kind, PullCredential: img.RegistryCredentialID != nil,
 	}
 	if pool != nil {
@@ -175,6 +175,105 @@ func (h *RunnerAgentHandler) recordedJobImage(placement models.JobPlacement, poo
 		}
 	}
 	return out, nil
+}
+
+// SetPreparationTools replaces the tool definitions, with the images the operator chose (D3).
+func (h *RunnerAgentHandler) SetPreparationTools(tools preparation.Table) { h.tools = &tools }
+
+// preparationTools are the tool definitions, the default ones unless others were set.
+func (h *RunnerAgentHandler) preparationTools() preparation.Table {
+	if h.tools != nil {
+		return *h.tools
+	}
+	return preparation.DefaultTable()
+}
+
+// toolchainDigests names the toolchain images in use, so that a launcher keeps their copies.
+func (h *RunnerAgentHandler) toolchainDigests() []string {
+	digests := []string{}
+	for _, d := range h.preparationTools().All() {
+		for _, image := range d.Toolchains {
+			digests = append(digests, referenceDigest(image.Reference))
+		}
+	}
+	slices.Sort(digests)
+	return slices.Compact(digests)
+}
+
+// referenceDigest is the digest an image reference names, "" when it names none. A platform image is
+// known by no other: the API asks no registry.
+func referenceDigest(reference string) string {
+	_, digest, _ := strings.Cut(reference, "@")
+	return digest
+}
+
+// preparationImages resolves what a prepare item runs in (D3): the workspace's own preparation image
+// as the version recorded it, else the image of the tool's definition, which the operator may have
+// replaced, with the toolchain that image needs. It never takes the workspace's run image. What was
+// chosen is recorded on the preparation, which starts, and on the work item.
+func (h *RunnerAgentHandler) preparationImages(ctx context.Context, item *models.WorkItem, orgID uuid.UUID, pool *uuid.UUID) (image, toolchain *runnercontract.JobImage, err error) {
+	p, err := preparationOf(ctx, h.db, item)
+	if err != nil {
+		return nil, nil, err
+	}
+	if image, err = h.ownPreparationImage(p.ConfigurationVersion, orgID, pool); err != nil {
+		return nil, nil, err
+	}
+	toolchainDigest := ""
+	if image == nil {
+		definition, ok := h.preparationTools().Lookup(p.Tool)
+		if !ok {
+			return nil, nil, fmt.Errorf("there is no tool %q: %w", p.Tool, preparation.ErrNoDefaultImage)
+		}
+		defaults, err := definition.DefaultImages(p.Language, recordedPackageManager(p, p.ConfigurationVersion))
+		if err != nil {
+			return nil, nil, err
+		}
+		image = preparationDefaultImage(defaults.Language.Reference)
+		if defaults.Toolchain.Reference != "" {
+			toolchain = preparationDefaultImage(defaults.Toolchain.Reference)
+			toolchainDigest = toolchain.Digest
+		}
+	}
+	if err := repository.NewPreparationRepository(h.db).Start(ctx, p.ID, image.Ref, image.Digest, toolchainDigest); err != nil {
+		return nil, nil, err
+	}
+	if err := h.db.Model(&models.WorkItem{}).Where("id = ?", item.ID).Updates(map[string]any{
+		"placement_image": image.Ref, "placement_image_digest": image.Digest, "placement_image_level": image.Level,
+	}).Error; err != nil {
+		logger.Warnf("recording the image of %s: %v", item.ID, err)
+	}
+	return image, toolchain, nil
+}
+
+// ownPreparationImage is the organization's run image the version recorded for its preparation, or nil
+// when it recorded none or the image was deleted since.
+func (h *RunnerAgentHandler) ownPreparationImage(cv *models.ConfigurationVersion, orgID uuid.UUID, pool *uuid.UUID) (*runnercontract.JobImage, error) {
+	if cv.PreparationSettings == nil || cv.PreparationSettings.RunImageID == nil {
+		return nil, nil //nolint:nilnil // the default image
+	}
+	id := *cv.PreparationSettings.RunImageID
+	var owned int64
+	if err := h.db.Model(&models.RunImage{}).Where("id = ? AND organization_id = ?", id, orgID).Count(&owned).Error; err != nil {
+		return nil, fmt.Errorf("reading the preparation image %s: %w", id, err)
+	}
+	if owned == 0 {
+		return nil, nil //nolint:nilnil // a deleted image defers to the default
+	}
+	img, err := h.usableRunImage(id, orgID, false)
+	if err != nil || img == nil {
+		return nil, err
+	}
+	return h.placedRunImage(img, string(settings.LevelWorkspace), pool)
+}
+
+// preparationDefaultImage is an image the platform chose for a preparation, which a launcher pulls
+// with its own credential.
+func preparationDefaultImage(reference string) *runnercontract.JobImage {
+	return &runnercontract.JobImage{
+		Ref: reference, Digest: referenceDigest(reference),
+		Level: runnercontract.ImageLevelPreparationDefault, Kind: models.RunImageKindTofu,
+	}
 }
 
 // pullCredentialClaim is what the pull-credential route reads of a job under its row lock.

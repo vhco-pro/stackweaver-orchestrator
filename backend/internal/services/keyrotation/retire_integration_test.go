@@ -76,6 +76,27 @@ func TestRetireRefusesWhileTheKeyCanBeNeeded(t *testing.T) {
 	require.ErrorIs(t, repository.UseRecordedEncryptionKey(in.db, keyring(t, oldKey)), repository.ErrEncryptionKeyRefused)
 }
 
+func TestRetireRefusesWhileAPreparationArchiveNeedsTheKey(t *testing.T) {
+	withoutRecountDelay(t)
+	in := newInstallation(t, 2*time.Hour)
+	ctx := t.Context()
+	key := models.ConfigurationCaptureKey("cv-prepared", "source")
+	oldID := crypto.KeyID(oldKey)
+	require.NoError(t, in.rotation().Reencrypt(ctx, ReencryptOptions{}))
+	require.True(t, in.lastPass().Settled)
+
+	// A restore can put a source sealed with the old key back after a completed pass.
+	stale, err := keyring(t, oldKey).EncryptAtRest([]byte("captured CDK source"))
+	require.NoError(t, err)
+	require.NoError(t, in.store.Put(ctx, key, stale))
+	err = in.rotation().Retire(ctx, oldID)
+	require.ErrorIs(t, err, ErrRetireRefused)
+	require.ErrorContains(t, err, "1 objects are still sealed with key "+oldID)
+
+	require.NoError(t, in.rotation().Reencrypt(ctx, ReencryptOptions{}))
+	require.NoError(t, in.rotation().Retire(ctx, oldID))
+}
+
 func variableID(location string) string { return location[len("variables.value "):] }
 
 // A task result that a transaction copied before the pass, and that commits after it, must not be

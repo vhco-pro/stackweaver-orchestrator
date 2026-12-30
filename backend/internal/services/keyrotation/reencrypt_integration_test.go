@@ -5,7 +5,9 @@
 package keyrotation
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"io"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"github.com/stretchr/testify/require"
@@ -63,6 +66,72 @@ func TestReencryptConvertsTheWholeRegistry(t *testing.T) {
 	for _, secret := range in.values {
 		require.NotContains(t, in.out.String(), secret)
 	}
+}
+
+func configurationArchive(t *testing.T) []byte {
+	t.Helper()
+	var archive bytes.Buffer
+	zipped, err := gzip.NewWriterLevel(&archive, gzip.NoCompression)
+	require.NoError(t, err)
+	payload := bytes.Repeat([]byte("# generated configuration\n"), 50000)
+	files := tar.NewWriter(zipped)
+	require.NoError(t, files.WriteHeader(&tar.Header{Name: "main.tf", Mode: 0o600, Size: int64(len(payload))}))
+	_, err = files.Write(payload)
+	require.NoError(t, err)
+	require.NoError(t, files.Close())
+	require.NoError(t, zipped.Close())
+	return archive.Bytes()
+}
+
+// Pin re-encryption of a prepared archive that no preparation row references.
+func TestReencryptPreparedArchiveAboveUploadLimit(t *testing.T) {
+	in := newInstallation(t, time.Hour)
+	ctx := t.Context()
+	key := models.ConfigurationCaptureKey("cv-prepared", "prepared")
+	archive := configurationArchive(t)
+
+	t.Setenv("STACKWEAVER_SEALED_ARCHIVE_MAX_SIZE", "2Mi")
+	oldWriter := storage.NewSealed(in.store, keyring(t, oldKey), storage.ArtifactSealRules()...)
+	require.EqualValues(t, 2<<20, storage.SealedLimit(oldWriter, key))
+	require.NoError(t, oldWriter.PutStream(ctx, key, bytes.NewReader(archive), int64(len(archive))))
+	t.Setenv("STACKWEAVER_SEALED_ARCHIVE_MAX_SIZE", "1Mi")
+	newWriter := storage.NewSealed(in.store, keyring(t, newKey), storage.ArtifactSealRules()...)
+	var tooLarge *storage.SealedSizeError
+	require.ErrorAs(t, newWriter.Put(ctx, key, archive), &tooLarge)
+	require.EqualValues(t, 1<<20, tooLarge.Max)
+
+	require.NoError(t, in.rotation().Reencrypt(ctx, ReencryptOptions{}), in.out)
+	opened, err := newWriter.Get(ctx, key)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(archive, opened), "the opened archive changed")
+}
+
+func TestRotateConfigurationArchiveAfterLoweringUploadLimit(t *testing.T) {
+	in := newInstallation(t, time.Hour)
+	ctx := t.Context()
+	key := models.ConfigurationTarballKey("cv-uploaded")
+	archive := configurationArchive(t)
+	t.Setenv("STACKWEAVER_SEALED_ARCHIVE_MAX_SIZE", "2Mi")
+	t.Setenv("STACKWEAVER_MAX_CONFIG_UPLOAD_MB", "2")
+	require.LessOrEqual(t, len(archive), settings.ConfigurationUploadBytes(os.Getenv))
+	oldWriter := storage.NewSealed(in.store, keyring(t, oldKey), storage.ArtifactSealRules()...)
+	require.NoError(t, oldWriter.PutStream(ctx, key, bytes.NewReader(archive), int64(len(archive))))
+
+	t.Setenv("STACKWEAVER_MAX_CONFIG_UPLOAD_MB", "1")
+	require.Greater(t, len(archive), settings.ConfigurationUploadBytes(os.Getenv))
+	t.Run("forget", func(t *testing.T) {
+		require.NoError(t, in.rotation().Forget(t.Context(), ""))
+		require.Contains(t, in.out.String(), "There is nothing to forget.")
+	})
+	t.Run("reencrypt", func(t *testing.T) {
+		in.out.Reset()
+		err := in.rotation().Reencrypt(t.Context(), ReencryptOptions{})
+		require.NoError(t, err, in.out.String())
+		newReader := storage.NewSealed(in.store, keyring(t, newKey), storage.ArtifactSealRules()...)
+		opened, err := newReader.Get(t.Context(), key)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(archive, opened), "the opened archive changed")
+	})
 }
 
 func TestReencryptContinuesAfterACancelledPass(t *testing.T) {

@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -88,7 +90,11 @@ func (h *RunnerAgentHandler) authorizeRunnerForWorkItem(c *gin.Context, item *mo
 
 // workItemOffer is the offer of one work item.
 func workItemOffer(item *models.WorkItem) PendingJob {
-	return PendingJob{JobID: item.ID, JobType: runnercontract.JobTypeWorkItem, RunType: item.Kind}
+	offer := PendingJob{JobID: item.ID, JobType: runnercontract.JobTypeWorkItem, RunType: item.Kind}
+	if item.Kind == models.WorkItemConfigurationPrepare {
+		offer.Engine = runnercontract.EngineTofu
+	}
+	return offer
 }
 
 // offersWorkItems reports whether a runner is offered work items: it declared it runs them.
@@ -117,10 +123,14 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		}
 	}
 	ctx := c.Request.Context()
-	var gate handoutGate
+	gate := handoutGate{blobs: runnerCan(c, runnercontract.CapabilityBlob)}
 	art, prepErr := h.workItemArtifacts(ctx, item, &gate)
 	if art != nil {
 		art.Mirror = h.jobMirror()
+		if item.Kind == models.WorkItemConfigurationPrepare && art.Mirror != nil {
+			// A Galaxy server is of no use to the command, and the deployment's list is not its business (D4).
+			art.Mirror.GalaxyServers = nil
+		}
 	}
 	// A missing required source or invalid configuration ends this work item.
 	settle := prepErr != nil && (errors.Is(prepErr, ansible.ErrInvalidInput) || errors.Is(prepErr, gorm.ErrRecordNotFound) || errors.Is(prepErr, repository.ErrVCSConnectionUnavailable))
@@ -130,6 +140,7 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	} else if settle {
 		refusal = prepErr.Error()
 	}
+	notAwaited := false
 	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
 		if gate.comparison != nil {
 			if err := lockComparisonConnection(tx, item, gate.comparison); errors.Is(err, gorm.ErrRecordNotFound) {
@@ -229,6 +240,15 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 				return err
 			}
 		}
+		// A prepare item is handed out only while its run waits for it (D6). The run keeps its
+		// status, so nothing is settled here.
+		if refusal == "" && item.Kind == models.WorkItemConfigurationPrepare {
+			if err := stillAwaited(ctx, tx, item); errors.Is(err, repository.ErrPreparationNotAwaited) {
+				notAwaited = true
+			} else if err != nil {
+				return err
+			}
+		}
 		if refusal == "" {
 			return nil
 		}
@@ -252,6 +272,8 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	switch {
 	case refusal != "":
 		writeHandoutTerminal(c, refusal)
+	case notAwaited:
+		writeHandoutTerminal(c, repository.ErrPreparationNotAwaited.Error())
 	case errors.Is(prepErr, ansible.ErrSnapshotBusy):
 		// Retryable: the executor retries a 503 (#1166, D1).
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Service Unavailable")
@@ -284,6 +306,8 @@ type handoutGate struct {
 	// The module or playbook binding that must still hold when clone inputs leave the API.
 	trackedClone      *cloneRepositoryBinding
 	trackedConnection uuid.UUID
+	// blobs says that the executor fetches a large artifact through the blob route.
+	blobs bool
 	// submoduleSource is what WorkItem.SubmoduleSource must be for this handout, or becomes with the
 	// attempt's first one. It is empty for a kind that never clones submodules.
 	submoduleSource string
@@ -473,7 +497,11 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, fmt.Errorf("preparing the clone of the workspace's repository: %w", err)
 		}
 		clone.Commit, clone.FetchRef = cv.CommitHash, cv.FetchRef
-		withSubmodules(clone, item, gate, source, ws.VCSIngressSubmodules)
+		if chosen := cv.PreparationSettings; chosen != nil {
+			directory := strings.TrimPrefix(path.Clean("/"+chosen.Directory), "/")
+			art.PreparationDirectory = &directory
+		}
+		withSubmodules(clone, item, gate, source, capturesSubmodules(cv, &ws))
 		art.Clone = clone
 	case models.WorkItemModuleTagSnapshot:
 		if item.ModuleID == nil || item.RequestedRef == "" {
@@ -518,6 +546,10 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, err
 		}
 		art.Inventory = cmd
+	case models.WorkItemConfigurationPrepare:
+		if err := h.preparationArtifacts(ctx, item, gate, art); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, fmt.Errorf("work item kind %q is not served by this API: %w", item.Kind, ansible.ErrInvalidInput)
 	}
@@ -954,6 +986,10 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	if h.snapshotAuthorized != nil {
 		h.snapshotAuthorized(item.ID)
 	}
+	if item.Kind == models.WorkItemConfigurationPrepare {
+		h.uploadPreparation(c, item)
+		return
+	}
 	snapshotOfPlaybook := item.Kind == models.WorkItemPlaybookSnapshot && item.PlaybookID != nil
 	snapshotOfRun := item.Kind == models.WorkItemConfigurationSnapshot && item.RunID != nil
 	snapshotOfModule := item.Kind == models.WorkItemModuleTagSnapshot && item.ModuleID != nil
@@ -983,6 +1019,17 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 		defer snapshotbudget.Release()
 	}
 	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
+	// A module's snapshot is not stored encrypted; the others are, up to the installation's size.
+	overSealed := ""
+	if !snapshotOfModule {
+		key := models.ConfigurationCaptureKey("cv", "upload")
+		if snapshotOfPlaybook {
+			key = ansible.PlaybookCaptureKey(uuid.Nil, uuid.Nil)
+		}
+		if sealed, refusal := sealedUploadLimit(h.storageClient, key, limit-manifestSize, ""); refusal != "" {
+			limit, overSealed = sealed+manifestSize, refusal
+		}
+	}
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	if snapshotOfModule {
 		finish, ok := h.publishLimiter.admit(c, item.OrganizationID)
@@ -1018,6 +1065,9 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	oversized := "the snapshot exceeds the size limit"
 	if snapshotOfPlaybook {
 		oversized = oversizedPlaybookSnapshot
+	}
+	if overSealed != "" {
+		oversized = overSealed
 	}
 	archiveSize := int64(len(data)) - manifestSize
 	if !acceptSnapshotBody(c, archiveSize, err, oversized) {
@@ -1097,11 +1147,15 @@ func acceptSnapshotBody(c *gin.Context, size int64, err error, oversized string)
 }
 
 // spoolSnapshot copies a snapshot to a temporary file and returns it rewound, with its size. The
-// caller passes the file to closeSpool, also after an error.
+// file loses its name at once, so that a killed process leaves none behind. The caller passes it to
+// closeSpool, also after an error.
 func spoolSnapshot(body io.Reader) (*os.File, int64, error) {
 	file, err := os.CreateTemp("", "snapshot-*")
 	if err != nil {
 		return nil, 0, fmt.Errorf("creating a temporary file: %w", err)
+	}
+	if err := os.Remove(file.Name()); err != nil {
+		return file, 0, fmt.Errorf("unlinking the temporary file: %w", err)
 	}
 	size, err := io.Copy(file, body)
 	if err != nil {
@@ -1115,8 +1169,8 @@ func closeSpool(file *os.File) {
 	if file == nil {
 		return
 	}
-	if err := errors.Join(file.Close(), os.Remove(file.Name())); err != nil {
-		logger.Warnf("removing the temporary file %s: %v", file.Name(), err)
+	if err := file.Close(); err != nil {
+		logger.Warnf("closing the temporary file %s: %v", file.Name(), err)
 	}
 }
 
@@ -1260,7 +1314,7 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		// Read before locking the run so a legacy capture takes the capture lock before the
 		// run row, in the same order as a delivery that supersedes a run.
 		runQuery := func() *gorm.DB {
-			return tx.Select("id", "workspace_id", "agent_pool_id", "configuration_version_id", "operation")
+			return tx.Select("id", "workspace_id", "agent_pool_id", "agent_pool_source", "configuration_version_id", "operation")
 		}
 		if err := runQuery().First(&run, "id = ?", *item.RunID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1297,6 +1351,18 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 			conflict = "the snapshot is not of the requested commit"
 			return nil
 		}
+		// A version with a tool stays fetching once its snapshot is accepted: its preparation says
+		// that it was. Checked before anything is written to object storage.
+		if cv.PreparationSettings != nil {
+			_, err := repository.NewPreparationRepository(tx).GetByConfigurationVersion(c.Request.Context(), cv.ID)
+			if err == nil {
+				conflict = "the configuration was already captured"
+				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
 		// Object storage is outside this transaction: a canceled write can still land after the
 		// rollback. Each upload therefore writes its own object, recorded below with the status, so
 		// a late write lands where nothing reads (R-48, R-49).
@@ -1304,7 +1370,11 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		if err := h.storageClient.Put(c.Request.Context(), key, data); err != nil {
 			return fmt.Errorf("storing the configuration of run %s: %w", run.ID, err)
 		}
-		updates := map[string]any{"status": models.ConfigurationVersionStatusUploaded, "archive_key": key, "capture_manifest": manifest}
+		// With a tool the upload is the source of the preparation, not yet the version's archive.
+		updates := map[string]any{"capture_manifest": manifest}
+		if cv.PreparationSettings == nil {
+			updates["status"], updates["archive_key"] = models.ConfigurationVersionStatusUploaded, key
+		}
 		if cv.CommitHash == "" && commit != "" {
 			updates["commit_hash"] = commit
 			if cv.FetchRef == "" && cv.SourceBranch == "" && branch != "" &&
@@ -1319,10 +1389,15 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		if res.RowsAffected != 1 {
 			return fmt.Errorf("configuration version %s left fetching while it was held", cv.ID)
 		}
-		if commit == "" {
+		if commit != "" {
+			if err := tx.Model(&models.WorkItem{}).Where("id = ?", item.ID).Update("commit", commit).Error; err != nil {
+				return err
+			}
+		}
+		if cv.PreparationSettings == nil {
 			return nil
 		}
-		return tx.Model(&models.WorkItem{}).Where("id = ?", item.ID).Update("commit", commit).Error
+		return h.requestPreparation(c.Request.Context(), tx, &run, &cv, manifest, key)
 	})
 	switch {
 	case err != nil:
@@ -1338,6 +1413,49 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 	}
 	h.wakeRunPool(c, &run)
 	response.Status(c, http.StatusOK, "stored")
+}
+
+// requestPreparation creates the preparation of an accepted snapshot and its work item, in the
+// transaction that accepts it. A preparation for which no command is known ends the version and the
+// run, and is kept failed, so that the run shows why.
+func (h *RunnerAgentHandler) requestPreparation(ctx context.Context, tx *gorm.DB, run *models.Run,
+	cv *models.ConfigurationVersion, manifest datatypes.JSON, sourceKey string,
+) error {
+	chosen := cv.PreparationSettings
+	p := &models.Preparation{
+		ConfigurationVersionID: &cv.ID, Tool: chosen.Tool, SourceArchiveKey: sourceKey,
+		// The directories were checked when the version recorded them.
+		Directory: strings.TrimPrefix(path.Clean("/"+chosen.Directory), "/"),
+	}
+	found, err := runnercontract.StoredManifest(manifest)
+	if err != nil {
+		return err
+	}
+	var packageManager string
+	if found != nil && found.Preparation != nil && found.Preparation.Tool == chosen.Tool {
+		p.Language, packageManager = found.Preparation.Language, found.Preparation.PackageManager
+	}
+	definition, known := h.preparationTools().Lookup(chosen.Tool)
+	if !known {
+		err = fmt.Errorf("there is no tool %q", chosen.Tool)
+	} else {
+		p.Command, err = definition.CommandFor(chosen.Command, p.Language, packageManager)
+	}
+	preparations := repository.NewPreparationRepository(tx)
+	if err != nil {
+		reason := "preparing the configuration: " + err.Error()
+		now := time.Now().UTC()
+		p.Status, p.ErrorMessage, p.FinishedAt = models.PreparationStatusFailed, reason, &now
+		if err := preparations.Create(ctx, p); err != nil {
+			return err
+		}
+		return repository.EndUnpreparable(tx, run, cv.ID, reason)
+	}
+	if err := preparations.Create(ctx, p); err != nil {
+		return err
+	}
+	_, err = preparations.RequestItem(ctx, run, p.ID)
+	return err
 }
 
 // wakeRunPool wakes the launchers of the run's pool, now that its configuration is uploaded.

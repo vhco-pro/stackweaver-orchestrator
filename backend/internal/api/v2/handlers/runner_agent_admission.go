@@ -16,13 +16,15 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
 // admissionRefusal checks an unadmitted attempt against its customer pool's policy (#1276, D1) and
 // returns the refusal message, or "" when the pool allows the attempt. Runs, Ansible jobs (#1377),
-// file syncs and dynamic source syncs on a customer pool are checked; every other kind, and the hosted
-// pool, are not. The
+// file syncs, dynamic source syncs and prepare items on a customer pool are checked; every other kind,
+// and the hosted pool, are not. The
 // pool's policy is read with PolicyFor, whose share lock the caller's transaction holds until it
 // commits, so a concurrent revocation is ordered before or after the admission.
 func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string, orgID uuid.UUID, pool *uuid.UUID) (string, error) {
@@ -42,8 +44,13 @@ func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string,
 	}
 	if kind == models.JobTypeWorkItem {
 		var item models.WorkItem
-		if err := h.db.Select("id", "kind", "inventory_id", "agent_pool_source").First(&item, "id = ?", jobID).Error; err != nil {
+		if err := h.db.Select("id", "kind", "run_id", "inventory_id", "agent_pool_source").First(&item, "id = ?", jobID).Error; err != nil {
 			return "", fmt.Errorf("reading work item %s: %w", jobID, err)
+		}
+		// A prepare item runs a command in the pool's network, so the pool must allow the run's
+		// workspace as for the run itself (D4).
+		if item.Kind == models.WorkItemConfigurationPrepare && item.RunID != nil {
+			return h.runAdmissionRefusal(*item.RunID, orgID, *pool, deref(item.AgentPoolSource))
 		}
 		if item.InventoryID == nil || (item.Kind != models.WorkItemInventoryFileSync && item.Kind != models.WorkItemDynamicSourceSync) {
 			return "", nil
@@ -66,16 +73,26 @@ func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string,
 		return syncRefusal(policy.Name, &inv, project, deref(item.AgentPoolSource)), nil
 	}
 	var run models.Run
-	if err := h.db.Select("id", "workspace_id", "agent_pool_source").First(&run, "id = ?", jobID).Error; err != nil {
+	if err := h.db.Select("id", "agent_pool_source").First(&run, "id = ?", jobID).Error; err != nil {
 		return "", fmt.Errorf("reading run %s: %w", jobID, err)
+	}
+	return h.runAdmissionRefusal(jobID, orgID, *pool, deref(run.AgentPoolSource))
+}
+
+// runAdmissionRefusal is admissionRefusal for a run's workspace on a customer pool. source names the
+// setting that chose the pool.
+func (h *RunnerAgentHandler) runAdmissionRefusal(runID string, orgID, pool uuid.UUID, source string) (string, error) {
+	var run models.Run
+	if err := h.db.Select("id", "workspace_id").First(&run, "id = ?", runID).Error; err != nil {
+		return "", fmt.Errorf("reading run %s: %w", runID, err)
 	}
 	var ws models.Workspace
 	if err := h.db.Select("id", "name", "project_id").First(&ws, "id = ?", run.WorkspaceID).Error; err != nil {
-		return "", fmt.Errorf("reading the workspace of %s: %w", jobID, err)
+		return "", fmt.Errorf("reading the workspace of %s: %w", runID, err)
 	}
-	policy, err := repository.NewAgentPoolRepository(h.db).PolicyFor(orgID, *pool, true)
+	policy, err := repository.NewAgentPoolRepository(h.db).PolicyFor(orgID, pool, true)
 	if err != nil {
-		return "", fmt.Errorf("loading the policy of the pool of %s: %w", jobID, err)
+		return "", fmt.Errorf("loading the policy of the pool of %s: %w", runID, err)
 	}
 	allowed, excluded := policy.AllowsWorkspace(ws.ID, &ws.ProjectID)
 	if allowed {
@@ -85,7 +102,7 @@ func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string,
 	if err != nil {
 		return "", err
 	}
-	return runRefusal(policy.Name, ws.Name, project, deref(run.AgentPoolSource), excluded), nil
+	return runRefusal(policy.Name, ws.Name, project, source, excluded), nil
 }
 
 // jobAdmissionRefusal is admissionRefusal for an Ansible job on a customer pool (#1377): the pool must
@@ -221,6 +238,9 @@ func jobRefusal(pool, project, template string, source models.AgentPoolSource) s
 // (#1276, D2): what a failed start runs, with the refusal message, then the runner's load is
 // recomputed. No token is minted and no decision recorded.
 func (h *RunnerAgentHandler) settleRefusal(jobID string, runnerID uuid.UUID, attempt int, message string) error {
+	if err := refusePreparation(h.db, jobID, message); err != nil {
+		return fmt.Errorf("settling the refused attempt of %s: %w", jobID, err)
+	}
 	kind, _, err := failStartedClaim(h.db, jobID, JobCompleteRequest{Attempt: attempt, Status: "failed", ErrorMessage: message})
 	if err != nil {
 		return fmt.Errorf("settling the refused attempt of %s: %w", jobID, err)
@@ -229,6 +249,22 @@ func (h *RunnerAgentHandler) settleRefusal(jobID string, runnerID uuid.UUID, att
 		return fmt.Errorf("revoking the job tokens of %s: %w", jobID, err)
 	}
 	return updateRunnerAfterClaim(h.db, runnerID)
+}
+
+// refusePreparation ends what waits for a refused prepare item with the refusal itself, the text a
+// refused run gets (D4), before its failed start is settled. Another job is left alone.
+func refusePreparation(tx *gorm.DB, jobID, message string) error {
+	if !isWorkItem(jobID) {
+		return nil
+	}
+	item, err := repository.NewWorkItemRepository(tx).GetByID(jobID)
+	if err != nil {
+		return fmt.Errorf("reading work item %s: %w", jobID, err)
+	}
+	if item.Kind != models.WorkItemConfigurationPrepare {
+		return nil
+	}
+	return ansible.FailPreparation(tx, item, message)
 }
 
 // jobTokenAttempts bounds how often a token request's transaction is run again after PostgreSQL
