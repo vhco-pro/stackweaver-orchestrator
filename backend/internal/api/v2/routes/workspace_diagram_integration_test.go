@@ -8,13 +8,17 @@
 package routes_test
 
 import (
+	"context"
 	"crypto/md5" //nolint:gosec // the digest a pushed legacy version records
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -30,16 +34,53 @@ import (
 
 const diagramSecret = "diagram-secret-canary"
 
+// gatedStore holds the reads of some objects until the test lets them go on.
+type gatedStore struct {
+	*storagetest.Memory
+	mu              sync.Mutex
+	keys            []string
+	reading, resume chan struct{}
+}
+
+// hold makes the next reads of the objects wait: each one sends on reading, and the test closes resume.
+func (s *gatedStore) hold(keys ...string) (reading, resume chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keys, s.reading, s.resume = keys, make(chan struct{}, 8), make(chan struct{})
+	return s.reading, s.resume
+}
+
+func (s *gatedStore) wait(key string) {
+	s.mu.Lock()
+	held := slices.ContainsFunc(s.keys, func(part string) bool { return strings.Contains(key, part) })
+	reading, resume := s.reading, s.resume
+	s.mu.Unlock()
+	if held {
+		reading <- struct{}{}
+		<-resume
+	}
+}
+
+func (s *gatedStore) Get(ctx context.Context, key string) ([]byte, error) {
+	s.wait(key)
+	return s.Memory.Get(ctx, key)
+}
+
+func (s *gatedStore) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
+	s.wait(key)
+	return s.Memory.GetStream(ctx, key)
+}
+
 type diagramFixture struct {
 	*scopedTokensFixture
 	router *gin.Engine
-	store  *storagetest.Memory
+	store  *gatedStore
 	states *state.Service
 }
 
 func setupDiagram(t *testing.T) *diagramFixture {
 	t.Helper()
-	f := &diagramFixture{scopedTokensFixture: setupScopedTokens(t), store: storagetest.NewMemory()}
+	f := &diagramFixture{scopedTokensFixture: setupScopedTokens(t), store: &gatedStore{Memory: storagetest.NewMemory()}}
 	db := f.h.db
 	workspaces, versions, projects := repository.NewWorkspaceRepository(db), repository.NewStateVersionRepository(db), repository.NewProjectRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
@@ -271,4 +312,106 @@ func TestDiagramAnswerDoesNotHoldTheSlot(t *testing.T) {
 	if answer, _ := f.graph(t, reader, ""); answer.Meta.Status != "ready" {
 		t.Errorf("a second graph while the first client stalls: %q", answer.Meta.Status)
 	}
+}
+
+// diagramTenant is an organization with one workspace, its state and a key to read it.
+type diagramTenant struct {
+	token, path string
+	version     *models.StateVersion
+}
+
+func (f *diagramFixture) key(t *testing.T, organization uuid.UUID) string {
+	t.Helper()
+	_, token, err := f.keys.CreateAPIKey(f.owner.ID, "diagram-"+uuid.NewString()[:8], []string{"org:" + organization.String() + ":admin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func (f *diagramFixture) saveIn(t *testing.T, workspace string) *models.StateVersion {
+	t.Helper()
+	var data map[string]any
+	if err := json.Unmarshal([]byte(diagramState(1, 1)), &data); err != nil {
+		t.Fatal(err)
+	}
+	version, err := f.states.SaveState(t.Context(), workspace, data, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+func (f *diagramFixture) tenant(t *testing.T) diagramTenant {
+	t.Helper()
+	organization := models.Organization{ID: uuid.New(), Name: "diagram-slot-" + uuid.NewString()[:8]}
+	owners := models.Team{ID: uuid.New(), OrganizationID: organization.ID, Name: "owners"}
+	project := models.Project{ID: uuid.New(), OrganizationID: organization.ID, Name: "slot"}
+	workspace := models.Workspace{ProjectID: project.ID, Name: "slot"}
+	for _, row := range []any{&organization, &owners, &models.TeamMember{TeamID: owners.ID, UserID: f.owner.ID}, &project, &workspace} {
+		if err := f.h.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	return diagramTenant{token: f.key(t, organization.ID), path: "/api/v2/workspaces/" + workspace.ID + "/diagram", version: f.saveIn(t, workspace.ID)}
+}
+
+// start asks for a graph in the background and returns its status once it is answered.
+func (f *diagramFixture) start(t *testing.T, token, path string) <-chan int {
+	t.Helper()
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+	return done
+}
+
+func (f *diagramFixture) expectDiagram(t *testing.T, name, token, path string, code int, text string) {
+	t.Helper()
+	if got, body := f.get(t, token, path); got != code || !strings.Contains(body, text) {
+		t.Errorf("%s: %d %s, want %d with %s", name, got, body, code, text)
+	}
+}
+
+// An organization reads and draws one graph at a time on a replica, whatever project or workspace it
+// is of, and that leaves the others their own.
+func TestDiagramSlotIsPerOrganization(t *testing.T) {
+	f := setupDiagram(t)
+	other := f.tenant(t)
+	first := f.saveIn(t, f.wsInP.ID)
+	f.saveIn(t, f.wsInQ.ID)
+	own, sibling := f.key(t, f.org.ID), "/api/v2/workspaces/"+f.wsInQ.ID+"/diagram"
+
+	reading, resume := f.store.hold(first.ObjectKey())
+	done := f.start(t, own, "/api/v2/workspaces/"+f.wsInP.ID+"/diagram")
+	<-reading
+	f.expectDiagram(t, "a second graph of the organization, of another project", own, sibling, http.StatusServiceUnavailable, "diagram-busy")
+	f.expectDiagram(t, "another organization meanwhile", other.token, other.path, http.StatusOK, `"ready"`)
+	close(resume)
+	if code := <-done; code != http.StatusOK {
+		t.Errorf("the graph that was held: %d", code)
+	}
+	f.expectDiagram(t, "the organization's next graph", own, sibling, http.StatusOK, `"ready"`)
+}
+
+// Two organizations fill a replica. A third is told to come back, and is served once one is done.
+func TestDiagramSlotsAreTwoInAll(t *testing.T) {
+	f := setupDiagram(t)
+	first, second, third := f.tenant(t), f.tenant(t), f.tenant(t)
+	reading, resume := f.store.hold(first.version.ObjectKey(), second.version.ObjectKey())
+	held := []<-chan int{f.start(t, first.token, first.path), f.start(t, second.token, second.path)}
+	<-reading
+	<-reading
+	f.expectDiagram(t, "a third organization", third.token, third.path, http.StatusServiceUnavailable, "diagram-busy")
+	close(resume)
+	for _, done := range held {
+		if code := <-done; code != http.StatusOK {
+			t.Errorf("a graph that was held: %d", code)
+		}
+	}
+	f.expectDiagram(t, "the third organization afterwards", third.token, third.path, http.StatusOK, `"ready"`)
 }

@@ -1,0 +1,109 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.14",
+  "serial": 3,
+  "lineage": "0d9d3c50-7a49-4f3d-9d0b-6a2a86f2f0ce",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "random_password",
+      "name": "api",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/random\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "bcrypt_hash": "",
+            "id": "none",
+            "length": 32,
+            "result": "",
+            "special": false
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "bcrypt_hash"
+              }
+            ],
+            [
+              {
+                "type": "get_attr",
+                "value": "result"
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "reports",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "arn": "arn:aws:s3:::reports-example",
+            "bucket": "reports-example",
+            "id": "reports-example",
+            "region": "eu-west-1"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "report",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "arn": "arn:aws:iam::123456789012:role/report",
+            "id": "report",
+            "name": "report"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_lambda_function",
+      "name": "report",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/aws\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "arn": "arn:aws:lambda:eu-west-1:123456789012:function:report",
+            "function_name": "report",
+            "id": "report",
+            "role": "arn:aws:iam::123456789012:role/report",
+            "runtime": "nodejs22.x",
+            "environment": [
+              {
+                "variables": {
+                  "BUCKET": "reports-example"
+                }
+              }
+            ],
+            "vpc_config": []
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "aws_iam_role.report",
+            "aws_s3_bucket.reports",
+            "random_password.api"
+          ]
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}
