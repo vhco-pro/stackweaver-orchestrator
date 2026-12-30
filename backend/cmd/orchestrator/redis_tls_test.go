@@ -195,7 +195,7 @@ func TestRedisTLSStart(t *testing.T) {
 	host, port, _ := net.SplitHostPort(rec.ln.Addr().String())
 	db := tlstest.NewListener(t)
 
-	code, out := runMain(t, isolatedEnv(map[string]string{
+	vars := map[string]string{
 		"REDIS_HOST": host, "REDIS_PORT": port, "REDIS_TLS": "true",
 		"REDIS_TLS_CA_FILE":     tlstest.WriteFile(t, dir, "ca.pem", ca.PEM),
 		"REDIS_TLS_SERVER_NAME": "redis.test",
@@ -203,7 +203,9 @@ func TestRedisTLSStart(t *testing.T) {
 		"REDIS_TLS_KEY_FILE":    tlstest.WriteFile(t, dir, "tls.key", client.KeyPEM),
 		"REDIS_USERNAME":        "sw", "REDIS_TLS_PASSWORD": "SECRET-pw",
 		"DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": strconv.Itoa(db.Port()),
-	}), 60*time.Second)
+	}
+	putAddress(t, vars, "ORCHESTRATOR_HEALTH", freeLocalAddr(t))
+	code, out := runMain(t, isolatedEnv(vars), 60*time.Second)
 	if code == 0 {
 		t.Fatalf("main exited 0 with a database that closes every connection:\n%s", out)
 	}

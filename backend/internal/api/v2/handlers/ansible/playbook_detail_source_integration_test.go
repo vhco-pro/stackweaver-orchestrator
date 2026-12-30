@@ -78,6 +78,28 @@ func TestPlaybookSourceStatusFollowsRepositoryIdentity(t *testing.T) {
 	require.Equal(t, []string{"head acme/new main", "compare acme/new snap...tracked-head"}, fake.calls)
 }
 
+func TestPlaybookSourceStatusSkipsComparisonAfterBranchEdit(t *testing.T) {
+	f := setupPlaybookDetail(t)
+	f.publish(t, "snap", "", "")
+	fake := &fakeComparer{head: "release-head", ahead: 1}
+	f.sourceRoutes(fake)
+	f.router.PATCH("/ansible/playbooks/:id", f.handler.UpdatePlaybook)
+	path := "/ansible/playbooks/" + f.playbook.ID.String()
+	patch := fmt.Sprintf(`{"data":{"type":"ansible-playbooks","id":%q,"attributes":{"vcs-branch":"release"}}}`, f.playbook.ID)
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, path, strings.NewReader(patch)))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	_, body := f.get(t, path)
+	require.Equal(t, false, attributesOf(t, body)["snapshot-current"])
+
+	code, body := f.get(t, path+"/source-status")
+	require.Equal(t, http.StatusOK, code)
+	got := sourceStatusOf(t, body)
+	require.Equal(t, "release", got["branch"])
+	require.Equal(t, sourceNotApplicable, got["state"], "provider calls: %v", fake.calls)
+	require.Empty(t, fake.calls)
+}
+
 // unreachableProviders stands in for a provider outage: no connection resolves to a provider.
 type unreachableProviders struct{}
 

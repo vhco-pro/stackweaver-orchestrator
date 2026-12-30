@@ -154,8 +154,10 @@ func workspaceRoot(t *testing.T) string {
 
 func loadPackages(t *testing.T, root string, patterns ...string) []*packages.Package {
 	t.Helper()
+	// The patterns select both local modules. Imported dependencies only need export data
+	// for type checking, since checkWriters walks the selected packages.
 	cfg := &packages.Config{
-		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
+		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports,
 		Dir:        root,
 		Tests:      true,
 		BuildFlags: []string{"-tags=integration"},

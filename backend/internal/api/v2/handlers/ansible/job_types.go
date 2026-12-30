@@ -418,7 +418,7 @@ type ScheduleAttributes struct {
 	NextRunAt     string `json:"next-run-at,omitempty"`
 	LastRunAt     string `json:"last-run-at,omitempty"`
 	LastRunStatus string `json:"last-run-status,omitempty"`
-	// LastRunError is why the last run of an inventory_sync schedule requested no sync (#1112).
+	// LastRunError holds the user-facing reason when the scheduler records a refused sync.
 	LastRunError string `json:"last-run-error,omitempty"`
 	// RunCount is left out of a workflow schedule whose runs are withheld, as RecentRuns is.
 	RunCount int `json:"run-count,omitempty"`

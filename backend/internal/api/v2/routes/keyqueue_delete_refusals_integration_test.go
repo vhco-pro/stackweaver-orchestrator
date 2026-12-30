@@ -7,6 +7,7 @@ package routes_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,10 +46,11 @@ func TestKeyQueue_DeleteRefusals(t *testing.T) {
 					_ = q.Do(waiting, d.id.String(), func() {})
 				}()
 				eventually(t, "the queue is full", func() bool { return q.WaitingFor(d.id.String()) == 1 })
-				start := time.Now()
-				wantRefusal(t, "a delete behind a full queue", f.serve(f.remove(d.path+query)), http.StatusServiceUnavailable)
-				if took := time.Since(start); took > 300*time.Millisecond {
-					t.Errorf("a full queue refused after %v, want at once", took)
+				log := captureLog(t, func() {
+					wantRefusal(t, "a delete behind a full queue", f.serve(f.remove(d.path+query)), http.StatusServiceUnavailable)
+				})
+				if !strings.Contains(log, "for "+d.id.String()+": "+keyqueue.ErrQueueFull.Error()) {
+					t.Errorf("want the queue to refuse the delete as full, got %s", log)
 				}
 				stop()
 				<-left

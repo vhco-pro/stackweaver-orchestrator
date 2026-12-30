@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"testing"
@@ -85,4 +86,31 @@ func mainCommand(ctx context.Context, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, os.Args[0], childArgs...) //nolint:gosec // G204: os.Args[0] is this test binary
 	cmd.Env = env
 	return cmd
+}
+
+func listenLocal(t *testing.T, addr string) net.Listener {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("listening on %s: %v", addr, err)
+	}
+	return ln
+}
+
+func freeLocalAddr(t *testing.T) string {
+	t.Helper()
+	ln := listenLocal(t, "127.0.0.1:0")
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return ln.Addr().String()
+}
+
+func putAddress(t *testing.T, vars map[string]string, prefix, addr string) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vars[prefix+"_HOST"], vars[prefix+"_PORT"] = host, port
 }
