@@ -128,15 +128,26 @@ func (h *RunnerHandlerV2) List(c *gin.Context) {
 	opts.Limit = pageSize
 	opts.Offset = (pageNum - 1) * pageSize
 
-	runners, total, err := h.runnerRepo.ListByOrganization(org.ID, opts)
+	runnerRepo := h.runnerRepo.WithContext(c.Request.Context())
+	runners, total, err := runnerRepo.ListByOrganization(org.ID, opts)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
 
-	// Build response
+	runnerIDs := make([]uuid.UUID, 0, len(runners))
+	for _, runner := range runners {
+		runnerIDs = append(runnerIDs, runner.ID)
+	}
+	currentJobs, err := runnerRepo.CurrentJobCounts(runnerIDs)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+
 	data := make([]jsonapi.Resource[RunnerAttributes], 0, len(runners))
 	for _, r := range runners {
+		r.CurrentJobs = currentJobs[r.ID]
 		data = append(data, buildRunnerResponse(&r))
 	}
 
@@ -167,11 +178,13 @@ func (h *RunnerHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	// Get job history
-	jobs, _ := h.jobExecRepo.ListByRunner(runner.ID, 10)
-	currentJobs, _ := h.jobExecRepo.CountActiveByRunner(runner.ID)
-	runner.CurrentJobs = int(currentJobs)
+	currentJobs, ok := h.runnerCurrentJobs(c, runner.ID)
+	if !ok {
+		return
+	}
+	runner.CurrentJobs = currentJobs
 
+	jobs, _ := h.jobExecRepo.ListByRunner(runner.ID, 10)
 	response := buildRunnerResponse(runner)
 
 	// Add job history to response
@@ -236,18 +249,21 @@ func (h *RunnerHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	if req.Data.Attributes.Description != nil {
-		runner.Description = *req.Data.Attributes.Description
+	attrs := req.Data.Attributes
+	var labels *models.RunnerLabels
+	if attrs.Labels != nil {
+		labels = new(models.RunnerLabels(attrs.Labels))
 	}
-	if req.Data.Attributes.Labels != nil {
-		runner.Labels = models.RunnerLabels(req.Data.Attributes.Labels)
+	currentJobs, ok := h.runnerCurrentJobs(c, runner.ID)
+	if !ok {
+		return
 	}
-
-	if err := h.runnerRepo.UpdateSettings(runner); err != nil {
+	if err := h.runnerRepo.WithContext(c.Request.Context()).PatchSettings(runner, attrs.Description, labels); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
 
+	runner.CurrentJobs = currentJobs
 	jsonapi.WriteDocument(c, http.StatusOK, buildRunnerResponse(runner))
 }
 
@@ -278,6 +294,10 @@ func (h *RunnerHandlerV2) Drain(c *gin.Context) {
 	if !h.requireManageAgentPools(c, runner.OrgID(), "Launcher not found") {
 		return
 	}
+	currentJobs, ok := h.runnerCurrentJobs(c, runner.ID)
+	if !ok {
+		return
+	}
 	if err := h.runnerRepo.RequestDrain(runner.ID); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -286,7 +306,17 @@ func (h *RunnerHandlerV2) Drain(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	runner.CurrentJobs = currentJobs
 	jsonapi.WriteDocument(c, http.StatusAccepted, buildRunnerResponse(runner))
+}
+
+func (h *RunnerHandlerV2) runnerCurrentJobs(c *gin.Context, id uuid.UUID) (int, bool) {
+	counts, err := h.runnerRepo.WithContext(c.Request.Context()).CurrentJobCounts([]uuid.UUID{id})
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return 0, false
+	}
+	return counts[id], true
 }
 
 // Delete deletes a runner
