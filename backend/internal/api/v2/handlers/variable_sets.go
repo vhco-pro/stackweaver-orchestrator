@@ -963,6 +963,11 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		return
 	}
 
+	variablesData := make([]jsonapi.Resource[VarsetVarAttributes], len(variables))
+	for i, variable := range variables {
+		variablesData[i] = varsetVarEmbedded(variable)
+	}
+
 	orgRel := jsonapi.ToOne(org.Name, "organizations")
 	jsonapi.WriteDocument(c, http.StatusCreated, jsonapi.Resource[VarsetAttributes]{
 		ID:   variableSet.ID,
@@ -972,7 +977,7 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		Relationships: VarsetRelationships{
 			Organization: &orgRel,
 			Parent:       &parentRel,
-			Vars:         &VarsetVarsRelationship{Data: []jsonapi.Resource[VarsetVarAttributes]{}},
+			Vars:         &VarsetVarsRelationship{Data: variablesData},
 		},
 		Links: jsonapi.SelfLink{Self: fmt.Sprintf("/api/v2/varsets/%s", variableSet.ID)},
 	})

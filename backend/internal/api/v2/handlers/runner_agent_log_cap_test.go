@@ -14,6 +14,8 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -81,7 +83,7 @@ func TestLogCap_OpenTofuLogKeepsHeadAndTail(t *testing.T) {
 }
 
 // TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded drives an OpenTofu run past the cap and
-// then completes it, as an executor does: the run completes, and its finalized log carries the
+// then completes it while storage refuses the first final write. The finalized log carries the
 // truncation record (a run has no event stream, so the record is the marker line between the head
 // and the kept tail, naming the dropped bytes), the head, and at most TailBytes of the end.
 func TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded(t *testing.T) {
@@ -89,9 +91,17 @@ func TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded(t *testing.T) {
 	store := newSnapshotStore()
 	limits := logbuffer.Limits{MaxBytes: 2000, TailBytes: 500}
 	keys := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
+	var refuseKey string
 	h := &RunnerAgentHandler{
 		db: f.db, runnerRepo: repository.NewRunnerRepository(f.db), jobExecRepo: repository.NewRunnerJobExecutionRepository(f.db),
-		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db), storageClient: store, logLimits: limits, outputBodyCap: 4096,
+		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db), logLimits: limits, outputBodyCap: 4096,
+		storageClient: completionLogStore{Client: store, beforePut: func(_ context.Context, key string) error {
+			if key == refuseKey {
+				refuseKey = ""
+				return errors.New("storage refused the first final write")
+			}
+			return nil
+		}},
 		apiKeyService: keys,
 	}
 	r := f.router(func(authed *gin.RouterGroup) {
@@ -116,8 +126,12 @@ func TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded(t *testing.T) {
 	if code, _ := f.mintJobToken(t, r, keys, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("minting the executor token: %d", code)
 	}
+	refuseKey = models.RunLogKey(run.ID, "plan")
 	if rec := runnerDo(t, r, "job", http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/complete", map[string]any{"runner_id": f.runnerA1.ID.String(), "status": "completed"}); rec.Code != http.StatusOK {
 		t.Fatalf("completing the run after its output was truncated: %d %s", rec.Code, rec.Body.String())
+	}
+	if refuseKey != "" {
+		t.Fatal("completion did not attempt the final write")
 	}
 	var done models.Run
 	if err := f.db.First(&done, "id = ?", run.ID).Error; err != nil {
@@ -130,7 +144,7 @@ func TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded(t *testing.T) {
 		t.Errorf("run status after completion = %s, want planned_and_finished", done.Status)
 	}
 
-	logData, err := store.Get(t.Context(), "runs/"+run.ID+"/logs/plan.log")
+	logData, err := store.Get(t.Context(), models.RunLogKey(run.ID, "plan"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +158,11 @@ func TestLogCap_OpenTofuRunCompletesWithTheTruncationRecorded(t *testing.T) {
 	if !strings.Contains(head, "line 000") || !strings.Contains(tail, "line 099") {
 		t.Errorf("the head or the end of the output is lost: head ends %q, tail ends %q", head[max(0, len(head)-60):], tail[max(0, len(tail)-60):])
 	}
-	if int64(len(strings.TrimRight(tail, "\x03"))) > limits.TailBytes {
+	tail, finalized := strings.CutSuffix(tail, logbuffer.MarkerETX)
+	if !finalized {
+		t.Error("the finalized log has no end-of-text marker")
+	}
+	if int64(len(tail)) > limits.TailBytes {
 		t.Errorf("kept %d bytes of the end, beyond TailBytes %d", len(tail), limits.TailBytes)
 	}
 	if dropped <= 0 || dropped >= posted {

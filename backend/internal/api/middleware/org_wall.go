@@ -4,20 +4,17 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
-	"gorm.io/gorm"
 )
 
 // OrgResolver resolves the target organization of a request from its URL
@@ -290,7 +287,7 @@ func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind 
 		}
 		return false
 	}
-	if lookup != nil && !namesNoRecord(lookup) {
+	if lookup != nil && !jsonapi.LookupNamesNoRecord(lookup) {
 		denyUnresolved(c, lookup)
 		return false
 	}
@@ -334,7 +331,7 @@ func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind 
 	}
 	sees := true
 	if checksTeamRecord && kind == models.APIKeyKindUser {
-		if sees, err = resolver.UserSeesTeamRecord(c.Request.Context(), userID, entry.record, c.Param(entry.param)); err != nil && !namesNoRecord(err) {
+		if sees, err = resolver.UserSeesTeamRecord(c.Request.Context(), userID, entry.record, c.Param(entry.param)); err != nil && !jsonapi.LookupNamesNoRecord(err) {
 			return undecided(err)
 		}
 	}
@@ -421,20 +418,12 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 // lookup that failed says nothing about the resource and is a 503: Terraform drops a resource from its
 // state on a 404, so a short database failure must not look like one.
 func denyUnresolved(c *gin.Context, err error) {
-	if namesNoRecord(err) {
+	if jsonapi.LookupNamesNoRecord(err) {
 		ResourceNotFound(c)
 		return
 	}
 	logger.Errorf("org-wall: looking up the organization of %s %s: %s", c.Request.Method, c.FullPath(), failure.Class(err))
 	denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
-}
-
-// namesNoRecord reports whether a lookup failed because its id matches no record: none was found, or
-// PostgreSQL cannot read the id as the column's type (22P02) or as text at all (22021).
-func namesNoRecord(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.Is(err, gorm.ErrRecordNotFound) ||
-		errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "22021")
 }
 
 // authorizeResolvedOrg authorizes an already-resolved target org against the request's
@@ -575,7 +564,7 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		// org token yet, a locked org would be unrecoverable). Fail closed on
 		// lookup errors, consistent with the wall's posture.
 		restricted, restrictErr := resolver.OrgDisallowsUserTokens(targetOrg)
-		if namesNoRecord(restrictErr) {
+		if jsonapi.LookupNamesNoRecord(restrictErr) {
 			return outsideOrgDetail
 		}
 		if restrictErr != nil {

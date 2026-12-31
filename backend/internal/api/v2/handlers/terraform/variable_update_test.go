@@ -279,6 +279,21 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("the mask text is a literal value for a non-sensitive variable", func(t *testing.T) {
+		id := create(`{"key":"LITERAL_MASK_` + sfx + `","value":"before"}`)
+		code, resp := patch(id, `{"value":"`+maskedVariableValue+`"}`)
+		if code != http.StatusOK {
+			t.Fatalf("status %d body %v", code, resp)
+		}
+		if got := load(id).Value; got != maskedVariableValue {
+			t.Errorf("stored value = %q, want %q", got, maskedVariableValue)
+		}
+		attrs, _ := resp["data"].(map[string]any)["attributes"].(map[string]any)
+		if got := attrs["value"]; got != maskedVariableValue {
+			t.Errorf("response value = %q, want %q", got, maskedVariableValue)
+		}
+	})
+
 	t.Run("a sensitive variable needs a new value to become non-sensitive", func(t *testing.T) {
 		id := create(`{"key":"UNSENS_` + sfx + `","value":"s3cret","sensitive":true}`)
 		// The masked value is what a round-tripping client sends; it must count as "no new value".

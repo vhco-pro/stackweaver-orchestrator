@@ -325,7 +325,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 		if h.stateOutputRepo != nil {
 			outputs = repository.NewStateVersionOutputRepository(tx)
 		}
-		h.writeCurrentVersion(c, version, outputs, tx)
+		h.writeVersionWithProcessing(c, version, outputs, tx)
 	})
 }
 
@@ -380,10 +380,7 @@ func (h *StateVersionHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	if !processVersion(c, h.stateService, version, nil) {
-		return
-	}
-	h.writeVersion(c, version, h.stateOutputRepo)
+	h.writeVersionWithProcessing(c, version, h.stateOutputRepo, nil)
 }
 
 // Download streams the raw state JSON for a state version (TFE hosted-state-download-url target).
@@ -1274,11 +1271,10 @@ func (h *StateVersionHandlerV2) writeCreatedVersion(c *gin.Context, v *models.St
 	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResourceWithOutputIDs(c, v, outputIDs))
 }
 
-// writeCurrentVersion answers the read an OpenTofu client starts from to find the state. A state that
-// is stored but cannot be indexed, or that exceeds the workspace's publication profile, keeps this
-// answer: without it the client could not reach the state again. The version then says that it is not
-// processed and names no outputs. A caller that asked for the outputs is refused instead.
-func (h *StateVersionHandlerV2) writeCurrentVersion(c *gin.Context, v *models.StateVersion, repo *repository.StateVersionOutputRepository, tx *gorm.DB) {
+// writeVersionWithProcessing keeps the download URL available for a stored state even when
+// indexing fails or the state exceeds the publication profile. The metadata marks the version
+// as unprocessed and omits output linkage. Requests that ask for outputs still report the error.
+func (h *StateVersionHandlerV2) writeVersionWithProcessing(c *gin.Context, v *models.StateVersion, repo *repository.StateVersionOutputRepository, tx *gorm.DB) {
 	err := ensureProcessed(c, h.stateService, v, tx)
 	unindexed := errors.Is(err, state.ErrNotIndexable) || errors.Is(err, state.ErrPublicationSize)
 	if unindexed && !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {

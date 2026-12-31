@@ -13303,6 +13303,28 @@
           }
         }
       },
+      "get-api-v2-terraform-workspaces-id-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-tokens-error-403": {
         "type": "object",
         "properties": {
@@ -13838,6 +13860,28 @@
         }
       },
       "get-api-v2-workspaces-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-error-503": {
         "type": "object",
         "properties": {
           "errors": {
@@ -79832,6 +79876,16 @@
               }
             },
             "description": "Success"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-terraform-workspaces-id-error-503"
+                }
+              }
+            },
+            "description": "The workspace lookup could not complete. Retry the request."
           }
         },
         "security": [
@@ -82236,6 +82290,16 @@
               }
             },
             "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-error-503"
+                }
+              }
+            },
+            "description": "The workspace lookup could not complete. Retry the request."
           }
         },
         "security": [

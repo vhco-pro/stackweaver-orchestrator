@@ -188,6 +188,54 @@ func varsetReq(t *testing.T, f *varsetAuthzFixture, method, path, body string, a
 	return rec.Code
 }
 
+func TestVarsetCreate_ReturnsStoredVariables(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	code, body := varsetAnswer(t, f, http.MethodPost, "/organizations/"+f.orgName+"/varsets", `{
+		"data": {
+			"type": "varsets",
+			"attributes": {"name": "with-inline-variables"},
+			"relationships": {"vars": {"data": [
+				{"type": "vars", "attributes": {"key": "region", "value": "eu-west-1"}},
+				{"type": "vars", "attributes": {"key": "service_token", "value": "private-fixture", "sensitive": true}}
+			]}}
+		}
+	}`, f.owner.ID)
+	if code != http.StatusCreated {
+		t.Fatalf("creating variable set: got %d: %s", code, body)
+	}
+
+	var created struct {
+		Data struct {
+			ID            string
+			Attributes    VarsetAttributes
+			Relationships struct {
+				Vars VarsetVarsRelationship
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	var stored []models.VariableSetVariable
+	if err := f.db.Where("variable_set_id = ?", created.Data.ID).Order("key").Find(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 2 || created.Data.Attributes.VarCount != len(stored) {
+		t.Fatalf("got %d stored variables and var-count %d, want 2 of each", len(stored), created.Data.Attributes.VarCount)
+	}
+	vars := created.Data.Relationships.Vars.Data
+	if len(vars) != len(stored) {
+		t.Fatalf("create returned %d variables, want %d stored variables", len(vars), len(stored))
+	}
+	if vars[0].ID != stored[0].ID || vars[0].Type != "vars" || vars[0].Attributes.Key != "region" || vars[0].Attributes.Value != "eu-west-1" {
+		t.Error("create did not return the stored region variable")
+	}
+	if vars[1].ID != stored[1].ID || vars[1].Type != "vars" || vars[1].Attributes.Key != "service_token" ||
+		!vars[1].Attributes.Sensitive || vars[1].Attributes.Value != maskedValue {
+		t.Error("create did not return the stored sensitive variable with its value masked")
+	}
+}
+
 func TestVarsetCreate_ProjectOwnerLookupFollowsCreatePermission(t *testing.T) {
 	f := setupVarsetAuthz(t)
 	other := models.Project{OrganizationID: f.projA.OrganizationID, Name: "other"}

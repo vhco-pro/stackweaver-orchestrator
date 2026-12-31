@@ -1844,7 +1844,7 @@ func (h *WorkspaceHandlerV2) showWorkspace(c *gin.Context, lookup func(*reposito
 	if _, _, recovery := stateRecoveryIdentity(c); recovery {
 		workspace, err := lookup(h.workspaceRepo)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+			writeWorkspaceLookupError(c, err, byName)
 			return
 		}
 		h.serveRecoveryWorkspace(c, workspace, "show")
@@ -1876,6 +1876,14 @@ func (h *WorkspaceHandlerV2) showWorkspace(c *gin.Context, lookup func(*reposito
 	}
 }
 
+func writeWorkspaceLookupError(c *gin.Context, err error, byName bool) {
+	if byName {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		return
+	}
+	jsonapi.WriteLookupError(c, err, "Workspace not found")
+}
+
 func retryableWorkspaceRead(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
@@ -1900,10 +1908,10 @@ func (h *WorkspaceHandlerV2) readWorkspaceSnapshot(c *gin.Context, lookup func(*
 		handler.rbacService = h.rbacService.On(tx)
 		workspace, err := lookup(repository.NewWorkspaceRepository(tx))
 		if err != nil {
-			if retryableWorkspaceRead(err) {
+			if (byName || retryProjection) && retryableWorkspaceRead(err) {
 				return err
 			}
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+			writeWorkspaceLookupError(c, err, byName)
 			return nil
 		}
 		if byName && !handler.knownToCaller(c, workspace) {

@@ -450,11 +450,33 @@
         },
         {
           "attributes": {
+            "description": "VMware vSphere REST API modules",
+            "name": "vmware.vmware_rest",
+            "namespace": "vmware",
+            "source": "pre-installed",
+            "version": "4.11.0"
+          },
+          "id": "vmware.vmware_rest",
+          "type": "ansible-collections"
+        },
+        {
+          "attributes": {
+            "description": "VMware vSphere modules and dynamic inventory plugins",
+            "name": "vmware.vmware",
+            "namespace": "vmware",
+            "source": "pre-installed",
+            "version": "2.9.0"
+          },
+          "id": "vmware.vmware",
+          "type": "ansible-collections"
+        },
+        {
+          "attributes": {
             "description": "VMware vSphere modules",
             "name": "community.vmware",
             "namespace": "community",
             "source": "pre-installed",
-            "version": "latest"
+            "version": "6.2.1"
           },
           "id": "community.vmware",
           "type": "ansible-collections"
@@ -1860,11 +1882,33 @@
         },
         {
           "attributes": {
+            "description": "VMware vSphere REST API modules",
+            "name": "vmware.vmware_rest",
+            "namespace": "vmware",
+            "source": "pre-installed",
+            "version": "4.11.0"
+          },
+          "id": "vmware.vmware_rest",
+          "type": "ansible-collections"
+        },
+        {
+          "attributes": {
+            "description": "VMware vSphere modules and dynamic inventory plugins",
+            "name": "vmware.vmware",
+            "namespace": "vmware",
+            "source": "pre-installed",
+            "version": "2.9.0"
+          },
+          "id": "vmware.vmware",
+          "type": "ansible-collections"
+        },
+        {
+          "attributes": {
             "description": "VMware vSphere modules",
             "name": "community.vmware",
             "namespace": "community",
             "source": "pre-installed",
-            "version": "latest"
+            "version": "6.2.1"
           },
           "id": "community.vmware",
           "type": "ansible-collections"

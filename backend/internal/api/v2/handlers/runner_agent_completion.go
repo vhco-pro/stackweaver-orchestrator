@@ -990,9 +990,13 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	return nil
 }
 
-// This leaves the orphan check within the executor's 20-second completion
-// deadline after the archive's 15-second attempt.
-const logOrphanTimeout = 3 * time.Second
+// The orphan check and storage retries fit within the executor's 20-second
+// completion deadline. The archive sweep can recover pending logs after that.
+const (
+	logOrphanTimeout         = 3 * time.Second
+	storageFinalizeAttempts  = 3
+	storageFinalizeRetryWait = 250 * time.Millisecond
+)
 
 func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect completedClaim) {
 	if effect.kind != models.JobTypeTofuRun {
@@ -1050,7 +1054,17 @@ func (h *RunnerAgentHandler) finalizeStoredPhaseLog(ctx context.Context, effect 
 		if !useStorage {
 			return nil
 		}
-		return logarchive.SealFallback(ctx, h.storageClient, effect.id, effect.phase, effect.cancelMarker)
+		// The claim is already committed. Retry the idempotent seal within the
+		// completion budget before leaving the pending log for the sweep.
+		err := logarchive.SealFallback(ctx, h.storageClient, effect.id, effect.phase, effect.cancelMarker)
+		for attempt := 1; err != nil && attempt < storageFinalizeAttempts && ctx.Err() == nil; attempt++ {
+			select {
+			case <-ctx.Done():
+			case <-time.After(storageFinalizeRetryWait << (attempt - 1)):
+				err = logarchive.SealFallback(ctx, h.storageClient, effect.id, effect.phase, effect.cancelMarker)
+			}
+		}
+		return err
 	})
 	return useStorage, err
 }
