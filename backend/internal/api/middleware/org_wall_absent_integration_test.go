@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -42,7 +43,7 @@ func TestDBOrgResolver_AbsentRecords(t *testing.T) {
 		}
 		for _, id := range []string{uuid.NewString(), "absent", "bad\x00text"} {
 			out := resolver.Method(i).Call([]reflect.Value{reflect.ValueOf(id)})
-			if err, _ := out[1].Interface().(error); err == nil || !namesNoRecord(err) {
+			if err, _ := out[1].Interface().(error); err == nil || !jsonapi.LookupNamesNoRecord(err) {
 				t.Errorf("%s(%q) = %v, want an absent record", name, id, err)
 			}
 		}
@@ -107,7 +108,7 @@ func TestDBOrgResolver_FailureInTheChain(t *testing.T) {
 			}
 			return
 		}
-		if namesNoRecord(err) || !errors.Is(err, errDatabaseDown) {
+		if jsonapi.LookupNamesNoRecord(err) || !errors.Is(err, errDatabaseDown) {
 			t.Errorf("query %d failed: %v, want the database's error", failAt, err)
 		}
 	}

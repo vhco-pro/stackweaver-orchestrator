@@ -22,6 +22,9 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"gorm.io/gorm"
 )
 
@@ -123,6 +126,23 @@ func WriteErrorNoDetail(c *gin.Context, code int, title string) {
 		Status: strconv.Itoa(code),
 		Title:  title,
 	}}})
+}
+
+// LookupNamesNoRecord reports whether the lookup found no match or PostgreSQL
+// could not read the ID as the column's type (22P02) or as text (22021).
+func LookupNamesNoRecord(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return errors.Is(err, gorm.ErrRecordNotFound) || ok && (pgErr.Code == "22P02" || pgErr.Code == "22021")
+}
+
+// WriteLookupError answers a missing record with 404 and a failed lookup with 503.
+func WriteLookupError(c *gin.Context, err error, notFoundDetail string) {
+	if LookupNamesNoRecord(err) {
+		WriteError(c, http.StatusNotFound, TitleNotFound, notFoundDetail)
+		return
+	}
+	logger.Errorf("looking up a resource for %s %s: %s", c.Request.Method, c.FullPath(), failure.Class(err))
+	WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The resource could not be looked up. Try again.")
 }
 
 // RegistryErrorDocument is the Terraform Registry Protocol error shape: an array of plain

@@ -67,7 +67,7 @@ func NewCollectionsHandler(jobService *ansible.JobService, authService *auth.Ser
 // ListPreInstalledCollections returns the list of pre-installed collections in the runner
 // GET /ansible/collections/pre-installed
 func (h *CollectionsHandler) ListPreInstalledCollections(c *gin.Context) {
-	// These are the collections pre-installed in runner-images/ansible/Dockerfile
+	// VMware versions come from the Ansible package pinned in runner-images/ansible/uv.lock.
 	collections := []CollectionInfo{
 		{
 			Name:        "amazon.aws",
@@ -93,8 +93,22 @@ func (h *CollectionsHandler) ListPreInstalledCollections(c *gin.Context) {
 		{
 			Name:        "community.vmware",
 			Namespace:   "community",
-			Version:     "latest",
+			Version:     "6.2.1",
 			Description: "VMware vSphere modules",
+			Source:      "pre-installed",
+		},
+		{
+			Name:        "vmware.vmware",
+			Namespace:   "vmware",
+			Version:     "2.9.0",
+			Description: "VMware vSphere modules and dynamic inventory plugins",
+			Source:      "pre-installed",
+		},
+		{
+			Name:        "vmware.vmware_rest",
+			Namespace:   "vmware",
+			Version:     "4.11.0",
+			Description: "VMware vSphere REST API modules",
 			Source:      "pre-installed",
 		},
 		{

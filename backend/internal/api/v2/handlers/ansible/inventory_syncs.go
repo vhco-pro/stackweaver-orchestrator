@@ -41,9 +41,9 @@ func NewInventorySyncHandler(
 	}
 }
 
-// authorizeInventoryRead verifies the caller can read Ansible resources in
-// the inventory's organization. Writes the error response and returns false
-// on denial - sync output can contain host variables and connection details.
+// authorizeInventoryRead requires organization Ansible read and, for a
+// project inventory, read access to that inventory. Sync output can contain
+// host variables and connection details.
 func (h *InventorySyncHandler) authorizeInventoryRead(c *gin.Context, inventoryID uuid.UUID, missing string) bool {
 	inventory, err := h.inventoryRepo.GetByID(inventoryID)
 	if err != nil {
@@ -56,6 +56,9 @@ func (h *InventorySyncHandler) authorizeInventoryRead(c *gin.Context, inventoryI
 		return false
 	}
 	hasPermission, err := h.rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, inventory.OrganizationID)
+	if err == nil && hasPermission && inventory.ProjectID != nil {
+		hasPermission, err = inventoryPermission(c, h.rbacService, user.ID, inventory, false)
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false

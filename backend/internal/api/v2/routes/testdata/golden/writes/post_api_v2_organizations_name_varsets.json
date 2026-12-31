@@ -192,7 +192,32 @@
           }
         },
         "vars": {
-          "data": []
+          "data": [
+            {
+              "attributes": {
+                "category": "env",
+                "description": "",
+                "hcl": false,
+                "key": "DEPLOY_TOKEN",
+                "sensitive": true,
+                "value": "••••••••"
+              },
+              "id": "\u003cid\u003e",
+              "type": "vars"
+            },
+            {
+              "attributes": {
+                "category": "terraform",
+                "description": "Region every workspace deploys to.",
+                "hcl": false,
+                "key": "region",
+                "sensitive": false,
+                "value": "eu-west-1"
+              },
+              "id": "\u003cid\u003e",
+              "type": "vars"
+            }
+          ]
         }
       },
       "type": "varsets"

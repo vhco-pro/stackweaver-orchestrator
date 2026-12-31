@@ -526,15 +526,6 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
-	// #815: nil means "not supplied, leave it alone"; an explicit "" is a real request to clear
-	// the field. AUD-105: a value equal to the mask means the client round-tripped a masked read
-	// (the SPA and the TFE provider resubmit whole resources when editing an unrelated field), so
-	// it is treated as not supplied rather than written over the real secret.
-	newValue := attrs.Value
-	if newValue != nil && *newValue == maskedVariableValue {
-		newValue = nil
-	}
-
 	if attrs.Key != nil && *attrs.Key == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "key cannot be empty")
 		return
@@ -548,6 +539,12 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 	// encryption follows the locked row, so an edit never puts back a value another edit rotated or
 	// made sensitive after this request read the variable.
 	updated, err := h.variableRepo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, locked *models.Variable) (map[string]any, error) {
+		// An explicit empty string clears the value (#815). The mask counts as an omitted value
+		// for a sensitive row, where a round-tripping client may have received it (AUD-105).
+		newValue := attrs.Value
+		if locked.Sensitive && newValue != nil && *newValue == maskedVariableValue {
+			newValue = nil
+		}
 		columns := map[string]any{}
 		if attrs.Key != nil {
 			columns["key"] = *attrs.Key

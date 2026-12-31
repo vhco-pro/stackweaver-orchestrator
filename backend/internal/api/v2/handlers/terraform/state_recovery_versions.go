@@ -64,7 +64,7 @@ func (h *StateVersionHandlerV2) serveRecoveryState(c *gin.Context, workspace *mo
 		case current == nil:
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
 		case targetID == "":
-			h.writeCurrentVersion(c, current, repository.NewStateVersionOutputRepository(tx), tx) //nolint:contextcheck // it uses the request's own context
+			h.writeVersionWithProcessing(c, current, repository.NewStateVersionOutputRepository(tx), tx) //nolint:contextcheck // it uses the request's own context
 		default:
 			if h.stateService == nil {
 				return errors.New("state storage unavailable")

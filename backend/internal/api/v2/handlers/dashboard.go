@@ -296,12 +296,16 @@ func (h *DashboardHandler) GetOperations(c *gin.Context) {
 		orgIDs = append(orgIDs, org.ID)
 	}
 
-	executions, err := h.dashboardRepo.WithContext(ctx).LiveExecutionsScoped(orgIDs, liveExecutionLimit, scope)
+	executions, err := h.dashboardRepo.WithContext(ctx).LiveExecutionsScoped(orgIDs, liveExecutionLimit+1, scope)
 	if err != nil {
 		dashboardError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load live operations")
 		return
 	}
 
+	truncated := len(executions) > liveExecutionLimit
+	if truncated {
+		executions = executions[:liveExecutionLimit]
+	}
 	formatted := make([]DashboardExecution, 0, len(executions))
 	for _, execution := range executions {
 		formatted = append(formatted, DashboardExecution{
@@ -320,7 +324,7 @@ func (h *DashboardHandler) GetOperations(c *gin.Context) {
 		Type: "dashboard-operations",
 		Attributes: DashboardOperationsAttributes{
 			Executions: formatted,
-			Truncated:  len(executions) == liveExecutionLimit,
+			Truncated:  truncated,
 		},
 	})
 }

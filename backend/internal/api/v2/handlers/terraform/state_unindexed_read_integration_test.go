@@ -117,8 +117,21 @@ func TestCurrentStateVersionStaysReadableWithoutItsIndex(t *testing.T) {
 				}
 			}
 			if !tc.profile {
-				if code, body := f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+v.ID+"/download", ""); code != http.StatusOK || string(body) != tc.raw {
+				versionPath := "/state-versions/" + v.ID
+				if code, body := f.call(t, f.owner.ID, http.MethodGet, versionPath+"/download", ""); code != http.StatusOK || string(body) != tc.raw {
 					t.Errorf("download: want the stored state, got %d", code)
+				}
+				if code, body := f.call(t, f.owner.ID, http.MethodGet, versionPath+"/outputs", ""); code != http.StatusServiceUnavailable {
+					t.Errorf("historical outputs: want 503, got %d: %s", code, body)
+				}
+				code, body = f.call(t, f.owner.ID, http.MethodGet, versionPath, "")
+				if code != http.StatusOK {
+					t.Fatalf("historical state version: want 200, got %d: %s", code, body)
+				}
+				doc = decodeStateVersion(t, body)
+				if _, ok := doc.Relationships["outputs"]; ok || doc.Attributes["resources-processed"] != false ||
+					!strings.Contains(string(body), versionPath+"/download") {
+					t.Errorf("historical metadata must name the download without claiming the index exists: %s", body)
 				}
 			}
 		})
