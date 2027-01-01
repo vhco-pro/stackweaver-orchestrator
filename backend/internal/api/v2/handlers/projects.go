@@ -206,33 +206,35 @@ type projectSettingOverwritesReq struct {
 	DefaultAgentPool     *bool `json:"default-agent-pool,omitempty"`
 }
 
-// tagBindingsRel captures the `tag-bindings` relationship in a project/workspace request. The tfe
+// tagBindingsRel captures the `tag-bindings` relationship in a project request. The tfe
 // provider serialises the `tags` map here with the key/value INLINE in each relationship-data member's
 // attributes (a non-standard JSON:API shape - the attributes are not sideloaded into top-level
 // `included`).
 type tagBindingsRel struct {
 	TagBindings *struct {
-		Data []struct {
-			Attributes struct {
-				Key   string `json:"key"`
-				Value string `json:"value"`
-			} `json:"attributes"`
-		} `json:"data"`
+		Data jsonapi.NotNull[[]projectTagBinding] `json:"data"`
 	} `json:"tag-bindings,omitempty"`
 }
 
-// bindings extracts the tag bindings from the relationship. It is nil when the request does not manage them.
-func (t *tagBindingsRel) bindings() []models.TagBinding {
-	if t == nil || t.TagBindings == nil || t.TagBindings.Data == nil {
-		return nil
+type projectTagBinding struct {
+	Attributes TagBindingAttributes `json:"attributes"`
+}
+
+// bindings validates the replacement set. A nil slice keeps the current tags.
+func (t *tagBindingsRel) bindings(c *gin.Context) ([]models.TagBinding, bool) {
+	if t == nil || t.TagBindings == nil || !t.TagBindings.Data.Present {
+		return nil, true
 	}
-	out := make([]models.TagBinding, 0, len(t.TagBindings.Data))
-	for _, d := range t.TagBindings.Data {
-		if d.Attributes.Key != "" {
-			out = append(out, models.TagBinding{Key: d.Attributes.Key, Value: d.Attributes.Value})
-		}
+	data := t.TagBindings.Data
+	if data.Null {
+		jsonapi.WriteNullRefused(c, "tag-bindings.data", "use an empty array to clear the tags")
+		return nil, false
 	}
-	return out
+	out := make([]models.TagBinding, 0, len(data.Value))
+	for _, binding := range data.Value {
+		out = append(out, models.TagBinding{Key: binding.Attributes.Key, Value: binding.Attributes.Value})
+	}
+	return out, !apierror.TagBindingsRefused(c, out, "/data/relationships/tag-bindings")
 }
 
 // CreateProjectRequestV2 uses JSON:API format (TFE-compatible)
@@ -279,6 +281,17 @@ type projectUpdateData struct {
 		AnsibleImageCollections *[]string `json:"ansible-image-collections,omitempty" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it."`
 	} `json:"attributes"`
 	Relationships *tagBindingsRel `json:"relationships,omitempty"`
+}
+
+func (d projectUpdateData) auditChanges() map[string]any {
+	changes := map[string]any{}
+	if d.Attributes.Name != nil && *d.Attributes.Name != "" {
+		changes["name"] = *d.Attributes.Name
+	}
+	if d.Attributes.Description != nil {
+		changes["description"] = *d.Attributes.Description
+	}
+	return changes
 }
 
 type updateProjectByIDRequest struct {
@@ -660,8 +673,8 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	tags := req.Data.Relationships.bindings()
-	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+	tags, ok := req.Data.Relationships.bindings(c)
+	if !ok {
 		return
 	}
 	if err := h.projectRepo.WithContext(c.Request.Context()).CreateWithTagBindings(project, tags); err != nil {
@@ -803,8 +816,8 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	tags := req.Data.Relationships.bindings()
-	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+	tags, ok := req.Data.Relationships.bindings(c)
+	if !ok {
 		return
 	}
 	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, tags); err != nil {
@@ -820,15 +833,8 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Record the committed update.
-	changes := map[string]interface{}{}
-	if attrs.Name != nil && *attrs.Name != "" {
-		changes["name"] = *attrs.Name
-	}
-	if attrs.Description != nil {
-		changes["description"] = *attrs.Description
-	}
 	if h.recorder != nil {
-		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, req.Data.auditChanges(), audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
 			audit.ReportWriteFailure(c.Request.Context(), "update project", err)
 		}
@@ -996,8 +1002,8 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	tags := req.Data.Relationships.bindings()
-	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+	tags, ok := req.Data.Relationships.bindings(c)
+	if !ok {
 		return
 	}
 	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, tags); err != nil {
@@ -1014,7 +1020,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 
 	// Record the committed update.
 	if h.recorder != nil {
-		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, map[string]interface{}{}, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, req.Data.auditChanges(), audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
 			audit.ReportWriteFailure(c.Request.Context(), "update project", err)
 		}

@@ -69,6 +69,7 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 		inventoryRepo:  inventoryRepo,
 		vcsRegistry:    vcs.NewProviderRegistry(nil, nil, nil, nil),
 		storageClient:  store,
+		cryptoService:  artifactTestKeyring(t),
 	}
 	h.SetWorkItems(ansible.NewWorkItemRuntime(f.db, export, nil))
 	// The pool's runners declare that they run work items, as a launcher does, and place pods, so

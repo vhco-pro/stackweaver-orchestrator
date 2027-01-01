@@ -68,6 +68,132 @@ func TestProjectUpdateByNameReplacesTagBindings(t *testing.T) {
 	assertTags("")
 }
 
+func TestProjectWriteValidatesTagLinkage(t *testing.T) {
+	f := newProjectRoutesFixture(t)
+	collection := "/organizations/" + f.org.Name + "/projects"
+	write := func(method, path, attrs, linkage string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := `{"data":{"type":"projects","attributes":` + attrs + `,"relationships":{"tag-bindings":` + linkage + `}}}`
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		req.Header.Set("X-Test-User", f.manager.ID.String())
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	const emptyKey = `{"data":[{"type":"tag-bindings","attributes":{"key":"","value":"prod"}}]}`
+	rec := write(http.MethodPost, collection, `{"name":"invalid"}`, emptyKey)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("creating with an empty tag key = %d, want 422: %s", rec.Code, rec.Body)
+	}
+	var invalid int64
+	if err := f.db.Model(&models.Project{}).Where("organization_id = ? AND name = ?", f.org.ID, "invalid").Count(&invalid).Error; err != nil || invalid != 0 {
+		t.Errorf("invalid create stored %d projects (%v), want none", invalid, err)
+	}
+
+	for _, route := range []string{"name", "id"} {
+		for _, tc := range []struct {
+			name, linkage string
+			status        int
+			keepTags      bool
+		}{
+			{"empty-key", emptyKey, http.StatusUnprocessableEntity, true},
+			{"omitted-data", `{}`, http.StatusOK, true},
+			{"null-data", `{"data":null}`, http.StatusBadRequest, true},
+			{"empty-array", `{"data":[]}`, http.StatusOK, false},
+		} {
+			t.Run(route+"/"+tc.name, func(t *testing.T) {
+				name := route + "-" + tc.name
+				const env = `{"data":[{"type":"tag-bindings","attributes":{"key":"env","value":"prod"}}]}`
+				rec := write(http.MethodPost, collection, `{"name":"`+name+`"}`, env)
+				var created struct{ Data struct{ ID string } }
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("creating the tagged project = %d: %s", rec.Code, rec.Body)
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Data.ID == "" {
+					t.Fatalf("reading the new project ID: %s (%v)", rec.Body, err)
+				}
+				path := collection + "/" + name
+				if route == "id" {
+					path = "/projects/" + created.Data.ID
+				}
+				rec = write(http.MethodPatch, path, `{"description":"edited"}`, tc.linkage)
+				if rec.Code != tc.status {
+					t.Errorf("patching tag linkage = %d, want %d: %s", rec.Code, tc.status, rec.Body)
+				}
+				var project models.Project
+				if err := f.db.Take(&project, "id = ?", created.Data.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				var tags []models.TagBinding
+				if err := f.db.Find(&tags, "project_id = ?", project.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				wantDescription := ""
+				if tc.status == http.StatusOK {
+					wantDescription = "edited"
+				}
+				if project.Description != wantDescription {
+					t.Errorf("stored description = %q, want %q", project.Description, wantDescription)
+				}
+				if tc.keepTags && (len(tags) != 1 || tags[0].Key != "env" || tags[0].Value != "prod") {
+					t.Errorf("stored tags = %+v, want env=prod", tags)
+				}
+				if !tc.keepTags && len(tags) != 0 {
+					t.Errorf("stored tags = %+v, want none", tags)
+				}
+			})
+		}
+	}
+}
+
+func TestReplaceProjectTagBindingsRequiresArray(t *testing.T) {
+	f := newProjectRoutesFixture(t)
+	h := NewTagBindingHandlerV2(f.handler.tagRepo, f.handler.projectRepo, nil, f.handler.orgRepo, f.handler.authService, f.handler.rbacService)
+	f.router.PATCH("/projects/:id/relationships/tag-bindings", h.ReplaceProjectTagBindings)
+
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{"missing-data", `{}`, http.StatusUnprocessableEntity},
+		{"null-data", `{"data":null}`, http.StatusUnprocessableEntity},
+		{"empty-key", `{"data":[{"type":"tag-bindings","attributes":{"key":"","value":"prod"}}]}`, http.StatusUnprocessableEntity},
+		{"clear", `{"data":[]}`, http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := models.Project{OrganizationID: f.org.ID, Name: tc.name}
+			if err := f.db.Create(&project).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Create(&models.TagBinding{ProjectID: &project.ID, Key: "env", Value: "prod"}).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/projects/"+project.ID.String()+"/relationships/tag-bindings", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/vnd.api+json")
+			req.Header.Set("X-Test-User", f.manager.ID.String())
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Errorf("patching tag bindings = %d, want %d: %s", rec.Code, tc.status, rec.Body)
+			}
+			var tags []models.TagBinding
+			if err := f.db.Find(&tags, "project_id = ?", project.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.status == http.StatusNoContent {
+				if len(tags) != 0 {
+					t.Errorf("stored tags = %+v, want none", tags)
+				}
+			} else if len(tags) != 1 || tags[0].Key != "env" || tags[0].Value != "prod" {
+				t.Errorf("stored tags = %+v, want env=prod", tags)
+			}
+		})
+	}
+}
+
 // A project is written with its tags or not at all, even if the insert of a valid tag fails.
 func TestProjectWriteFailsWithItsTagBindings(t *testing.T) {
 	f := newProjectRoutesFixture(t)

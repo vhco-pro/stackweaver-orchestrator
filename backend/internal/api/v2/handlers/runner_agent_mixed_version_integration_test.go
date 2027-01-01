@@ -69,13 +69,14 @@ func (m *mixedVersionAPI) n1PollsSince(t time.Time) int {
 }
 
 // releaseN1 is this tree's API: real API-key authentication, RunnerAuth and the job-data guards.
-func (f *agentPrepFixture) releaseN1(svc *apikey.Service) *gin.Engine {
+func (f *agentPrepFixture) releaseN1(t *testing.T, svc *apikey.Service) *gin.Engine {
+	t.Helper()
 	authSvc := auth.NewService(repository.NewUserRepository(f.db))
 	authSvc.SetAPIKeyService(svc)
 	h := &RunnerAgentHandler{
 		db: f.db, apiKeyService: svc, runnerRepo: repository.NewRunnerRepository(f.db),
 		jobExecRepo: repository.NewRunnerJobExecutionRepository(f.db), ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
-		storageClient: newSnapshotStore(),
+		storageClient: newSnapshotStore(), cryptoService: artifactTestKeyring(t),
 	}
 	r := gin.New()
 	runner := r.Group("/api/v2/runner")
@@ -104,7 +105,7 @@ func (m *mixedVersionAPI) releaseN(next http.Handler) http.Handler {
 func (f *agentPrepFixture) mixedVersionAPI(t *testing.T) *mixedVersionAPI {
 	t.Helper()
 	m := &mixedVersionAPI{svc: apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)}
-	n1 := f.releaseN1(m.svc)
+	n1 := f.releaseN1(t, m.svc)
 	n := m.releaseN(n1)
 	// Each request reaches either replica at random, as behind a balancer that many clients share.
 	// A strict alternation would couple one executor's requests to its own status polls: the

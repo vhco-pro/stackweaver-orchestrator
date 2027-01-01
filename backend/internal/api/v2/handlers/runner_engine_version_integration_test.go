@@ -218,7 +218,7 @@ func TestRunnerEngineVersionStaysWithThePlan(t *testing.T) {
 func TestRunnerEngineVersionConcurrentPlanTokens(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	router, svc := f.cacheRouter(store)
+	router, svc := f.cacheRouter(t, store)
 	run := f.seedClaimedPlan(t)
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.2")
 	entry := f.seedNamedCacheEntry(t, store, f.orgA, "tofu", "tofu", "1.9.2", "linux_amd64", []byte("tofu 1.9.2"), time.Now())
@@ -306,7 +306,7 @@ func TestRunnerEngineVersionUnmatched(t *testing.T) {
 func TestRunnerEngineVersionCatalogueReadError(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	seedRunVersionCatalogue(t, f.db)
-	router, svc := f.cacheRouter(newSnapshotStore())
+	router, svc := f.cacheRouter(t, newSnapshotStore())
 	run := f.seedClaimedPlan(t)
 	setEngineWorkspaceVersion(t, f.db, run, "~> 1.9.0")
 	if err := f.db.Exec("ALTER TABLE pg_temp.tofu_versions RENAME COLUMN version TO unreadable_version").Error; err != nil {

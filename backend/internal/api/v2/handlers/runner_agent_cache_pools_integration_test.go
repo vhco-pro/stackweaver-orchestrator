@@ -104,7 +104,7 @@ func TestCache_ReadsStayInThePool(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
 	store := newSnapshotStore()
-	r, svc, h := f.cacheRouterWithHandler(store)
+	r, svc, h := f.cacheRouterWithHandler(t, store)
 	inventoryRepo := repository.NewAnsibleInventoryRepository(f.db)
 	h.SetWorkItems(ansible.NewWorkItemRuntime(f.db, ansible.NewInventoryService(inventoryRepo, repository.NewOrganizationRepository(f.db)), nil))
 	sides := hf.poolSides(t)
@@ -182,7 +182,7 @@ func TestCacheDescriptor_RunIsOfferedItsPoolsEntries(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	sides := hf.poolSides(t)
 	gone := f.deletedPool(t)
 	now := time.Now()
@@ -231,7 +231,7 @@ func TestCacheDescriptor_AnsibleJobIsOfferedItsPoolsEntries(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	sides := hf.poolSides(t)[:2]
 	gone := f.deletedPool(t)
 
@@ -308,7 +308,7 @@ func TestCache_TwoPoolsStoreTheSameArtifact(t *testing.T) {
 	db := testschema.Throwaway(t, "sw_cache_pools_", nil)
 	f := setupAgentPrepFixtureWith(t, db)
 	store := newSnapshotStore()
-	r, _ := f.cacheRouter(store)
+	r, _ := f.cacheRouter(t, store)
 	tofu := runnercontract.CacheEntry{Kind: runnercontract.CacheKindTofu, Name: "tofu", Version: "1.10.0"}
 	body := []byte("tofu 1.10.0")
 	path := cachePath("tofu", sha256Hex(body), url.Values{"organization": {f.orgA.String()}})
@@ -401,7 +401,7 @@ func TestCache_SweepWaitsForTheUploadBeingRecorded(t *testing.T) {
 	db := testschema.Throwaway(t, "sw_cache_record_", nil)
 	f := setupAgentPrepFixtureWith(t, db)
 	store := &sweepOnRecord{snapshotStore: newSnapshotStore(), db: db, swept: make(chan error, 1)}
-	r, _, h := f.cacheRouterWithHandler(store.snapshotStore)
+	r, _, h := f.cacheRouterWithHandler(t, store.snapshotStore)
 	h.storageClient = store
 	tofu := runnercontract.CacheEntry{Kind: runnercontract.CacheKindTofu, Name: "tofu", Version: "1.10.0"}
 	body := []byte("tofu 1.10.0")

@@ -14,7 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -89,10 +89,7 @@ func (f *agentPrepFixture) checkFirstOutputRead(t *testing.T, store storage.Clie
 	permissions := rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), projects)
 	outputs := repository.NewStateVersionOutputRepository(f.db)
 	workspaces := repository.NewWorkspaceRepository(f.db)
-	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	cs := legacy.Keyring(t) // The runner sealed the state with this key.
 	svc := state.NewService(versions, nil, workspaces, store, state.NewMaterializer(outputs, repository.NewStateVersionResourceRepository(f.db), cs), cs)
 	svc.SetPublicationCapacity(capacity)
 	handler := terraform.NewStateVersionHandlerV2(versions, workspaces, projects, auth.NewService(repository.NewUserRepository(f.db)), permissions, svc, store, outputs, repository.NewStateVersionResourceRepository(f.db))

@@ -875,9 +875,7 @@ func (t *wsTagBindingsRel) bindings() []models.TagBinding {
 	}
 	out := make([]models.TagBinding, 0, len(t.Data))
 	for _, d := range t.Data {
-		if d.Attributes.Key != "" {
-			out = append(out, models.TagBinding{Key: d.Attributes.Key, Value: d.Attributes.Value})
-		}
+		out = append(out, models.TagBinding{Key: d.Attributes.Key, Value: d.Attributes.Value})
 	}
 	return out
 }

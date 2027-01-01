@@ -154,6 +154,7 @@ func TestGenericGitCredentialStaysOutOfRunJobAndBroker(t *testing.T) {
 	const secret = "capture-only-run-and-job-test-credential"
 	broker := setupBrokerFixture(t)
 	broker.handler.vcsRegistry = vcs.NewProviderRegistry(nil, nil, nil, nil)
+	broker.handler.cryptoService = artifactTestKeyring(t)
 	fixture := &workItemRunnerFixture{agentPrepFixture: broker.agentPrepFixture, h: broker.handler}
 	conn := fixture.genericGitConnection(t, fixture.orgA, models.GitAuthToken, secret)
 	if err := fixture.db.Model(broker.runWS).Updates(map[string]any{

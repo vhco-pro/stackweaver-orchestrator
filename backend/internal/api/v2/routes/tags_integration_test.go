@@ -379,6 +379,23 @@ func TestTagBindingWritesGoTFE(t *testing.T) {
 	client := tagClient(t, f)
 	ctx := t.Context()
 
+	for _, target := range []struct{ resource, id string }{
+		{"workspaces", ws.ID},
+		{"projects", project.ID.String()},
+	} {
+		t.Run(target.resource+" reject malformed upserts", func(t *testing.T) {
+			path := "/api/v2/" + target.resource + "/" + target.id + "/tag-bindings"
+			for _, body := range []string{`{}`, `{"data":null}`, `{"data":[{"type":"tag-bindings","attributes":{"key":""}}]}`} {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, path, strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+f.token)
+				req.Header.Set("Content-Type", "application/vnd.api+json")
+				rec := httptest.NewRecorder()
+				f.router.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "request %s: %s", body, rec.Body)
+			}
+		})
+	}
+
 	t.Run("workspace upsert", func(t *testing.T) {
 		got, err := client.Workspaces.AddTagBindings(ctx, ws.ID, tfe.WorkspaceAddTagBindingsOptions{
 			TagBindings: []*tfe.TagBinding{{Key: "change", Value: "after"}},
@@ -526,6 +543,48 @@ func TestProjectTagBindingRelationship(t *testing.T) {
 			if got := strings.Join(keys, ","); got != tc.want {
 				t.Fatalf("stored keys = %q, want %q", got, tc.want)
 			}
+		})
+	}
+}
+
+func TestWorkspaceTagBindingSettingsRejectsEmptyKey(t *testing.T) {
+	f := newWorkspaceListFixture(t)
+	project := &models.Project{OrganizationID: f.org.ID, Name: "default"}
+	createWorkspaceSearchRow(t, f.db, project)
+	ws := &models.Workspace{ProjectID: project.ID, Name: "bindings"}
+	createWorkspaceSearchRow(t, f.db, ws)
+	createWorkspaceSearchRow(t, f.db, &models.TagBinding{WorkspaceID: &ws.ID, Key: "env", Value: "prod"})
+
+	collection := "/api/v2/organizations/" + f.org.Name + "/workspaces"
+	for _, tc := range []struct{ name, method, path, attrs string }{
+		{"create", http.MethodPost, collection, `"name":"invalid"`},
+		{"update by name", http.MethodPatch, collection + "/" + ws.Name, `"description":"edited"`},
+		{"update by ID", http.MethodPatch, "/api/v2/workspaces/" + ws.ID, `"description":"edited"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"data":{"type":"workspaces","attributes":{` + tc.attrs + `},"relationships":{"tag-bindings":{"data":[{"type":"tag-bindings","attributes":{"key":"","value":"prod"}}]}}}}`
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+f.token)
+			req.Header.Set("Content-Type", "application/vnd.api+json")
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("writing workspace = %d, want 422: %s", rec.Code, rec.Body)
+			}
+			var workspaces []models.Workspace
+			require.NoError(t, f.db.Find(&workspaces, "project_id = ?", project.ID).Error)
+			for _, stored := range workspaces {
+				if stored.ID != ws.ID {
+					t.Cleanup(func() { require.NoError(t, f.db.Unscoped().Delete(&stored).Error) })
+				}
+			}
+			require.Len(t, workspaces, 1)
+			require.Empty(t, workspaces[0].Description)
+			var tags []models.TagBinding
+			require.NoError(t, f.db.Find(&tags, "workspace_id = ?", ws.ID).Error)
+			require.Len(t, tags, 1)
+			require.Equal(t, "env", tags[0].Key)
+			require.Equal(t, "prod", tags[0].Value)
 		})
 	}
 }

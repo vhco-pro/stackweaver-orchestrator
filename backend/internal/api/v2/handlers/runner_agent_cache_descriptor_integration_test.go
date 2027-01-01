@@ -78,7 +78,7 @@ func descriptorShas(d *runnercontract.CacheDescriptor) []string {
 func TestCacheDescriptor_RunResolvesItsVersionAndLockFile(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	orgB := *f.runnerB1.OrganizationID
 	now := time.Now()
 
@@ -145,7 +145,7 @@ func (s *blockedRunConfig) Get(ctx context.Context, key string) ([]byte, error) 
 func TestCacheDescriptor_RunHintReleasesClaimBeforeStorage(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	router, _, handler := f.cacheRouterWithHandler(store)
+	router, _, handler := f.cacheRouterWithHandler(t, store)
 	run := f.seedRunWithConfig(t, store, gzTar(t, map[string]string{"main.tf": ""}))
 	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("tofu_version", "1.10.6").Error; err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestCacheDescriptor_UnpinnedRunTakesTheInstallationDefault(t *testing.T) {
 	t.Setenv(settings.EnvTofuDefaultVersion, "")
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	now := time.Now()
 	f.seedNamedCacheEntry(t, store, f.orgA, "tofu", "tofu", "1.99.6", "linux_amd64", []byte("tofu 1.99.6, newest"), now.Add(-time.Hour))
 	bundled := f.seedNamedCacheEntry(t, store, f.orgA, "tofu", "tofu", tofu.BundledVersion, "linux_amd64", []byte("tofu bundled"), now)
@@ -228,7 +228,7 @@ func TestCacheDescriptor_UnpinnedRunTakesTheInstallationDefault(t *testing.T) {
 func TestCacheDescriptor_AnsibleJobResolvesItsRequirements(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	old, newer := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour)
 
 	posix := f.seedNamedCacheEntry(t, store, f.orgA, "collection", "ansible.posix", "2.2.2", "", []byte("posix 2.2.2"), old)
@@ -271,7 +271,7 @@ func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupAgentPrepFixture(t)
 			store := newSnapshotStore()
-			r, svc := f.cacheRouter(store)
+			r, svc := f.cacheRouter(t, store)
 			seeded := map[string]string{
 				"ansible.posix":     f.seedNamedCacheEntry(t, store, f.orgA, "collection", "ansible.posix", "2.2.2", "", []byte("posix"), time.Now()).SHA256,
 				"community.general": f.seedNamedCacheEntry(t, store, f.orgA, "collection", "community.general", "9.4.0", "", []byte("general"), time.Now()).SHA256,
@@ -316,7 +316,7 @@ func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) 
 func TestCacheDescriptor_AnsibleGitSourcesNameTheirRepositoryCommits(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	const repo = "https://github.com/example/c.git"
 	const pinned = "0123456789abcdef0123456789abcdef01234567"
 	base := time.Now().Add(-48 * time.Hour)
@@ -348,7 +348,7 @@ func TestCacheDescriptor_AnsibleGitSourcesNameTheirRepositoryCommits(t *testing.
 func TestCacheDescriptor_NoEntriesNoDescriptor(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	run := f.seedRunWithConfig(t, store, gzTar(t, map[string]string{"main.tf": ""}))
 	_, tok := f.mintJobToken(t, r, svc, "a1", run.ID, "job")
 	if tok.Cache != nil && len(tok.Cache.Entries) > 0 {

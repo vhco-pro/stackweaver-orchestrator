@@ -86,7 +86,7 @@ func TestRunImages_SaveRefusesARegistryOutsideTheAllowlist(t *testing.T) {
 func TestRunImages_JobStartRefusesAnImageOutsideTheAllowlist(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc, h := f.cacheRouterWithHandler(store)
+	r, svc, h := f.cacheRouterWithHandler(t, store)
 	img := &models.RunImage{ID: uuid.New(), OrganizationID: f.orgA, Name: "aws-" + uuid.NewString()[:6], Kind: models.RunImageKindTofu, Image: "quay.io/acme/tofu-aws:1.10", Digest: "sha256:" + strings.Repeat("cd", 32)}
 	if err := f.db.Create(img).Error; err != nil {
 		t.Fatal(err)
