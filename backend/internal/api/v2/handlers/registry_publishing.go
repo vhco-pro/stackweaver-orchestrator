@@ -713,7 +713,7 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, err.Error())
 		return
 	}
-	if writeRegistryStorageLimit(c, err) {
+	if writeRegistryPublishLimit(c, err) {
 		return
 	}
 	if errors.Is(err, registry.ErrArchiveTooLarge) {
@@ -740,7 +740,11 @@ const (
 	registryPublishDeadline   = 15 * time.Minute
 )
 
-func writeRegistryStorageLimit(c *gin.Context, err error) bool {
+func writeRegistryPublishLimit(c *gin.Context, err error) bool {
+	if errors.Is(err, repository.ErrStorageQuotaReached) {
+		apierror.WriteStorageQuotaReached(c)
+		return true
+	}
 	var limit *repository.ErrRegistryStorageLimitReached
 	if !errors.As(err, &limit) {
 		return false

@@ -58,7 +58,7 @@ func assertRunTriggerResult(t *testing.T, db *gorm.DB, source *models.Run, commi
 }
 
 func TestRunTriggersAtomic(t *testing.T) {
-	for _, fault := range []string{"trigger read", "configuration read", "second insert", "commit", "missing configuration", "missing workspace", "success"} {
+	for _, fault := range []string{"trigger read", "configuration read", "second insert", "commit", "missing configuration", "missing workspace", "success", "storage at quota"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newDeliveryFixture(t)
 			source, targets := seedRunTriggerSource(t, f, 2)
@@ -118,6 +118,14 @@ func TestRunTriggersAtomic(t *testing.T) {
 				require.NoError(t, db.Where("workspace_id = ?", targets[1].ID).Delete(&models.ConfigurationVersion{}).Error)
 			case "missing workspace":
 				require.NoError(t, db.Delete(targets[1]).Error)
+			case "storage at quota":
+				var project models.Project
+				require.NoError(t, db.Take(&project, "id = ?", targets[0].ProjectID).Error)
+				require.NoError(t, db.Model(&models.Organization{}).
+					Where("id = ?", project.OrganizationID).UpdateColumn("storage_quota", 1024).Error)
+				f.create(t, &models.OrganizationStorageSnapshot{
+					OrganizationID: project.OrganizationID, TotalBytes: 1024, MeasuredAt: source.CompletedAt,
+				})
 			}
 
 			wanted := int64(2)

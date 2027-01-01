@@ -43,17 +43,21 @@ func NewAdminOrganizationsHandlerV2(db *gorm.DB, admins *platformadmin.Service) 
 // AdminOrganizationAttributes is TFE's admin organization resource as far as Stackweaver has it,
 // with resource counts and organization settings as Stackweaver extensions.
 type AdminOrganizationAttributes struct {
-	Name                 string `json:"name"`
-	ExternalID           string `json:"external-id"`
-	NotificationEmail    string `json:"notification-email"`
-	IsDisabled           bool   `json:"is-disabled"`
-	CreatedAt            string `json:"created-at"`
-	MemberCount          int64  `json:"member-count"`
-	WorkspaceCount       int64  `json:"workspace-count"`
-	RegistryStorageLimit int64  `json:"registry-storage-limit"`
-	CacheSizeLimit       int64  `json:"cache-size-limit"`
-	HostedMaxJobs        *int   `json:"hosted-max-concurrent-jobs"`
-	HostedPlacementGroup string `json:"hosted-placement-group"`
+	Name                  string `json:"name"`
+	ExternalID            string `json:"external-id"`
+	NotificationEmail     string `json:"notification-email"`
+	IsDisabled            bool   `json:"is-disabled"`
+	CreatedAt             string `json:"created-at"`
+	MemberCount           int64  `json:"member-count"`
+	WorkspaceCount        int64  `json:"workspace-count"`
+	RegistryStorageLimit  int64  `json:"registry-storage-limit"`
+	CacheSizeLimit        int64  `json:"cache-size-limit"`
+	StorageQuota          *int64 `json:"storage-quota"`
+	EffectiveStorageQuota *int64 `json:"effective-storage-quota"`
+	StorageTotalBytes     *int64 `json:"storage-total-bytes"`
+	StorageOverQuota      bool   `json:"storage-over-quota"`
+	HostedMaxJobs         *int   `json:"hosted-max-concurrent-jobs"`
+	HostedPlacementGroup  string `json:"hosted-placement-group"`
 }
 
 const adminOrgNotFound = "Organization not found, or client is not an administrator."
@@ -75,22 +79,42 @@ func (h *AdminOrganizationsHandlerV2) resources(c *gin.Context, orgs []models.Or
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
 	}
+	snapshots := make(map[uuid.UUID]*int64, len(ids))
+	if len(ids) != 0 {
+		var rows []models.OrganizationStorageSnapshot
+		err := h.db.WithContext(c.Request.Context()).Select("organization_id", "total_bytes").
+			Where("organization_id IN ? AND measured_at IS NOT NULL", ids).Find(&rows).Error
+		if err != nil {
+			storageReadError(c, "reading storage for administrator organizations", err)
+			return nil, false
+		}
+		for _, row := range rows {
+			snapshots[row.OrganizationID] = &row.TotalBytes
+		}
+	}
+	deploymentQuota := repository.DeploymentStorageQuota()
 	out := make([]jsonapi.Resource[AdminOrganizationAttributes], 0, len(orgs))
 	for _, o := range orgs {
+		quota, _ := organizationStorageQuota(&o, deploymentQuota)
+		total := snapshots[o.ID]
 		out = append(out, jsonapi.Resource[AdminOrganizationAttributes]{
 			ID:   o.Name,
 			Type: "organizations",
 			Attributes: AdminOrganizationAttributes{
-				Name:                 o.Name,
-				ExternalID:           o.ID.String(),
-				NotificationEmail:    o.Email,
-				CreatedAt:            jsonapi.FormatTime(o.CreatedAt),
-				MemberCount:          members[o.ID],
-				WorkspaceCount:       workspaces[o.ID],
-				RegistryStorageLimit: o.RegistryStorageLimit,
-				CacheSizeLimit:       o.CacheSizeLimit,
-				HostedMaxJobs:        pools[o.ID].MaxConcurrentJobs,
-				HostedPlacementGroup: cmp.Or(pools[o.ID].PlacementGroup, "default"),
+				Name:                  o.Name,
+				ExternalID:            o.ID.String(),
+				NotificationEmail:     o.Email,
+				CreatedAt:             jsonapi.FormatTime(o.CreatedAt),
+				MemberCount:           members[o.ID],
+				WorkspaceCount:        workspaces[o.ID],
+				RegistryStorageLimit:  o.RegistryStorageLimit,
+				CacheSizeLimit:        o.CacheSizeLimit,
+				StorageQuota:          o.StorageQuota,
+				EffectiveStorageQuota: quota,
+				StorageTotalBytes:     total,
+				StorageOverQuota:      total != nil && quota != nil && *total >= *quota,
+				HostedMaxJobs:         pools[o.ID].MaxConcurrentJobs,
+				HostedPlacementGroup:  cmp.Or(pools[o.ID].PlacementGroup, "default"),
 			},
 		})
 	}
@@ -170,6 +194,7 @@ func (r *AdminOrganizationUpdateRequest) PrimaryType() (string, bool) {
 type adminOrganizationUpdateAttributes struct {
 	RegistryStorageLimit *int64                  `json:"registry-storage-limit" doc:"Storage limit in bytes. Zero uses the deployment default."`
 	CacheSizeLimit       jsonapi.NotNull[int64]  `json:"cache-size-limit" doc:"Cache limit in bytes. Zero uses the deployment default."`
+	StorageQuota         jsonapi.Nullable[int64] `json:"storage-quota" doc:"Storage quota in bytes. Zero disables the quota. Null uses the deployment default."`
 	HostedMaxJobs        jsonapi.Nullable[int]   `json:"hosted-max-concurrent-jobs" doc:"Zero is unlimited. Null uses the deployment default."`
 	HostedPlacementGroup jsonapi.NotNull[string] `json:"hosted-placement-group" doc:"Hosted launcher placement group, 1 to 100 characters after trimming."`
 	unsupported          bool
@@ -198,6 +223,7 @@ func (a *adminOrganizationUpdateAttributes) UnmarshalJSON(data []byte) error {
 		dst  any
 	}{
 		{"cache-size-limit", &a.CacheSizeLimit},
+		{"storage-quota", &a.StorageQuota},
 		{"hosted-max-concurrent-jobs", &a.HostedMaxJobs},
 		{"hosted-placement-group", &a.HostedPlacementGroup},
 	} {
@@ -217,12 +243,14 @@ func (a *adminOrganizationUpdateAttributes) valid(c *gin.Context) bool {
 	var attribute, detail string
 	switch {
 	case a.unsupported:
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "This route accepts only registry-storage-limit, cache-size-limit, hosted-max-concurrent-jobs and hosted-placement-group")
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "This route accepts only registry-storage-limit, cache-size-limit, storage-quota, hosted-max-concurrent-jobs and hosted-placement-group")
 		return false
 	case a.RegistryStorageLimit != nil && *a.RegistryStorageLimit < 0:
 		attribute, detail = "registry-storage-limit", invalidRegistryStorageLimit
 	case a.invalid == "cache-size-limit" || a.CacheSizeLimit.Null || a.CacheSizeLimit.Value < 0:
 		attribute, detail = "cache-size-limit", invalidCacheSizeLimit
+	case a.invalid == "storage-quota" || a.StorageQuota.Value < 0:
+		attribute, detail = "storage-quota", "storage-quota must be a nonnegative integer in bytes or null"
 	case a.invalid == "hosted-max-concurrent-jobs" || a.HostedMaxJobs.Value < 0:
 		attribute, detail = "hosted-max-concurrent-jobs", invalidHostedMaxJobs
 	case a.invalid == "hosted-placement-group" || a.HostedPlacementGroup.Present &&
@@ -289,6 +317,20 @@ func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 			org.CacheSizeLimit = attrs.CacheSizeLimit.Value
 			columns["cache_size_limit"] = org.CacheSizeLimit
 		}
+		var quotaChanges map[string]any
+		if attrs.StorageQuota.Present {
+			var quota *int64
+			if !attrs.StorageQuota.Null {
+				quota = &attrs.StorageQuota.Value
+			}
+			if !reflect.DeepEqual(org.StorageQuota, quota) {
+				quotaChanges = map[string]any{
+					"storage-quota": adminOrganizationSettingChange{Old: org.StorageQuota, New: quota},
+				}
+				org.StorageQuota = quota
+				columns["storage_quota"] = quota
+			}
+		}
 		if len(columns) != 0 {
 			if err := tx.Model(org).Updates(columns).Error; err != nil {
 				return fmt.Errorf("updating organization limits: %w", err)
@@ -299,13 +341,15 @@ func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 				return err
 			}
 		}
-		if len(changes) == 0 {
-			return nil
-		}
-		event := audit.ResourceEvent("update", "organization", org.ID.String(), org.Name, changes,
-			audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
-		if err := h.recorder.WithTx(tx).Record(ctx, event); err != nil {
-			return fmt.Errorf("recording organization settings: %w", err)
+		for _, edits := range []map[string]any{changes, quotaChanges} {
+			if len(edits) == 0 {
+				continue
+			}
+			event := audit.ResourceEvent("update", "organization", org.ID.String(), org.Name, edits,
+				audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
+			if err := h.recorder.WithTx(tx).Record(ctx, event); err != nil {
+				return fmt.Errorf("recording organization settings: %w", err)
+			}
 		}
 		return nil
 	})

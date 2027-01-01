@@ -78,7 +78,7 @@ func (h *UsageHandler) Get(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
 			return
 		}
-	case !organizationKeyReadsUsage(c, org.ID):
+	case !organizationKeyCanRead(c, org.ID):
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "This credential cannot read organization usage")
 		return
 	}
@@ -86,7 +86,7 @@ func (h *UsageHandler) Get(c *gin.Context) {
 	h.writeSummary(c, org.ID, org.Name)
 }
 
-func organizationKeyReadsUsage(c *gin.Context, orgID uuid.UUID) bool {
+func organizationKeyCanRead(c *gin.Context, orgID uuid.UUID) bool {
 	raw, _ := c.Get("api_key")
 	key, ok := raw.(*models.APIKey)
 	if c.GetString("auth_method") != "api_key" || !ok || key.Kind != models.APIKeyKindOrg ||

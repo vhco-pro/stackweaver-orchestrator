@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/storage/actions/measure",
+  "case": "measurement-cooldown",
+  "summary": "An organization can request one measurement every ten minutes. Retry-After gives a delay in seconds.",
+  "status": 429,
+  "body": {
+    "errors": [
+      {
+        "detail": "An owner can request a storage measurement once every ten minutes",
+        "status": "429",
+        "title": "Too Many Requests"
+      }
+    ]
+  }
+}

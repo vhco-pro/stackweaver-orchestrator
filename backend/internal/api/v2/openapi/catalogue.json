@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "17dd4c5652ea223a0fbdd10f68b09dcc4ab0b3b66f616a11369a86cf9e9ed6b1",
+  "fingerprint": "466fc8ce440b652ce982e69539aef669891f0d70ab323a0df5f281ca6d0913de",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -249,6 +249,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/hosted-capacities-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-admin-organizations-name-storage",
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/{name}/storage",
+      "summary": "GET /api/v2/admin/organizations/:name/storage",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/storage-usage-response"
         }
       },
       "pagination": [],
@@ -3875,6 +3901,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/ssh-keys-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-storage",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/storage",
+      "summary": "GET /api/v2/organizations/:name/storage",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/storage-usage-response"
         }
       },
       "pagination": [],
@@ -7914,6 +7966,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/organizations/{name}/storage/actions/measure",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/organizations/{name}/tasks",
       "reason": "not a read"
     },
@@ -9348,6 +9405,10 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "effective-storage-quota": {
+                    "type": "integer",
+                    "nullable": true
+                  },
                   "external-id": {
                     "type": "string",
                     "format": "uuid"
@@ -9373,6 +9434,17 @@
                   },
                   "registry-storage-limit": {
                     "type": "integer"
+                  },
+                  "storage-over-quota": {
+                    "type": "boolean"
+                  },
+                  "storage-quota": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "storage-total-bytes": {
+                    "type": "integer",
+                    "nullable": true
                   },
                   "workspace-count": {
                     "type": "integer"
@@ -9438,6 +9510,10 @@
                   "type": "string",
                   "format": "date-time"
                 },
+                "effective-storage-quota": {
+                  "type": "integer",
+                  "nullable": true
+                },
                 "external-id": {
                   "type": "string",
                   "format": "uuid"
@@ -9463,6 +9539,17 @@
                 },
                 "registry-storage-limit": {
                   "type": "integer"
+                },
+                "storage-over-quota": {
+                  "type": "boolean"
+                },
+                "storage-quota": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "storage-total-bytes": {
+                  "type": "integer",
+                  "nullable": true
                 },
                 "workspace-count": {
                   "type": "integer"
@@ -20572,6 +20659,9 @@
                         }
                       }
                     },
+                    "storage-quota": {
+                      "type": "integer"
+                    },
                     "submodule-public-hosts": {
                       "type": "array",
                       "items": {
@@ -23917,6 +24007,77 @@
                   "type": "string"
                 }
               }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "storage-usage-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "artifacts-bytes": {
+                  "type": "integer"
+                },
+                "cache-bytes": {
+                  "type": "integer"
+                },
+                "cache-size-limit": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "configuration-bytes": {
+                  "type": "integer"
+                },
+                "logs-bytes": {
+                  "type": "integer"
+                },
+                "measured-at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
+                "over-quota": {
+                  "type": "boolean"
+                },
+                "registry-bytes": {
+                  "type": "integer"
+                },
+                "registry-storage-limit": {
+                  "type": "integer"
+                },
+                "state-bytes": {
+                  "type": "integer"
+                },
+                "storage-quota": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "storage-quota-level": {
+                  "type": "string"
+                },
+                "total-bytes": {
+                  "type": "integer"
+                },
+                "unsized-count": {
+                  "type": "integer"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
             },
             "type": {
               "type": "string"

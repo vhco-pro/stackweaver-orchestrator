@@ -25,6 +25,7 @@
             "burst": 40,
             "rps": 20
           },
+          "storage-quota": 0,
           "submodule-public-hosts": [],
           "sync-timeout": 3600
         },

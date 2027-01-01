@@ -33,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
+	"github.com/michielvha/stackweaver/backend/internal/services/storageusage"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/preparation"
@@ -83,11 +84,17 @@ type setupConfig struct {
 	registryPublishLimiter *handlers.RegistryPublishLimiter
 	vcsPollingEnabled      bool
 	storageClient          storage.Client
+	openStorageDB          func() (*gorm.DB, error)
 }
 
 // WithStorage supplies the client checked during API startup.
 func WithStorage(client storage.Client) Option {
 	return func(c *setupConfig) { c.storageClient = client }
+}
+
+// WithStorageMaintenanceDatabase lets the storage measurer and cache cursor each open their own pool.
+func WithStorageMaintenanceDatabase(open func() (*gorm.DB, error)) Option {
+	return func(c *setupConfig) { c.openStorageDB = open }
 }
 
 // WithVCSPollingEnabled tells the VCS health routes the operator's polling setting.
@@ -204,7 +211,7 @@ func WithProfileService(s *profile.Service) Option {
 	return func(c *setupConfig) { c.profileService = s }
 }
 
-// WithMetrics makes the runner routes count the claims that reports end. Nil is metrics that are off.
+// WithMetrics enables metrics for runner claim reports and storage measurement. Nil leaves them off.
 func WithMetrics(m *metrics.Metrics) Option {
 	return func(c *setupConfig) { c.metrics = m }
 }
@@ -1668,6 +1675,11 @@ func SetupV2Routes(
 	v2.GET("/organizations/:name/analytics", analyticsHandler.GetOrganizationAnalytics)
 	v2.GET("/organizations/:name/analytics/executions", analyticsHandler.GetOrganizationExecutions)
 	v2.GET("/organizations/:name/usage", usageHandler.Get)
+	cacheCleanup := storageClient != nil && db != nil && os.Getenv("CACHE_JANITOR") != "off"
+	organizationStorageHandler := handlers.NewOrganizationStorageHandler(db, orgRepo, rbacService, platformAdmin, cacheCleanup, storageClient)
+	v2.GET("/admin/organizations/:name/storage", organizationStorageHandler.AdminGet)
+	v2.GET("/organizations/:name/storage", organizationStorageHandler.Get)
+	v2.POST("/organizations/:name/storage/actions/measure", organizationStorageHandler.Measure)
 
 	// ==========================================
 	// Ansible Routes Setup
@@ -1787,8 +1799,26 @@ func SetupV2Routes(
 	if sweeps && logBufferService != nil {
 		(&logarchive.Sweeper{DB: db, Logs: logBufferService, Store: storageClient}).Start(redisCtx)
 	}
-	if sweeps && os.Getenv("CACHE_JANITOR") != "off" {
-		(&cachejanitor.Janitor{DB: db, Store: storageClient, DefaultLimit: settings.DeploymentCacheSizeLimit(os.Getenv), PromotionRetention: 7 * 24 * time.Hour}).Start(context.Background(), time.Hour)
+	storageCleanupCtx := cfg.startupCtx
+	if storageCleanupCtx == nil {
+		storageCleanupCtx = context.Background()
+	}
+	if cacheCleanup {
+		(&cachejanitor.Janitor{
+			DB:                 db,
+			Store:              storageClient,
+			OpenCursorDB:       cfg.openStorageDB,
+			DefaultLimit:       settings.DeploymentCacheSizeLimit(os.Getenv),
+			DeploymentQuota:    repository.DeploymentStorageQuota(),
+			PromotionRetention: 7 * 24 * time.Hour,
+		}).Start(storageCleanupCtx, time.Hour)
+	}
+	if sweeps && cfg.openStorageDB != nil {
+		measurer := storageusage.NewMeasurer(cfg.openStorageDB, storageClient, settings.StorageMeasureInterval(os.Getenv))
+		if cfg.metrics != nil {
+			measurer.SetReporter(cfg.metrics)
+		}
+		measurer.Start(storageCleanupCtx)
 	}
 	// The long-poll heartbeat, woken across replicas through Redis (#933, D3, D10).
 	if redisQueue != nil {

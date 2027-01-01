@@ -7,6 +7,7 @@ package terraform
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -56,6 +57,15 @@ func TestDriftCheck_DoesNotReuseRunOptions(t *testing.T) {
 		Variables: []models.RunVariable{{Key: "token", SealedValue: "fixture"}},
 	}
 	if err := runs.Create(&earlier); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&org).UpdateColumn("storage_quota", 1024).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := db.Create(&models.OrganizationStorageSnapshot{
+		OrganizationID: org.ID, TotalBytes: 1024, MeasuredAt: &now,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	s := NewDriftDetectionService(repository.NewWorkspaceRepository(db), runs, repository.NewConfigurationVersionRepository(db))

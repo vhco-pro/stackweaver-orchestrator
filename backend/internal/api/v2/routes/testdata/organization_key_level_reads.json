@@ -158,6 +158,32 @@
       ]
     }
   },
+  "/api/v2/admin/organizations/:name/hosted-capacity": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
+  "/api/v2/admin/organizations/:name/storage": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
   "/api/v2/admin/organizations/:name/usage": {
     "read": 404,
     "write": 404,
@@ -12664,6 +12690,34 @@
       }
     }
   },
+  "/api/v2/organizations/:name/storage": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "artifacts-bytes": "\u003cinteger\u003e",
+          "cache-bytes": "\u003cinteger\u003e",
+          "cache-size-limit": null,
+          "complete": false,
+          "configuration-bytes": "\u003cinteger\u003e",
+          "logs-bytes": "\u003cinteger\u003e",
+          "measured-at": null,
+          "over-quota": false,
+          "registry-bytes": "\u003cinteger\u003e",
+          "registry-storage-limit": "\u003cinteger\u003e",
+          "state-bytes": "\u003cinteger\u003e",
+          "storage-quota": null,
+          "storage-quota-level": "none",
+          "total-bytes": "\u003cinteger\u003e",
+          "unsized-count": "\u003cinteger\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "storage-usage"
+      }
+    }
+  },
   "/api/v2/organizations/:name/tasks": {
     "read": 200,
     "write": 200,
@@ -15464,6 +15518,7 @@
               "burst": "\u003cinteger\u003e",
               "rps": "\u003cinteger\u003e"
             },
+            "storage-quota": "\u003cinteger\u003e",
             "submodule-public-hosts": [],
             "sync-timeout": "\u003cinteger\u003e"
           },

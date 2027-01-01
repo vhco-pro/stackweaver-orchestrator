@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -284,11 +285,16 @@ type orgRelationships struct {
 // CreateOrganizationRequestV2.
 type UpdateOrganizationRequestV2 struct {
 	Data *struct {
-		ID            string                 `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
-		Type          string                 `json:"type"`
-		Attributes    OrganizationAttributes `json:"attributes"`
-		Relationships *orgRelationships      `json:"relationships,omitempty"`
+		ID            string                       `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
+		Type          string                       `json:"type"`
+		Attributes    organizationUpdateAttributes `json:"attributes"`
+		Relationships *orgRelationships            `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
+}
+
+type organizationUpdateAttributes struct {
+	OrganizationAttributes
+	StorageQuota json.RawMessage `json:"storage-quota,omitempty" doc:"The organization endpoint refuses this attribute. Set it through the administrator organization route."`
 }
 
 // OrganizationPermissions is the static permission surface every organization reports.
@@ -849,7 +855,11 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	// The edit is made on a copy: only what it changes is written (OrganizationRepository.Update).
 	loaded := *org
 
-	attrs := &req.Data.Attributes
+	if req.Data.Attributes.StorageQuota != nil {
+		jsonapi.WriteAttributeError(c, "Invalid Attribute", "storage-quota", "Only a platform administrator can set the storage quota")
+		return
+	}
+	attrs := &req.Data.Attributes.OrganizationAttributes
 	newName := attrs.Name
 	newDescription := attrs.Description
 	newEmail := attrs.Email

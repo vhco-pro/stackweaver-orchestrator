@@ -40,7 +40,7 @@ type verifyFixture struct {
 	sessions                               map[string]*http.Cookie
 }
 
-func newVerifyFixture(t *testing.T) *verifyFixture {
+func newVerifyFixture(t *testing.T, options ...routes.Option) *verifyFixture {
 	t.Helper()
 	t.Setenv("DEV_INSECURE_KEY", "1")
 	af := audittest.New(t)
@@ -50,7 +50,7 @@ func newVerifyFixture(t *testing.T) *verifyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return seedVerifyFixture(t, &verifyFixture{af: af, name: name, db: db})
+	return seedVerifyFixture(t, &verifyFixture{af: af, name: name, db: db}, options...)
 }
 
 func newTwoRoleVerifyFixture(t *testing.T) *verifyFixture {

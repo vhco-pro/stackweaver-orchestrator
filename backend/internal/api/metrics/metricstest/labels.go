@@ -45,6 +45,8 @@ var ServedLabels = map[string]map[string]allowedValues{
 	"stackweaver_launcher_slots_configured":       {"kind": poolKinds},
 	"stackweaver_work_claims_total":               {"kind": workKinds, "outcome": oneOf("completed", "failed", "canceled", "requeued")},
 	"stackweaver_usage_reconciler_closed_total":   {"kind": oneOf("plan", "apply", "ansible_job", "sync")},
+	"stackweaver_storage_measure_failures_total":  {"kind": oneOf("state", "configuration", "logs", "artifacts", "cache", "registry", "snapshot")},
+	"stackweaver_storage_oldest_snapshot_seconds": {},
 	"stackweaver_metrics_collect_success":         {"collector": oneOf("work", "launchers")},
 }
 

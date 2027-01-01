@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/storage/storagetest"
 )
 
 // Write cases for the platform routes: organizations and their memberships, projects, teams and
@@ -112,12 +114,19 @@ func init() {
 			},
 		},
 		writeCase{
+			route: "POST /api/v2/organizations/:name/storage/actions/measure",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, storagePath(w.org())+"/actions/measure", nil)
+			},
+		},
+		writeCase{
 			route: "PATCH /api/v2/admin/organizations/:name",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, "/api/v2/admin/organizations/"+w.org(),
 					document("organizations", map[string]any{
 						"registry-storage-limit":     int64(100) << 30,
 						"cache-size-limit":           int64(20) << 30,
+						"storage-quota":              int64(200) << 30,
 						"hosted-max-concurrent-jobs": nil,
 						"hosted-placement-group":     "blue",
 					}))
@@ -790,9 +799,15 @@ func TestGoldenOrganizationSettingsWrites(t *testing.T) {
 	t.Setenv("STACKWEAVER_REGISTRY_STORAGE_LIMIT", "50Gi")
 	for _, wc := range writeCases {
 		switch wc.route {
-		case "POST /api/v2/organizations", "PATCH /api/v2/organizations/:name", "PATCH /api/v2/admin/organizations/:name":
+		case "POST /api/v2/organizations", "PATCH /api/v2/organizations/:name", "PATCH /api/v2/admin/organizations/:name",
+			"POST /api/v2/organizations/:name/storage/actions/measure":
 			t.Run(wc.route, func(t *testing.T) {
-				recordDatabaseWriteFixture(t, setupGoldenHarness(t), wc)
+				var options []v2routes.Option
+				if wc.route == "POST /api/v2/organizations/:name/storage/actions/measure" {
+					t.Setenv("CACHE_JANITOR", "off")
+					options = append(options, v2routes.WithStorage(storagetest.NewMemory()))
+				}
+				recordDatabaseWriteFixture(t, setupGoldenHarness(t, options...), wc)
 			})
 		}
 	}

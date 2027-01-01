@@ -284,7 +284,7 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		{Key: shasumsPath, SizeBytes: shasumsFile.Size},
 		{Key: sigPath, SizeBytes: sigFile.Size},
 	})
-	if writeRegistryStorageLimit(c, err) {
+	if writeRegistryPublishLimit(c, err) {
 		return
 	}
 	if err != nil {
