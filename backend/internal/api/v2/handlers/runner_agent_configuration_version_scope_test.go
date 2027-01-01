@@ -79,7 +79,7 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 		}
 	}
 	h := &RunnerAgentHandler{
-		db: f.db, storageClient: store,
+		db: f.db, storageClient: store, cryptoService: artifactTestKeyring(t),
 		variableService: variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
 			nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey),
 	}

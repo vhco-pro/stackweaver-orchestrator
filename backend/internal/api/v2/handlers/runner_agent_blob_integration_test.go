@@ -31,7 +31,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
-	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -46,10 +46,7 @@ func (f *agentPrepFixture) blobRouter(t *testing.T, store storage.Client) (*gin.
 
 func (f *agentPrepFixture) blobRouterWithMutationAuthority(t *testing.T, store storage.Client, authority MutationAdmissionAuthority) (*gin.Engine, *apikey.Service) {
 	t.Helper()
-	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	cs := legacy.Keyring(t) // A saved plan and its apply use the same installation key.
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	stateSvc := state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), store, nil, cs)
 	h := &RunnerAgentHandler{

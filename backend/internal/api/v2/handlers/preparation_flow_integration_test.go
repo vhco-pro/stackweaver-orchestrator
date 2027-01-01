@@ -188,7 +188,7 @@ mkdir -p out && echo '{}' > out/main.tf.json`
 func TestPreparedApplyKeepsItsPlansFiles(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	router, keys, _ := f.planRouter(t, store)
+	router, keys, ring := f.planRouter(t, store)
 	run := f.seedRunWithConfig(t, store, gzTar(t, map[string]string{"out/.terraform.lock.hcl": testProviderLock, "out/cdk.tf.json": "{}"}))
 	cv := *run.ConfigurationVersionID
 	source := "preparation-source/" + run.ID
@@ -243,6 +243,17 @@ func TestPreparedApplyKeepsItsPlansFiles(t *testing.T) {
 	}
 	if held.WorkingDirectory != "out" || (held.ConfigTarball == "" && held.ConfigTarballBlob == nil) {
 		t.Errorf("the guarded apply works in %q, want the recorded directory and the prepared files", held.WorkingDirectory)
+	}
+	planSecrets, known, err := repository.ReadRunSecretRecord(t.Context(), f.db, ring, f.orgA, run.ID, "plan")
+	if err != nil || !known || len(planSecrets) != 0 {
+		t.Fatal("the prepared configuration's plan did not leave a known empty record")
+	}
+	applySecrets, known, err := repository.ReadRunSecretRecord(t.Context(), f.db, ring, f.orgA, run.ID, "apply")
+	if err != nil || !known || held.Registry == nil || len(held.Registry.Hosts) != 1 ||
+		!slices.Contains(applySecrets, repository.JobSecretEntry{
+			Name: runnercontract.TofuTokenEnvName(held.Registry.Hosts[0].Host), Value: held.Registry.Hosts[0].Token, Class: repository.JobSecret,
+		}) {
+		t.Fatal("the prepared configuration's apply record does not hold its registry credential")
 	}
 
 	var preparations, items int64

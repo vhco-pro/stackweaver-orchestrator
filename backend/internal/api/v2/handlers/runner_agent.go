@@ -1777,7 +1777,7 @@ func readRunnerStateMetadata(raw []byte) (serial *int, lineage string, err error
 
 // jobRegistryBlock replaces a job's private-registry credential under its current
 // claim lock. Only a committed replacement is returned to the executor.
-func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (*runnercontract.RegistryBlock, bool) {
+func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run, entries []repository.JobSecretEntry) (*runnercontract.RegistryBlock, bool) {
 	// Only a job token reaches the artifacts (JobData, #1276 D4), so the caller is the job principal.
 	principal, _ := callingJob(c)
 	orgID := run.Workspace.Project.OrganizationID
@@ -1799,7 +1799,9 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		return nil, false
 	}
 	if h.registryHost == "" {
-		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "SHARE"), nil)
+		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "UPDATE"), func(tx *gorm.DB) error {
+			return repository.AppendRunSecretRecord(tx, h.cryptoService, run.ID, recordPhase(run), true, entries)
+		})
 	}
 	if h.apiKeyService == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -1874,7 +1876,11 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 			return errors.New("original artifact pool unavailable")
 		}
 		token, err = keys.CreateJobRegistryToken(current.Workspace.Project.OrganizationID, *pool, models.JobTypeTofuRun, current.ID, expiresAt)
-		return err
+		if err != nil {
+			return err
+		}
+		entries = append(entries, repository.JobSecretEntry{Name: runnercontract.TofuTokenEnvName(h.registryHost), Value: token, Class: repository.JobSecret})
+		return repository.AppendRunSecretRecord(tx, h.cryptoService, current.ID, phase, true, entries)
 	})
 	if err != nil {
 		if !c.Writer.Written() {
@@ -1900,7 +1906,8 @@ func (h *RunnerAgentHandler) lockActiveRun(c *gin.Context, run *models.Run, stre
 		}
 		// A claim that ended or changed hands after admission gets the coded refusal the executor
 		// stops on (#1262, R-1 implementation F-02).
-		if run.RunnerID != nil && (current.Attempt != run.Attempt || current.RunnerID == nil || *current.RunnerID != *run.RunnerID) {
+		if current.Status != run.Status || run.RunnerID != nil &&
+			(current.Attempt != run.Attempt || current.RunnerID == nil || *current.RunnerID != *run.RunnerID) {
 			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run is no longer held by this attempt")
 			return false
 		}
@@ -2864,10 +2871,12 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		return
 	}
 
+	var varsMeta, envMeta map[string]variable.RunVariable
+	var entries []repository.JobSecretEntry
 	// Get Terraform variables (category == "terraform")
 	if !guardedApply && h.variableService != nil {
 		ctx := c.Request.Context()
-		varsMeta, err := h.runVariablesWithMeta(ctx, &run)
+		varsMeta, err = h.runVariablesWithMeta(ctx, &run)
 		if err != nil {
 			return &run, h.writeRunInputError(c, &run, err)
 		}
@@ -2912,7 +2921,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 					return
 				}
 			}
-			env, generated, err := h.variableService.GetEnvironmentVariablesForRun(ctx, &run)
+			env, generated, err := h.variableService.GetEnvironmentVariablesWithMetaForRun(ctx, &run)
 			if err != nil {
 				return &run, h.writeRunInputError(c, &run, err)
 			}
@@ -2920,7 +2929,11 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				for key := range generated {
 					delete(env, key)
 				}
-				response.EnvironmentVars = env
+				envMeta = env
+				response.EnvironmentVars = make(map[string]string, len(env))
+				for key, input := range env {
+					response.EnvironmentVars[key] = input.Value
+				}
 			}
 			response.GeneratedTFCEnvironment = generated
 			if applying && saved != nil {
@@ -2932,7 +2945,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault (#933, D8).
 	// A run never starts without an identity its organization configured.
 	if !guardedApply {
-		environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars, callerTokenExpiry(c))
+		environment, identityEntries, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars, callerTokenExpiry(c))
 		if err != nil {
 			refuseJobArtifacts(c, runID, err)
 			return
@@ -2942,6 +2955,10 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				"ARM_SUBSCRIPTION_ID", "ARM_CLIENT_ID", "ARM_CLIENT_ID_FILE_PATH")
 		}
 		response.EnvironmentVars = environment
+		entries = append(runInputSecretEntries(varsMeta, envMeta), identityEntries...)
+	}
+	for _, credential := range settings.MirrorURLCredentials(response.Mirror) {
+		entries = append(entries, repository.JobSecretEntry{Name: credential.Name, Value: credential.Value, Class: repository.JobSecret})
 	}
 
 	// TFE-compatible: Include latest state so the self-hosted runner can restore it.
@@ -3028,7 +3045,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 
 	// The registry block's transaction is the final authorization; its answer stands either way.
 	finalized = true
-	registry, ok := h.jobRegistryBlock(c, &run)
+	registry, ok := h.jobRegistryBlock(c, &run, entries)
 	if !ok {
 		return
 	}

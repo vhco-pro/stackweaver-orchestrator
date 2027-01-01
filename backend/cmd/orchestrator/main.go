@@ -398,6 +398,12 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 			}
 		})
 
+		startLoop("run-secret-records", "emptying expired run secret records", time.Hour, func(ctx context.Context, now time.Time) {
+			if err := sweepRunSecretRecords(ctx, db, now); err != nil {
+				logger.Errorf("Emptying expired run secret records: %v", err)
+			}
+		})
+
 		startLoop("pr-status", "updating PR status checks", 10*time.Second, func(ctx context.Context, _ time.Time) {
 			if err := updatePRStatusChecks(ctx, runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry); err != nil {
 				logger.Errorf("Error updating PR status checks: %v", err)

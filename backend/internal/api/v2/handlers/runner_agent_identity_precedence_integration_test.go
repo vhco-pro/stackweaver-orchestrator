@@ -140,7 +140,7 @@ func identityEnv(t *testing.T, f *agentPrepFixture, h *RunnerAgentHandler, vars 
 	if err := f.db.Preload("Workspace.Project.Organization").First(&run, "id = ?", seeded.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	env, err := h.tofuWorkloadIdentityEnv(&run, vars, nil)
+	env, _, err := h.tofuWorkloadIdentityEnv(&run, vars, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestRunnerIdentity_ALaterTimeoutEditDoesNotShortenTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	admitted := time.Now().Add(4*time.Hour + apikey.JobTokenGrace)
-	env, err := h.tofuWorkloadIdentityEnv(&run, nil, &admitted)
+	env, _, err := h.tofuWorkloadIdentityEnv(&run, nil, &admitted)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,7 @@ func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Ser
 	return f.jobDataRouterWithMutationAuthority(t, nil)
 }
 
-func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, authority MutationAdmissionAuthority) (*gin.Engine, *apikey.Service) {
+func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, authority MutationAdmissionAuthority, configure ...func(*RunnerAgentHandler)) (*gin.Engine, *apikey.Service) {
 	t.Helper()
 	cs, err := crypto.NewCryptoService(secretVarsTestKey)
 	if err != nil {
@@ -64,6 +64,9 @@ func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, auth
 		h.SetPublicationCapacity(runnerTestPublicationCapacity(t))
 		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
 			nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey)
+	}
+	for _, apply := range configure {
+		apply(h)
 	}
 	f.jobDataStore = h.storageClient.(*snapshotStore)
 	h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), h.storageClient, nil, cs)

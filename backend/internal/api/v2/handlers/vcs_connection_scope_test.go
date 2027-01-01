@@ -135,7 +135,7 @@ func (f *agentPrepFixture) storedWorkspaceNaming(t *testing.T, connection uuid.U
 func TestRunnerRunArtifacts_WorkspaceVCSConnectionOfAnotherOrganization(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	other := f.seedOtherConnection(t)
-	h := &RunnerAgentHandler{db: f.db, vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil)}
+	h := &RunnerAgentHandler{db: f.db, vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil), cryptoService: artifactTestKeyring(t)}
 	router := f.router(func(authed *gin.RouterGroup) {
 		authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts)
 	})

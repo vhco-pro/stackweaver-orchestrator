@@ -49,7 +49,7 @@ type GitCredentialBrokerRequest struct {
 // a finished run or another launcher's run.
 func (h *RunnerAgentHandler) gitCredentialRun(c *gin.Context) (*models.Run, bool) {
 	var run models.Run
-	if err := h.db.WithContext(c.Request.Context()).Preload("Workspace.Project").First(&run, "id = ?", c.Param("id")).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Omit("PlanOutput").Preload("Workspace.Project").First(&run, "id = ?", c.Param("id")).Error; err != nil {
 		writeRunnerJobReadError(c, err)
 		return nil, false
 	}
@@ -61,8 +61,8 @@ func (h *RunnerAgentHandler) gitCredentialRun(c *gin.Context) (*models.Run, bool
 		c.JSON(http.StatusConflict, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialWindowClosed})
 		return nil, false
 	}
-	if runFinished(&run) {
-		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run has finished; no Git credential is served")
+	if run.Status != models.RunStatusPlanning && run.Status != models.RunStatusApplying {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run's claiming phase has ended")
 		return nil, false
 	}
 	return &run, true
@@ -74,6 +74,7 @@ func gitCredentialAttempt(run *models.Run) int { return max(run.Attempt, 1) }
 // to the run's workspace that serves one repository fetch of tofu init, or no-grant. The secret is in
 // the body only and is never logged.
 func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	var req GitCredentialBrokerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "protocol, host and path are required")
@@ -94,7 +95,7 @@ func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
 	}
 	closed, err := repo.WindowClosed(ctx, run.ID, gitCredentialAttempt(run))
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to read the credential window")
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "reading the Git credential window")
 		return
 	}
 	if closed {
@@ -109,7 +110,7 @@ func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
 	orgID := run.Workspace.Project.OrganizationID
 	granted, err := repo.GrantedToWorkspace(ctx, orgID, run.Workspace.ProjectID, run.WorkspaceID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to read the workspace's Git credentials")
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "reading the workspace's Git credentials")
 		return
 	}
 	chosen, ok := gitcredential.Select(r, granted)
@@ -122,7 +123,51 @@ func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
 		c.JSON(http.StatusNotFound, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialNoGrant, Name: chosen.Credential.Name, Detail: refused})
 		return
 	}
-	c.JSON(http.StatusOK, answer)
+	var entries []repository.JobSecretEntry
+	for _, secret := range []string{answer.Password, answer.PrivateKey} {
+		if secret != "" {
+			entries = append(entries, repository.JobSecretEntry{Name: answer.Name, Value: secret, Class: repository.JobSecret})
+		}
+	}
+	held := holdResponse(c)
+	ok = h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "UPDATE"), func(tx *gorm.DB) error {
+		repo := repository.NewGitCredentialRepository(tx)
+		closed, err := repo.WindowClosed(ctx, run.ID, gitCredentialAttempt(run))
+		if err != nil {
+			return err
+		}
+		if closed {
+			c.JSON(http.StatusConflict, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialWindowClosed})
+			return errHandoutRefused
+		}
+		granted, err := repo.GrantedToWorkspace(ctx, orgID, run.Workspace.ProjectID, run.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		current, allowed := gitcredential.Select(r, granted)
+		if !allowed {
+			c.JSON(http.StatusNotFound, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialNoGrant})
+			return errHandoutRefused
+		}
+		if current.Credential.ID != chosen.Credential.ID ||
+			!current.Credential.UpdatedAt.Equal(chosen.Credential.UpdatedAt) ||
+			chosen.Credential.VCSConnectionID != nil && (current.Credential.VCSConnectionID == nil ||
+				*current.Credential.VCSConnectionID != *chosen.Credential.VCSConnectionID) {
+			jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Service Unavailable")
+			return errHandoutRefused
+		}
+		return repository.AppendRunSecretRecord(tx, h.cryptoService, run.ID, recordPhase(run), false, entries)
+	})
+	switch {
+	case ok:
+		held.discard()
+		c.JSON(http.StatusOK, answer)
+	case held.Status() == http.StatusInternalServerError:
+		held.discard()
+		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Service Unavailable")
+	default:
+		held.release()
+	}
 }
 
 // gitCredentialAnswer resolves the chosen credential's secret, minting for a github-app credential.
@@ -158,7 +203,7 @@ func (h *RunnerAgentHandler) gitCredentialAnswer(ctx context.Context, r gitcrede
 		}
 		token, err := minter.RepositoryToken(ctx, conn, repoPath)
 		if err != nil {
-			logger.Warnf("git credential %s: GitHub refused a token for %s: %v", cred.ID, repoPath, errors.Unwrap(err))
+			logger.Warnf("GitHub refused a token for credential %s", cred.ID)
 			return answer, "GitHub refused a token for this repository; the App installation may not cover it"
 		}
 		answer.Username, answer.Password = "x-access-token", token
@@ -194,11 +239,12 @@ func (h *RunnerAgentHandler) CloseGitCredentialWindow(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := repository.NewGitCredentialRepository(h.db).CloseWindow(c.Request.Context(), run.ID, gitCredentialAttempt(run)); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to close the credential window")
-		return
+	orgID := run.Workspace.Project.OrganizationID
+	if h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "UPDATE"), func(tx *gorm.DB) error {
+		return repository.NewGitCredentialRepository(tx).CloseWindow(c.Request.Context(), run.ID, gitCredentialAttempt(run))
+	}) {
+		c.Status(http.StatusNoContent)
 	}
-	c.Status(http.StatusNoContent)
 }
 
 // jobIsolated reports whether no other job can reach the run's job: its launcher places jobs in

@@ -145,7 +145,8 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 		h.writeMutationPreparationError(c, run, err)
 		return
 	}
-	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment}
+	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment.values}
+	var varsMeta map[string]variable.RunVariable
 	if len(proof.EphemeralVariables) != 0 && h.variableService != nil {
 		values, err := h.runVariablesWithMeta(ctx, run)
 		if err != nil {
@@ -153,9 +154,11 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 			return
 		}
 		receipt.Variables = make(map[string]string)
+		varsMeta = make(map[string]variable.RunVariable)
 		for _, name := range proof.EphemeralVariables {
 			if input, ok := values[name]; ok {
 				receipt.Variables[name] = input.Value
+				varsMeta[name] = input
 				if input.HCL {
 					receipt.VariablesHCL = append(receipt.VariablesHCL, name)
 				}
@@ -165,11 +168,15 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 			}
 		}
 	}
+	entries := append(runInputSecretEntries(varsMeta, environment.inputs), environment.identity...)
 	repo := repository.NewRunRepository(h.db)
 	granted, err := repo.AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,
 		TimeoutLimits: settings.RunTimeoutLimits(os.Getenv), ReportGrace: apikey.JobTokenGrace,
 		InputStateSizeBytes: proof.State.SizeBytes, CheckPublicationProfile: checkProfile,
+		RecordSecretInputs: func(tx *gorm.DB) error {
+			return repository.AppendRunSecretRecord(tx, h.cryptoService, run.ID, "apply", false, entries)
+		},
 	})
 	switch {
 	case errors.Is(err, repository.ErrClaimForbidden):
@@ -211,41 +218,53 @@ func (h *RunnerAgentHandler) writeMutationPreparationError(c *gin.Context, run *
 	}
 }
 
-func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run, tokenExpires *time.Time) (map[string]string, error) {
+type mutationInputs struct {
+	values   map[string]string
+	inputs   map[string]variable.RunVariable
+	identity []repository.JobSecretEntry
+}
+
+func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run, tokenExpires *time.Time) (mutationInputs, error) {
 	if err := guardedBindingRefusal(run); err != nil {
-		return nil, identityRefusal{err}
+		return mutationInputs{}, identityRefusal{err}
 	}
-	var env map[string]string
+	var environment mutationInputs
 	if h.variableService != nil {
 		if run.ConfigurationVersionID != nil {
 			cv, err := h.runConfigurationVersion(run)
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("loading the run's configuration version: %w", err)
+				return mutationInputs{}, err
 			}
 			run.ConfigurationVersion = cv
 		}
 		if err := h.loadRunInputNames(run); err != nil {
-			return nil, err
+			return mutationInputs{}, err
 		}
-		values, generated, err := h.variableService.GetEnvironmentVariablesForRun(ctx, run)
+		inputs, generated, err := h.variableService.GetEnvironmentVariablesWithMetaForRun(ctx, run)
 		if err != nil {
-			return nil, err
+			return mutationInputs{}, err
 		}
-		env = values
 		for key := range generated {
-			delete(env, key)
+			delete(inputs, key)
+		}
+		environment.inputs = inputs
+		environment.values = make(map[string]string, len(inputs))
+		for key, input := range inputs {
+			environment.values[key] = input.Value
 		}
 	}
 	if h.oidcTokenService != nil {
 		if err := h.db.WithContext(ctx).Preload("Project.Organization").Take(&run.Workspace, "id = ?", run.WorkspaceID).Error; err != nil {
-			return nil, err
+			return mutationInputs{}, err
 		}
 	}
-	env, err := h.tofuWorkloadIdentityEnv(run, env, tokenExpires)
+	env, identity, err := h.tofuWorkloadIdentityEnv(run, environment.values, tokenExpires)
 	if err != nil {
-		return nil, identityRefusal{err}
+		return mutationInputs{}, identityRefusal{err}
 	}
-	return env, nil
+	environment.values = env
+	environment.identity = identity
+	return environment, nil
 }
 
 func writeMutationAdmissionConflict(c *gin.Context) {

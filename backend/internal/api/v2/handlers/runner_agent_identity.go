@@ -20,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/ansible/jobnames"
 	"github.com/michielvha/stackweaver/core/services/oidc"
@@ -284,23 +285,21 @@ func sameVault(env map[string]string, cfg *models.VaultOIDCConfiguration) bool {
 //
 // tokenExpires is when the job token the caller holds expires, or nil. It was set from the timeout
 // the launcher enforces, so an edit of the timeout since then does not shorten the identity.
-func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[string]string, tokenExpires *time.Time) (map[string]string, error) {
+func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[string]string, tokenExpires *time.Time) (map[string]string, []repository.JobSecretEntry, error) {
 	project := &run.Workspace.Project
-	phase := "plan"
-	if run.Status == models.RunStatusApplying {
-		phase = "apply"
-	}
+	phase := recordPhase(run)
 	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.RunTimeoutLimits(os.Getenv)).Value
 	jobTimeout := time.Duration(timeout) * time.Second
 	if tokenExpires != nil {
 		jobTimeout = max(jobTimeout, time.Until(*tokenExpires)-apikey.JobTokenGrace)
 	}
-	return h.workloadIdentityEnv(project.OrganizationID, workload{
+	var entries []repository.JobSecretEntry
+	environment, err := h.workloadIdentityEnv(project.OrganizationID, workload{
 		kind:      "run",
 		sessionID: run.ID,
 		bound:     boundCloud(run.Placement, run.Attempt),
 		mint: func(audience string) (string, error) {
-			return h.oidcTokenService.GenerateToken(oidc.TokenRequest{
+			token, err := h.oidcTokenService.GenerateToken(oidc.TokenRequest{
 				Audience:         audience,
 				OrganizationName: project.Organization.Name,
 				OrganizationID:   project.OrganizationID.String(),
@@ -312,6 +311,10 @@ func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[st
 				RunPhase:         phase,
 				JobTimeout:       jobTimeout,
 			})
+			if err == nil {
+				entries = append(entries, repository.JobSecretEntry{Name: audience, Value: token, Class: repository.JobSecret})
+			}
+			return token, err
 		},
 		azure: func(env map[string]string, cfg *models.AzureOIDCConfiguration, token string) {
 			setDefaults(env, map[string]string{
@@ -326,6 +329,10 @@ func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[st
 			}
 		},
 	}, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	return environment, entries, nil
 }
 
 // ansibleWorkloadIdentityEnv is an Ansible job's identity, the same four an OpenTofu run's artifacts

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 func TestJobMirrorOmitsDeploymentCredentials(t *testing.T) {
@@ -20,6 +21,9 @@ func TestJobMirrorOmitsDeploymentCredentials(t *testing.T) {
 		GalaxyServers:         []runnercontract.GalaxyServer{{URL: authenticated, Token: "fixture-token"}},
 	}}
 	got := h.jobMirror()
+	if len(settings.MirrorURLCredentials(got)) != 0 {
+		t.Error("the job mirror still carries URL credentials")
+	}
 	if got.HTTPSProxy != "proxy.example.test:3128" || got.PipIndexURL != bare {
 		t.Error("job proxy or package index is not credential-free")
 	}
