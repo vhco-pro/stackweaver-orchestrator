@@ -26635,6 +26635,22 @@
                       }
                     }
                   },
+                  "current-run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -27012,6 +27028,9 @@
                 "properties": {
                   "attempt": {
                     "type": "integer"
+                  },
+                  "blocked-by-run": {
+                    "type": "string"
                   },
                   "driver": {
                     "type": "string"
@@ -51695,6 +51714,22 @@
                       "data": {
                         "type": "object",
                         "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "current-run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
                         "properties": {
                           "id": {
                             "type": "string"

@@ -211,6 +211,7 @@ func (h *WorkspaceHandlerV2) SettleStateRecovery(c *gin.Context) {
 		return nil
 	})
 	if !writeStateRecoveryError(c, err) {
+		repository.NewRunRepository(h.db.WithContext(ctx)).WakeWaitingRuns(p.WorkspaceID)
 		jsonapi.WriteMeta(c, http.StatusOK, result)
 	}
 }

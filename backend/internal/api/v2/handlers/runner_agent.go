@@ -843,7 +843,7 @@ func (h *RunnerAgentHandler) JobStart(c *gin.Context) {
 		return
 	}
 	result, err := h.startExpectedClaim(c.Request.Context(), c.Param("id"), runner.ID, req)
-	if errors.Is(err, errRunWaitsForLock) {
+	if errors.Is(err, errRunWaitsForLock) || errors.Is(err, repository.ErrRunWaitsForQueue) {
 		// Kept, the reservation would be offered and refused again until the lock is gone, and would
 		// take this launcher's capacity all that time.
 		if releaseErr := repository.NewRunRepository(h.db).ReleaseReservation(c.Param("id"), runner.ID); releaseErr != nil {
@@ -1452,6 +1452,9 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		response.Status(c, http.StatusOK, "stopping")
 		return
 	}
+	if effect.freedWorkspace != "" {
+		repository.NewRunRepository(h.db.WithContext(c.Request.Context())).WakeWaitingRuns(effect.freedWorkspace)
+	}
 	h.finalizeCompletedClaim(c.Request.Context(), effect)
 	response.Status(c, http.StatusOK, "completed")
 }
@@ -1517,6 +1520,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	}
 	var kind models.JobType
 	var outcome metrics.ClaimOutcome
+	var workspaceID string
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		expected := runnercontract.JobStartRequest{RunnerID: req.RunnerID, Attempt: req.Attempt, Phase: req.Phase}
 		scoped := *h
@@ -1530,14 +1534,20 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 			if err := ansible.LockWorkItemInventory(tx, id); err != nil {
 				return err
 			}
+			var err error
+			workspaceID, err = ansible.LockWorkItemWorkspace(tx, id)
+			if err != nil {
+				return err
+			}
 		}
 		if tofu {
 			var run models.Run
 			// ClaimAttempt locks the workspace before the run and rechecks the run type under
 			// those locks. This read only builds the expected claim identity.
-			if err := tx.Select("operation").Take(&run, "id = ?", id).Error; err != nil {
+			if err := tx.Select("operation", "workspace_id").Take(&run, "id = ?", id).Error; err != nil {
 				return err
 			}
+			workspaceID = run.WorkspaceID
 			expected.RunType = runnercontract.ExecutableRunType(run.Operation, req.Phase)
 			if expected.RunType == "" {
 				return repository.ErrInvalidClaim
@@ -1616,6 +1626,9 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	h.releaseNextHeld(c.Request.Context(), template)
 	h.metrics.CountClaim(kind, outcome)
 	h.wakeCallersPool(c)
+	if workspaceID != "" {
+		repository.NewRunRepository(h.db.WithContext(c.Request.Context())).WakeWaitingRuns(workspaceID)
+	}
 	response.Status(c, http.StatusOK, "completed")
 }
 
@@ -3031,6 +3044,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				}) {
 					return
 				}
+				repository.NewRunRepository(h.db.WithContext(c.Request.Context())).WakeWaitingRuns(run.WorkspaceID)
 			}
 			if errors.Is(stateErr, repository.ErrClaimConflict) {
 				jsonapi.WriteError(c, http.StatusConflict, "Saved Plan State Changed", repository.StalePlanRefusal)

@@ -59,6 +59,10 @@ func TestWorkspaceOutputsThroughTheWall(t *testing.T) {
 	workspacePath := "/api/v2/organizations/" + f.org.Name + "/workspaces/" + f.wsInP.Name
 
 	reader, outputsOnly, noState := f.teamToken(t, "read"), f.stateToken(t, "read-outputs"), f.stateToken(t, "none")
+	current := &models.Run{WorkspaceID: f.wsInP.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanAndApply}
+	if err := f.h.db.Create(current).Error; err != nil {
+		t.Fatal(err)
+	}
 	if ws, err := readWorkspace(reader); err != nil || len(ws.Outputs) != 0 {
 		t.Fatalf("a workspace without state: %+v, %v; want no outputs and no error", ws, err)
 	}
@@ -108,7 +112,7 @@ func TestWorkspaceOutputsThroughTheWall(t *testing.T) {
 		t.Errorf("outputs-only access read the workspace itself: %d", rec.Code)
 	}
 	body := f.do(t, outputsOnly, http.MethodGet, workspacePath+"?include=outputs", nil).Body.String()
-	for _, setting := range []string{"execution-mode", "working-directory", "projects"} {
+	for _, setting := range []string{"current-run", "execution-mode", "working-directory", "projects"} {
 		if strings.Contains(body, `"`+setting+`"`) {
 			t.Errorf("outputs-only access read the workspace's %s: %s", setting, body)
 		}

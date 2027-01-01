@@ -103,6 +103,7 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 		// The refused attempt is settled and its launcher's load freed: wake its pool, then tell
 		// the launcher the job is finished (#1276, D2).
 		h.wakeCallersPool(c)
+		h.wakeBehindClaim(c.Request.Context(), c.Param("id"))
 		if completed.id != "" {
 			h.metrics.CountClaim(completed.kind, completed.outcome)
 			h.releaseNextHeld(c.Request.Context(), completed.template)
@@ -164,6 +165,10 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		// A refusal ends a sync through its terminal path, so the inventory's sync lock comes before
 		// the claim's lock, as for a failed start (#1276, D1; #1166, D1).
 		if err := ansible.LockWorkItemInventory(h.db, jobID); err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return nil, false
+		}
+		if _, err := ansible.LockWorkItemWorkspace(h.db, jobID); err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return nil, false
 		}

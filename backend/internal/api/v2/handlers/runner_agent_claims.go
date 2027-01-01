@@ -230,6 +230,8 @@ func writeRunnerClaimError(c *gin.Context, err error) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "a complete valid expected claim identity is required")
 	case errors.Is(err, repository.ErrClaimForbidden):
 		writeRunnerForbidden(c, "this launcher cannot claim the selected job")
+	case errors.Is(err, repository.ErrRunWaitsForQueue):
+		jsonapi.WriteCodedError(c, http.StatusConflict, "workspace_queue", "Conflict", "The run is waiting for an earlier workspace run.")
 	case errors.Is(err, repository.ErrClaimConflict):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "the expected claim is no longer eligible")
 	default:

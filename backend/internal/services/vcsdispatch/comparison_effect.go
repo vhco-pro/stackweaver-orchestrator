@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	tfservice "github.com/michielvha/stackweaver/backend/internal/services/terraform"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -213,10 +212,7 @@ func (d *Dispatcher) startComparisonEffect(ctx context.Context, tx *gorm.DB, sou
 		dispatch.Captures = nil
 		run, created, err := dispatch.QueueRun(ctx, value, Capture{
 			Commit: row.HeadCommit, FetchRef: "refs/heads/" + source.Branch, Branch: source.Branch, Committer: row.Author, AtHead: true,
-		},
-			func(_ *gorm.DB, runs *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
-				tfservice.AutoCancelConflictingRuns(runs, value.ID, models.RunOperationPlanAndApply)
-			})
+		}, nil)
 		if errors.Is(err, repository.ErrCaptureLinkChanged) {
 			return models.VCSComparisonEffectIneligible, "", nil
 		}

@@ -250,7 +250,7 @@ func TestRunCreate_RejectedInsertLeavesPreviousRunPlanned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != models.RunStatusCancelled || run.CompletedAt == nil {
-		t.Fatalf("previous run after accepted replacement = %s, completed at %v, want canceled and completed", run.Status, run.CompletedAt)
+	if run.Status != models.RunStatusPlanned || run.CompletedAt != nil {
+		t.Fatalf("previous run after another was created = %s, completed at %v, want planned and awaiting confirmation", run.Status, run.CompletedAt)
 	}
 }

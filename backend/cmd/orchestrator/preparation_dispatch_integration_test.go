@@ -5,6 +5,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -218,13 +219,39 @@ func TestDispatchPreparation_AnEndedPreparationGetsNoItem(t *testing.T) {
 
 // The item of a run that no longer waits is canceled with its preparation, and the run keeps its
 // status (D6).
+// secondRun is another run that waits for the same configuration version, created after the first.
+func (f *preparationDispatch) secondRun(t *testing.T) *models.Run {
+	t.Helper()
+	queued := time.Now().Add(-time.Minute)
+	run := &models.Run{
+		WorkspaceID: f.workspace.ID, ConfigurationVersionID: &f.version.ID, Status: models.RunStatusPending,
+		Operation: models.RunOperationPlanOnly, QueuedAt: &queued,
+	}
+	if err := f.db.Create(run).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("run_id = ?", run.ID).Delete(&models.WorkItem{})
+		f.db.Where("id = ?", run.ID).Delete(&models.Run{})
+	})
+	return run
+}
+
 func TestDispatchPreparation_CancelsTheItemOfAnEndedRun(t *testing.T) {
-	for _, claimed := range []bool{false, true} {
-		t.Run("claimed "+strconv.FormatBool(claimed), func(t *testing.T) {
+	for _, tt := range []struct{ claimed, shared bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("claimed %t, shared %t", tt.claimed, tt.shared), func(t *testing.T) {
 			f := setupPreparationDispatch(t)
 			f.pass(t)
-			if claimed {
+			var other *models.Run
+			if tt.shared {
+				other = f.secondRun(t)
+			}
+			if tt.claimed {
 				f.claim(t)
+				if err := f.db.Model(&models.Preparation{}).Where("id = ?", f.preparation.ID).
+					Update("status", models.PreparationStatusRunning).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := f.db.Model(&models.Run{}).Where("id = ?", f.run.ID).Update("status", models.RunStatusDiscarded).Error; err != nil {
 				t.Fatal(err)
@@ -239,8 +266,23 @@ func TestDispatchPreparation_CancelsTheItemOfAnEndedRun(t *testing.T) {
 			if err := f.db.Take(&run, "id = ?", f.run.ID).Error; err != nil {
 				t.Fatal(err)
 			}
-			if item.Status != models.WorkItemStatusCanceled || p.Status != models.PreparationStatusCanceled || run.Status != models.RunStatusDiscarded {
-				t.Errorf("item %s, preparation %s, run %s", item.Status, p.Status, run.Status)
+			wantPreparation := models.PreparationStatusCanceled
+			if tt.shared {
+				wantPreparation = models.PreparationStatusPending
+				if tt.claimed {
+					wantPreparation = models.PreparationStatusRunning
+				}
+			}
+			if item.Status != models.WorkItemStatusCanceled || p.Status != wantPreparation || run.Status != models.RunStatusDiscarded {
+				t.Errorf("item %s, preparation %s, run %s; want preparation %s", item.Status, p.Status, run.Status, wantPreparation)
+			}
+			if tt.shared {
+				// The preparation goes on for the run that still waits, in an item of its own.
+				f.run = other
+				f.pass(t)
+				if next := f.item(t); next.Status != models.WorkItemStatusPending {
+					t.Errorf("the item of the waiting run is %s, want pending", next.Status)
+				}
 			}
 		})
 	}

@@ -140,6 +140,7 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	} else if settle {
 		refusal = prepErr.Error()
 	}
+	var workspaceID string
 	notAwaited := false
 	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
 		if gate.comparison != nil {
@@ -153,6 +154,11 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		// A refusal settles the item here, so the inventory's sync lock comes before the work item
 		// (#1166, D1).
 		if err := ansible.LockWorkItemInventory(tx, item.ID); err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return false
+		}
+		// So does the workspace guard of a configuration.
+		if _, err := ansible.LockWorkItemWorkspace(tx, item.ID); err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return false
 		}
@@ -260,6 +266,11 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 			if err := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil).RevokeJobAttemptTokens(models.JobTypeWorkItem, item.ID, max(item.Attempt, 1)); err != nil {
 				return fmt.Errorf("revoking the job tokens of work item %s: %w", item.ID, err)
 			}
+			if item.RunID != nil {
+				if err := tx.Model(&models.Run{}).Where("id = ?", *item.RunID).Pluck("workspace_id", &workspaceID).Error; err != nil {
+					return fmt.Errorf("reading the workspace of work item %s: %w", item.ID, err)
+				}
+			}
 		}
 		return nil
 	})
@@ -271,6 +282,9 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	}
 	switch {
 	case refusal != "":
+		if workspaceID != "" {
+			repository.NewRunRepository(h.db.WithContext(ctx)).WakeWaitingRuns(workspaceID)
+		}
 		writeHandoutTerminal(c, refusal)
 	case notAwaited:
 		writeHandoutTerminal(c, repository.ErrPreparationNotAwaited.Error())
@@ -1438,6 +1452,10 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		return
 	}
 	h.wakeRunPool(c, &run)
+	if run.Status.IsFinal() {
+		// It cannot be prepared, so its turn passes on.
+		h.wakeBehindClaim(c.Request.Context(), item.ID)
+	}
 	response.Status(c, http.StatusOK, "stored")
 }
 
@@ -1492,4 +1510,19 @@ func (h *RunnerAgentHandler) wakeRunPool(c *gin.Context, run *models.Run) {
 	var pool models.AgentPool
 	hosted := h.db.WithContext(c.Request.Context()).Select("id", "kind").First(&pool, "id = ?", *run.AgentPoolID).Error == nil && pool.IsHosted()
 	wakeup.Publish(c.Request.Context(), h.wakeRedis, wakeup.KeyForPool(run.AgentPoolID.String(), hosted))
+}
+
+// wakeBehindClaim wakes the launchers of the runs that waited behind the claim jobID, which ended.
+func (h *RunnerAgentHandler) wakeBehindClaim(ctx context.Context, jobID string) {
+	db := h.db.WithContext(ctx)
+	runs := db.Model(&models.Run{}).Where("id = ?", jobID)
+	if isWorkItem(jobID) {
+		runs = db.Model(&models.Run{}).Where("id IN (?)", db.Model(&models.WorkItem{}).Select("run_id").Where("id = ?", jobID))
+	}
+	var workspaceIDs []string
+	if err := runs.Pluck("workspace_id", &workspaceIDs).Error; err != nil {
+		logger.Warnf("Waking the runs behind %s: %v", jobID, err)
+		return
+	}
+	repository.NewRunRepository(db).WakeWaitingRuns(workspaceIDs...)
 }

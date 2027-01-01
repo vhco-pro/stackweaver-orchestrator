@@ -21,5 +21,28 @@
       "id": "\u003cid\u003e",
       "type": "placements"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "attempt": 0,
+          "blocked-by-run": "\u003cid\u003e",
+          "driver": "",
+          "identity-binding-id": null,
+          "image": "",
+          "image-digest": "",
+          "image-level": "",
+          "node": "",
+          "placement-id": "",
+          "queue-cap": null,
+          "queue-in-flight": null,
+          "queue-position": null,
+          "queue-reason": "workspace_queue"
+        },
+        "id": "\u003cid\u003e",
+        "type": "placements"
+      }
+    }
+  ]
 }

@@ -949,6 +949,9 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		if !readable {
 			data := h.workspaceResponse(c, workspace)
 			data.Attributes.TagNames = []string{}
+			if !h.addReadableCurrentRun(c, user.ID, workspace, data.Relationships) {
+				return jsonapi.Document{}, nil, nil
+			}
 			return jsonapi.Document{Data: data}, nil, nil
 		}
 		if ok, err := h.processWorkspaceState(c, workspace, false, retryProjection); !ok {
@@ -1025,9 +1028,34 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		resource.Relationships.Outputs = outputs
 	} else {
 		organization := jsonapi.ToOne(workspace.Project.Organization.Name, "organizations")
-		identity.Relationships = &WorkspaceRelationships{Organization: &organization, Outputs: outputs}
+		relationships := &WorkspaceRelationships{Organization: &organization, Outputs: outputs}
+		if !h.addReadableCurrentRun(c, user.ID, workspace, relationships) {
+			return jsonapi.Document{}, nil, nil
+		}
+		identity.Relationships = relationships
 	}
 	return doc, nil, nil
+}
+
+func (h *WorkspaceHandlerV2) addReadableCurrentRun(c *gin.Context, userID uuid.UUID, workspace *models.Workspace, relationships *WorkspaceRelationships) bool {
+	readable, err := h.rbacService.CheckRunPermission(c.Request.Context(), userID, workspace.ID, workspace.ProjectID, "read")
+	if err != nil {
+		apierror.Internal(c, "Checking workspace run permissions", err)
+		return false
+	}
+	if readable {
+		h.addCurrentRun(c, relationships, workspace.ID)
+	}
+	return true
+}
+
+func (h *WorkspaceHandlerV2) addCurrentRun(c *gin.Context, relationships *WorkspaceRelationships, workspaceID string) {
+	if current, err := h.runRepo.WithContext(c.Request.Context()).GetCurrentByWorkspaceIDs([]string{workspaceID}); err == nil {
+		if run := current[workspaceID]; run != nil {
+			rel := jsonapi.ToOne(run.ID, "runs")
+			relationships.CurrentRun = &rel
+		}
+	}
 }
 
 // workspaceResponseWithTags builds the workspace read response, adding the effective-tag-bindings
@@ -1036,6 +1064,7 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace *models.Workspace) jsonapi.Document {
 	data := h.workspaceResponse(c, workspace)
 	resp := jsonapi.Document{Data: data}
+	h.addCurrentRun(c, data.Relationships, workspace.ID)
 	var included []any
 	// On a lookup error the relationship stays absent rather than claim no assessment exists.
 	if assessments, err := h.runRepo.LatestAssessmentsByWorkspaceIDs([]string{workspace.ID}); err == nil {
@@ -1443,9 +1472,9 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 			ids[i] = rows[i].ID
 		}
 		runRepo := repository.NewRunRepository(tx)
-		latestRuns, err = runRepo.GetLatestByWorkspaceIDs(ids)
+		latestRuns, err = runRepo.GetCurrentByWorkspaceIDs(ids)
 		if err != nil {
-			return fmt.Errorf("reading latest workspace runs: %w", err)
+			return fmt.Errorf("reading current workspace runs: %w", err)
 		}
 		assessments, err = runRepo.LatestAssessmentsByWorkspaceIDs(ids)
 		if err != nil {

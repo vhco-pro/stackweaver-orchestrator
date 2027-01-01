@@ -50,7 +50,7 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 	}
 	waiting := run.RunnerID == nil && (run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted || run.Status == models.RunStatusApplying)
 	doc.Attributes = placement.WithQueue(h.runRepo.HostedQueueAt, doc.Attributes, run.AgentPoolID, run.CreatedAt, waiting)
-	if waiting && run.Workspace.Locked {
+	if (waiting || run.Status == models.RunStatusPending) && run.Workspace.Locked {
 		op, err := h.runRepo.LifecycleOperation(run)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read what the run does")
@@ -58,6 +58,17 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 		}
 		if op.WritesState() {
 			doc.Attributes.QueueReason = placement.QueueReasonWorkspaceLocked
+		}
+	}
+	if run.Status == models.RunStatusPending && doc.Attributes.QueueReason != placement.QueueReasonWorkspaceLocked {
+		positions, err := h.runRepo.WithContext(c.Request.Context()).QueuePositions([]string{run.ID})
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read the workspace queue")
+			return
+		}
+		if pos := positions[run.ID]; pos.Ahead > 0 {
+			doc.Attributes.QueueReason = placement.QueueReasonWorkspaceQueue
+			doc.Attributes.BlockedByRun = pos.Blocker
 		}
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, doc)

@@ -26,9 +26,10 @@ type Attributes struct {
 	Node              string  `json:"node"`
 	// QueueReason says why waiting work on a hosted pool has not started: hosted_capacity_cap or
 	// no_hosted_capacity_in_group (#933, D9, AC56). On any pool it is workspace_locked for a run that
-	// waits for its workspace's unlock (#1450). Empty otherwise. QueueCap and QueueInFlight are
-	// the hosted pool's cap (0 for unlimited) and its work in flight, null off a hosted pool.
+	// waits for its workspace's unlock (#1450), or workspace_queue while an earlier run has the turn.
+	// QueueCap and QueueInFlight give the hosted pool's cap (0 for unlimited) and its work in flight, null off a hosted pool.
 	QueueReason   string `json:"queue-reason"`
+	BlockedByRun  string `json:"blocked-by-run,omitempty" doc:"Current run ID when queue-reason is workspace_queue."`
 	QueueCap      *int   `json:"queue-cap"`
 	QueueInFlight *int   `json:"queue-in-flight"`
 	// QueuePosition is the item's place in the hosted pool's queue, 1 for the next to start; null
@@ -40,6 +41,9 @@ type Attributes struct {
 
 // QueueReasonWorkspaceLocked is the queue reason of a run that waits for its workspace's unlock.
 const QueueReasonWorkspaceLocked = "workspace_locked"
+
+// QueueReasonWorkspaceQueue identifies a run held behind the current run of its workspace.
+const QueueReasonWorkspaceQueue = "workspace_queue"
 
 // QueueReader reads a pool's queue state with the deployment's default cap, as an item queued at
 // queuedAt sees it (repository.HostedQueueAt).

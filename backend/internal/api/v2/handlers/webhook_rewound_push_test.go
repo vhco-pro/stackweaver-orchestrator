@@ -17,10 +17,7 @@ import (
 	"testing"
 	"time"
 
-	terraform "github.com/michielvha/stackweaver/backend/internal/services/terraform"
 	"github.com/michielvha/stackweaver/core/models"
-	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 const zeroCommit = "0000000000000000000000000000000000000000"
@@ -179,7 +176,7 @@ func TestRewoundPush_RunsACommitThatOnlyRanByHand(t *testing.T) {
 	}
 }
 
-// Push A's run is canceled when push B arrives. Delivered again, A must not run after B, nor cancel it.
+// Pushes A and B each queue a run. Replaying A creates no run and leaves both intact.
 func TestRewoundPush_ARepeatedOldDeliveryRunsNothing(t *testing.T) {
 	f := setupCapture(t)
 	f.handler.branchHead = func(context.Context, *models.Workspace) (string, error) { return captureNext, nil }
@@ -189,7 +186,7 @@ func TestRewoundPush_ARepeatedOldDeliveryRunsNothing(t *testing.T) {
 			tt.push(t, captureHead)
 			tt.push(t, captureNext)
 			tt.push(t, captureHead)
-			if got, want := f.runsAt(t, tt.ws), "abcd canceled, 0123 pending"; got != want {
+			if got, want := f.runsAt(t, tt.ws), "abcd pending, 0123 pending"; got != want {
 				t.Errorf("runs = %q, want %q", got, want)
 			}
 		})
@@ -278,9 +275,7 @@ func (f *captureFixture) capture(t *testing.T, ws *models.Workspace, commit stri
 	other := *f.handler
 	other.pushDecided = nil
 	other.branchHead = func(context.Context, *models.Workspace) (string, error) { return commit, nil }
-	_, created, err := other.queueCapturedRun(t.Context(), ws, captureSpec{commit: commit}, func(_ *gorm.DB, runs *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
-		terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
-	})
+	_, created, err := other.queueCapturedRun(t.Context(), ws, captureSpec{commit: commit}, nil)
 	if err != nil || !created {
 		t.Fatalf("capturing %s: created %t, %v", commit[:4], created, err)
 	}
@@ -481,7 +476,7 @@ func TestRewoundPush_WithoutAFileListRunsOnlyAtTheHead(t *testing.T) {
 				f.capture(t, a, captureNext)
 				head, want := captureNext, "0123 pending"
 				if current {
-					head, want = captureHead, "0123 canceled, abcd pending"
+					head, want = captureHead, "0123 pending, abcd pending"
 				}
 				f.handler.branchHead = func(context.Context, *models.Workspace) (string, error) { return head, nil }
 				f.github(t, "push", push())
@@ -523,5 +518,44 @@ func TestRewoundPush_AFailedCaptureCanBeRetried(t *testing.T) {
 				t.Errorf("runs = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestPush_KeepsExistingRuns(t *testing.T) {
+	f := setupCapture(t)
+	for _, tt := range f.rewindCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.push(t, captureHead)
+			tt.push(t, captureNext)
+			if got, want := f.runsAt(t, tt.ws), "abcd pending, 0123 pending"; got != want {
+				t.Errorf("runs = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestPush_SpeculativeSupersessionStaysWithinThePullRequest(t *testing.T) {
+	f := setupCapture(t)
+	f.setSpeculativePolicy(t, true)
+	f.github(t, "push", f.githubPush(captureHead))
+	deliver := func(number int, head string) {
+		t.Helper()
+		body := f.githubPullRequest(head)
+		body["number"] = number
+		f.github(t, "pull_request", body)
+	}
+	deliver(7, captureHead)
+	deliver(8, captureHead)
+	deliver(7, captureNext)
+	pairs := f.pairs(t, f.wsApp)
+	if len(pairs) != 4 {
+		t.Fatalf("run count = %d, want four", len(pairs))
+	}
+	for i, want := range []models.RunStatus{
+		models.RunStatusPending, models.RunStatusCancelled, models.RunStatusPending, models.RunStatusPending,
+	} {
+		if got := pairs[i].run.Status; got != want {
+			t.Errorf("run %s of PR %d = %s, want %s", pairs[i].run.ID, pairs[i].cv.PRNumber, got, want)
+		}
 	}
 }

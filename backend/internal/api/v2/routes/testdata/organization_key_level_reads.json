@@ -15304,6 +15304,12 @@
           "current-assessment-result": {
             "data": null
           },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
+          },
           "organization": {
             "data": {
               "id": "demo",
@@ -15392,6 +15398,12 @@
           },
           "current-assessment-result": {
             "data": null
+          },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
           },
           "organization": {
             "data": {
@@ -19090,6 +19102,12 @@
           "current-assessment-result": {
             "data": null
           },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
+          },
           "organization": {
             "data": {
               "id": "demo",
@@ -19178,6 +19196,12 @@
           },
           "current-assessment-result": {
             "data": null
+          },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
           },
           "organization": {
             "data": {
@@ -19721,6 +19745,12 @@
           "current-assessment-result": {
             "data": null
           },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
+          },
           "organization": {
             "data": {
               "id": "demo",
@@ -19809,6 +19839,12 @@
           },
           "current-assessment-result": {
             "data": null
+          },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
           },
           "organization": {
             "data": {

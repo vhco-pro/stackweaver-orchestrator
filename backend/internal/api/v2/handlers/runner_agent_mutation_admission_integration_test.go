@@ -244,7 +244,9 @@ func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOve
 		req.Header.Set("X-Test-Key", "apply-job")
 		req.Header.Set(runnercontract.MutationPreparationHeader, "1")
 		rec := httptest.NewRecorder()
+		checkWake := f.watchStaleApplyHandoff(t, run)
 		router.ServeHTTP(rec, req)
+		checkWake(refusal != "before artifacts requeued")
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Saved Plan State Changed") {
 			t.Fatalf("fetching stale artifacts = HTTP %d: %s", rec.Code, rec.Body.String())
 		}

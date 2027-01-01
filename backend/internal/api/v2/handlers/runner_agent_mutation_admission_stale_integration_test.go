@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
@@ -22,6 +24,42 @@ func TestRunnerMutationAdmission_StaleApply(t *testing.T) {
 func TestRunnerArtifacts_StaleApply(t *testing.T) {
 	for _, name := range []string{"before artifacts", "before artifacts unguarded", "before artifacts requeued"} {
 		t.Run(name, func(t *testing.T) { testMutationPreparation(t, nil, false, false, name) })
+	}
+}
+
+// watchStaleApplyHandoff verifies the wake can see the discard from a separate connection.
+func (f *agentPrepFixture) watchStaleApplyHandoff(t *testing.T, run *models.Run) func(bool) {
+	t.Helper()
+	pool := *f.runnerA3.AgentPoolID
+	follower := &models.Run{
+		WorkspaceID: run.WorkspaceID, AgentPoolID: &pool, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply,
+	}
+	if err := f.db.Create(follower).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(follower).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	woke := false
+	repository.SetRunWaker(func(id uuid.UUID, _ bool) {
+		if id != pool {
+			return
+		}
+		woke = true
+		var stored models.Run
+		if err := f.db.Take(&stored, "id = ?", run.ID).Error; err != nil || stored.Status != models.RunStatusDiscarded || stored.HoldsState {
+			t.Errorf("follower woke before discard and release committed: %s, holds state %t, %v", stored.Status, stored.HoldsState, err)
+		}
+	})
+	t.Cleanup(func() { repository.SetRunWaker(nil) })
+	return func(want bool) {
+		t.Helper()
+		if woke != want {
+			t.Errorf("follower pool woke = %t, want %t", woke, want)
+		}
+		repository.SetRunWaker(nil)
 	}
 }
 
@@ -43,7 +81,9 @@ func checkMutationAdmissionRefusal(t *testing.T, f *agentPrepFixture, router *gi
 		wantVersions = 1
 	}
 
+	checkWake := f.watchStaleApplyHandoff(t, run)
 	rec := runnerDo(t, router, "apply-job", http.MethodPost, base+"/admit-mutation", sign(prepared))
+	checkWake(refusal == "first apply")
 	if rec.Code != http.StatusConflict || errorCode(t, rec.Body.Bytes()) != "mutation_admission_refused" {
 		t.Fatalf("admission = HTTP %d: %s", rec.Code, rec.Body.String())
 	}
