@@ -405,7 +405,9 @@ func (h *RunnerAgentHandler) endPreparation(ctx context.Context, item *models.Wo
 	})
 	if err != nil {
 		logger.Errorf("ending the preparation of work item %s after a refused upload: %v", item.ID, err)
+		return
 	}
+	h.wakeBehindClaim(ctx, item.ID)
 }
 
 // storePreparation makes the prepared archive the version's own. The object is sealed and written

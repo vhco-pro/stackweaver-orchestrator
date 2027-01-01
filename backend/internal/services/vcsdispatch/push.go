@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
-	tfservice "github.com/michielvha/stackweaver/backend/internal/services/terraform"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
@@ -123,24 +122,20 @@ func (d *Dispatcher) pushWorkspaces(ctx context.Context, c *PushChange, reached 
 		if !d.affects(ctx, c, t, &ws) {
 			continue
 		}
-		// TFE-compatible: a push runs plan and apply, after cancelling the workspace's other pending
-		// plan-and-apply runs (the same auto-cancel a UI-triggered run applies).
 		run, created, err := d.QueueRun(ctx, &ws, Capture{
 			Commit: c.Commit, FetchRef: "refs/heads/" + c.Branch, Committer: c.Committer,
 			Branch: c.Branch, IsDefaultBranch: c.Branch == c.DefaultBranch,
 			RepositoryID: c.RepositoryID,
 			AtHead:       c.AtHead, CheckHead: c.Unlisted,
-		}, func(tx *gorm.DB, runs *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
-			// The checkpoint cannot move until this run is there for the newer change to cancel.
+		}, func(tx *gorm.DB, _ *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
+			// Recheck the checkpoint in the transaction that creates the run.
 			var err error
 			if newer, err = overtaken(tx.Statement.Context, repository.NewVCSPollRepository(tx), t, c.Commit); err == nil && newer != "" {
 				err = errOvertaken
 			}
 			if err != nil {
 				_ = tx.AddError(err)
-				return
 			}
-			tfservice.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		if errors.Is(err, repository.ErrCaptureLinkChanged) {
 			continue // the workspace has another repository or branch by now, so the change is not for it

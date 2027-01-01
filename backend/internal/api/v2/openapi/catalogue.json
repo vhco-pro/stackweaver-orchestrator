@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "466fc8ce440b652ce982e69539aef669891f0d70ab323a0df5f281ca6d0913de",
+  "fingerprint": "1d35106cf2f5f93fd9c3ee185d0c31792a4775ac66cc5d71727fa2c84e2b5cf8",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -20275,6 +20275,9 @@
                 "attempt": {
                   "type": "integer"
                 },
+                "blocked-by-run": {
+                  "type": "string"
+                },
                 "driver": {
                   "type": "string"
                 },
@@ -28848,6 +28851,22 @@
                     "data": {
                       "type": "object",
                       "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "current-run": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
                       "properties": {
                         "id": {
                           "type": "string"

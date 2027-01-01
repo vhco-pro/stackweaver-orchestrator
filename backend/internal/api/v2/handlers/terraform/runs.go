@@ -151,12 +151,6 @@ type RunVariable struct {
 	Value string `json:"value"`
 }
 
-func (attrs *RunCreateAttributes) carriesRunOptions() bool {
-	return len(attrs.TargetAddrs) > 0 || len(attrs.ReplaceAddrs) > 0 ||
-		(attrs.RefreshOnly != nil && *attrs.RefreshOnly) ||
-		(attrs.Refresh != nil && !*attrs.Refresh) || len(attrs.Variables) > 0
-}
-
 // validateRunOptions normalizes addresses, refusing invalid options without quoting any input.
 func (attrs *RunCreateAttributes) validateRunOptions() string {
 	for _, list := range []struct {
@@ -363,8 +357,6 @@ func (h *RunHandlerV2) checkForceRunPermission(ctx context.Context, userID uuid.
 	switch action {
 	case "force-cancel":
 		return h.rbacService.CheckWorkspaceAdminPermission(ctx, userID, workspace.ID, workspace.ProjectID)
-	case "force-execute":
-		return h.rbacService.CheckWorkspacePermission(ctx, userID, workspace.ID, rbac.PermissionWorkspaceWrite, workspace.ProjectID)
 	default:
 		return false, fmt.Errorf("checking permission for unknown force action %q", action)
 	}
@@ -418,8 +410,11 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 		p.CanApply, p.CanCancel, p.CanDiscard = true, true, true
 		mayForceCancel, err := h.checkForceRunPermission(ctx, user.ID, workspace, "force-cancel")
 		p.CanForceCancel = err == nil && mayForceCancel
-		mayForceExecute, err := h.checkForceRunPermission(ctx, user.ID, workspace, "force-execute")
-		p.CanForceExecute = err == nil && mayForceExecute
+		p.CanForceExecute = true
+		if workspace.Locked {
+			mayUnlock, _, err := h.mayRemoveLock(c, workspace)
+			p.CanForceExecute = err == nil && mayUnlock
+		}
 	}
 	byWorkspace[run.WorkspaceID] = p
 	return p
@@ -445,6 +440,10 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsona
 	changes, err := h.runRepo.WithContext(c.Request.Context()).PlanIndicatesChangesByID(changeIDs)
 	if err != nil {
 		return nil, err
+	}
+	queue, err := h.runRepo.WithContext(c.Request.Context()).QueuePositions(ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading run queue positions: %w", err)
 	}
 	// The same connection can appear in the history of several projects with different scopes.
 	type projectConnection struct{ connection, project uuid.UUID }
@@ -491,6 +490,7 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsona
 				}
 			}
 		}
+		out[i].Attributes.PositionInQueue = queue[run.ID].Ahead
 		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
 		out[i].Attributes.HasChanges = changes[run.ID]
 	}
@@ -507,6 +507,13 @@ func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run, taskStages *
 		if privateError {
 			res.Attributes.ErrorMessage = run.ErrorMessage
 		}
+	}
+	if run.Status == models.RunStatusPending && run.Operation.WritesState() {
+		queue, err := h.runRepo.WithContext(c.Request.Context()).QueuePositions([]string{run.ID})
+		if err != nil {
+			logger.Warnf("Reading the workspace queue position of %s: %v", run.ID, err)
+		}
+		res.Attributes.PositionInQueue = queue[run.ID].Ahead
 	}
 	forceable, err := h.runRepo.HoldCanBeForced(run)
 	if err != nil {
@@ -1029,7 +1036,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	effectiveAgentPoolID := settings.EffectiveExecution(workspace).Value.PoolID
 
 	// The run's identity binding, by the same level rule, must be one its pool offers (#933, D8,
-	// AC44). Check it before superseding any existing run.
+	// AC44). Check it before storing the run.
 	if _, err := h.runRepo.IdentityBindings().Offered(workspace.Project.OrganizationID, settings.EffectiveWorkspaceIdentity(workspace).Value, effectiveAgentPoolID); err != nil {
 		if errors.Is(err, repository.ErrBindingNotOffered) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
@@ -1039,15 +1046,6 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		return
 	}
 
-	// TFE-compatible: Auto-cancel previous pending/running/planned runs based on operation type
-	// This uses the centralized auto-cancel logic. A run on a speculative configuration version
-	// supersedes as the plan-only run it is (RunRepository.LifecycleOperation): a speculative
-	// destroy, which `plan -destroy` creates, never applies, so it must not cancel a deployment
-	// waiting for approval the way a destroy does.
-	supersedes := operation
-	if speculative {
-		supersedes = models.RunOperationPlanOnly
-	}
 	runRepo := h.runRepo.WithContext(c.Request.Context())
 	retryProjectChange := func() {
 		if retryMove {
@@ -1056,7 +1054,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			writeWorkspaceProjectChanged(c)
 		}
 	}
-	reuse := canApply && !attrs.carriesRunOptions()
+
 	// A caller with only Plan can queue a confirmable run. Save no automatic apply intent.
 	autoApply := canApply && runAutoApply(attrs, workspace.AutoApply)
 	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, autoApply)
@@ -1090,42 +1088,10 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	if len(run.ReplaceAddrs) == 0 {
 		run.ReplaceAddrs = nil
 	}
-	var duplicate *models.Run
-	switch {
-	case fetching != nil:
-		// The fetching version and the run are created in one transaction.
-		err = runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
-			if canApply {
-				tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
-			}
-		})
-	case canApply:
-		duplicate, err = runRepo.CreateOrReuse(run, workspace.ProjectID, func(locked *repository.RunRepository, versions *repository.ConfigurationVersionRepository) *models.Run {
-			tfservice.AutoCancelConflictingRuns(locked, workspaceID, supersedes)
-
-			// A CLI retry gets the pending run it already created, with the same operation and
-			// configuration version, only while the project used for authorization still holds.
-			// A request with non-default run options always gets a run of its own.
-			if !reuse {
-				return nil
-			}
-			recentRuns, _, err := locked.ListByWorkspace(workspaceID, 10, 0)
-			if err != nil {
-				return nil
-			}
-			now := time.Now()
-			for _, existingRun := range recentRuns {
-				if now.Sub(existingRun.CreatedAt) < 10*time.Second &&
-					existingRun.Operation == operation &&
-					existingRun.Status == models.RunStatusPending &&
-					sameRunConfiguration(versions, &existingRun, configVersionID) &&
-					runHasDefaultOptions(locked, &existingRun) {
-					return &existingRun
-				}
-			}
-			return nil
-		})
-	default:
+	if fetching != nil {
+		// The fetching version and the run are created in one transaction: neither exists alone.
+		err = runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, nil)
+	} else {
 		err = runRepo.Create(run, workspace.ProjectID)
 	}
 	if err != nil {
@@ -1145,30 +1111,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The workspace, project or organization was deleted.")
 			return
 		}
-		// If another request created this run, use it only in the project authorized above.
-		if reuse && (strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique")) {
-			var latest *models.Run
-			lookupErr := runRepo.WithWorkspaceProject(workspaceID, workspace.ProjectID, func(locked *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
-				recent, err := locked.ListByWorkspaceAndOperationAndConfigVersion(workspaceID, operation, configVersionID, 1)
-				if err == nil && len(recent) > 0 && runHasDefaultOptions(locked, &recent[0]) {
-					latest = &recent[0]
-				}
-			})
-			if errors.Is(lookupErr, repository.ErrWorkspaceProjectChanged) {
-				retryProjectChange()
-				return
-			}
-			if lookupErr == nil && latest != nil {
-				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, latest, nil))
-				return
-			}
-		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create the run")
-		return
-	}
-
-	if duplicate != nil {
-		jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate, nil))
 		return
 	}
 
@@ -1186,15 +1129,6 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	res := h.runResource(c, run, nil)
 	res.Attributes.Variables = runVariableKeyList(keys)
 	jsonapi.WriteDocument(c, http.StatusCreated, res)
-}
-
-// runHasDefaultOptions excludes a run with any stored option from either retry path.
-func runHasDefaultOptions(runs *repository.RunRepository, run *models.Run) bool {
-	if len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly {
-		return false
-	}
-	keys, err := runs.RunVariableKeys(run.ID)
-	return err == nil && len(keys) == 0
 }
 
 // authorizeRun loads a run by ID and enforces the caller's run permission at the
@@ -1264,8 +1198,8 @@ func (h *RunHandlerV2) authorizeRunUsing(c *gin.Context, runID, level, missing s
 	}
 	ctx := c.Request.Context()
 	permission := level
-	force := level == "force-cancel" || level == "force-execute"
-	if force {
+	force := level == "force-cancel"
+	if force || level == "force-execute" {
 		permission = "apply"
 	}
 	allowed, err := h.rbacService.CheckRunPermission(ctx, user.ID, run.WorkspaceID, workspace.ProjectID, permission)
@@ -1287,6 +1221,9 @@ func (h *RunHandlerV2) authorizeRunUsing(c *gin.Context, runID, level, missing s
 		}
 		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, detail, missing)
 		return nil, false
+	}
+	if level == "force-execute" {
+		run.Workspace = *workspace
 	}
 	return run, true
 }
@@ -2234,6 +2171,11 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		}
 		if lostApply {
 			ok, err := h.runRepo.WithContext(c.Request.Context()).RequeueLostApply(planRun.ID)
+			var blocker *repository.WorkspaceRunBlocker
+			if errors.As(err, &blocker) {
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", blocker.Error())
+				return
+			}
 			if errors.Is(err, repository.ErrStateGenerationMoved) {
 				// The run page reads the code to ask for a new plan instead of a re-queue.
 				jsonapi.WriteCodedError(c, http.StatusConflict, "saved_plan_stale", "Saved Plan State Changed", repository.StalePlanRefusal)
@@ -2447,13 +2389,7 @@ func (h *RunHandlerV2) Discard(c *gin.Context) {
 	// AUD-140: guarded transition instead of a whole-record Save on the stale
 	// snapshot - a Discard landing while the orchestrator advances a pending run
 	// to planning/planned would otherwise clobber the runner's progress.
-	now := time.Now()
-	ok, err := h.runRepo.TransitionStatus(
-		run.ID,
-		discardable,
-		models.RunStatusDiscarded,
-		map[string]any{"completed_at": now, "status_detail": "Discarded by a user."},
-	)
+	ok, err := h.runRepo.WithContext(c.Request.Context()).Discard(run.ID, discardable)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to discard run")
 		return
@@ -2522,53 +2458,39 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 		return
 	}
 
-	// Force execute can only be used on pending runs when workspace is locked
 	if run.Status != models.RunStatusPending {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Run is not pending")
 		return
 	}
-
-	// Check if workspace is locked by another run
-	workspace, err := h.workspaceRepo.GetByID(run.WorkspaceID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
-		return
-	}
-
-	if !workspace.Locked {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Workspace is not locked")
-		return
-	}
-
-	// The lock is a person's, so removing it takes what unlocking takes: holding it, or admin access
-	// on the workspace for someone else's (#1450). Permission to apply runs is not enough.
-	mayUnlock, holder, err := h.mayRemoveLock(c, workspace)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !mayUnlock {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The workspace is locked by a different user or token. Force-executing this run removes that lock, which requires admin access to the workspace")
-		return
-	}
-	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, holder)
-	if err == nil && !unlocked {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workspace's lock changed meanwhile")
-		return
-	}
-	if err != nil {
-		if apierror.StateMutationConflict(c, err) {
+	if run.Workspace.Locked {
+		mayUnlock, _, err := h.mayRemoveLock(c, &run.Workspace)
+		if err != nil {
+			apierror.Internal(c, "Checking workspace lock permissions", err)
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to unlock workspace")
+		if !mayUnlock {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-executing a run on a workspace locked by someone else requires workspace admin access.")
+			return
+		}
+	}
+	err := h.runRepo.WithContext(c.Request.Context()).ForceExecute(run.ID, &run.Workspace, discardableRunStatuses)
+	var blocker *repository.WorkspaceRunBlocker
+	switch {
+	case errors.Is(err, repository.ErrForceExecuteUnblocked), errors.Is(err, repository.ErrForceExecutePlanOnly):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", err.Error())
+		return
+	case errors.As(err, &blocker), errors.Is(err, repository.ErrRunQueueChanged), errors.Is(err, repository.ErrWorkspaceLockedByRun):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
+	case errors.Is(err, repository.ErrWorkspaceProjectChanged):
+		writeWorkspaceProjectChanged(c)
+		return
+	case err != nil:
+		if !apierror.StateMutationConflict(c, err) {
+			apierror.Internal(c, "Force-executing run", err)
+		}
 		return
 	}
-
-	// AUD-031: the run stays `pending` - unlocking the workspace is the whole action. The previous
-	// code set the legacy status `running`, which the orchestrator's dispatch query (which lists
-	// only `pending`/`applying`) never enqueues, so a force-executed run hung until the stuck-run
-	// reaper killed it. Left `pending`, the orchestrator picks it up on its next tick.
-	// Its dispatch claim is left alone: the unlock wakes the launchers, so one may have started it.
 
 	// TFE returns 202 Accepted for action endpoints (no body)
 	c.Status(http.StatusAccepted)
@@ -2692,21 +2614,6 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(1, limit, total))
-}
-
-// sameRunConfiguration reports whether an existing run plans the configuration a new run asks
-// for. A new run that names or resolved a configuration version matches a run of that version.
-// One without (a VCS-backed workspace's run, which gets a version fetched from the branch head)
-// matches a run whose version can apply: never a destroy preview of a speculative upload.
-func sameRunConfiguration(versions *repository.ConfigurationVersionRepository, existing *models.Run, configVersionID *string) bool {
-	if configVersionID != nil {
-		return existing.ConfigurationVersionID != nil && *existing.ConfigurationVersionID == *configVersionID
-	}
-	if existing.ConfigurationVersionID == nil {
-		return true
-	}
-	cv, err := versions.GetByIDForWorkspace(*existing.ConfigurationVersionID, existing.WorkspaceID)
-	return err == nil && !cv.Speculative
 }
 
 // AutoCancelSupersededSpeculativeRuns is tfservice.AutoCancelSupersededSpeculativeRuns.

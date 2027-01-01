@@ -308,8 +308,7 @@ func init() {
 			},
 		},
 		writeCase{
-			// Needs a pending run on a locked workspace. The run comes first: a locked
-			// workspace refuses new runs.
+			// Exercise force-execute on a workspace with a person-lock.
 			route: "POST /api/v2/runs/:id/actions/force-execute",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				runID := workspaceQueueRun(t, w)

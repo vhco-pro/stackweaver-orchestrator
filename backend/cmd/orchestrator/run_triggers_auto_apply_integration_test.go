@@ -382,8 +382,8 @@ func TestRunTriggerSeesACaptureCommittedWhileItWaits(t *testing.T) {
 	}
 }
 
-// A run trigger queues its run on a locked target too. It waits for the unlock (#1450).
-func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
+// A triggered run waits for both the workspace lock and the run already holding the turn.
+func TestRunTriggerRunWaitsForALockedTargetAndTheCurrentRun(t *testing.T) {
 	db := testschema.Throwaway(t, "sw_run_trigger_locked_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "run-trigger-locked"}
 	pool := models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "locked"}
@@ -398,9 +398,11 @@ func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
 		}
 	}
 	completed := time.Now()
+	head := &models.Run{WorkspaceID: target.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanAndApply}
 	for _, row := range []any{
 		&models.ConfigurationVersion{WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs"},
 		&models.RunTrigger{WorkspaceID: target.ID, SourceableID: source.ID},
+		head,
 		&models.Run{WorkspaceID: source.ID, Status: models.RunStatusApplied, Operation: models.RunOperationPlanAndApply, CompletedAt: &completed},
 	} {
 		if err := db.Create(row).Error; err != nil {
@@ -411,11 +413,17 @@ func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
 	if ok, err := workspaces.Lock(target.ID, repository.LockHolder{UserID: user.ID}, "freeze", time.Now()); err != nil || !ok {
 		t.Fatalf("locking the target: %v, %v", ok, err)
 	}
-	if err := processRunTriggers(t.Context(), repository.NewRunRepository(db)); err != nil {
+	scoped := db.Scopes(func(query *gorm.DB) *gorm.DB {
+		if _, selectingRuns := query.Statement.Dest.(*[]models.Run); selectingRuns {
+			return query.Where("workspace_id = ?", source.ID)
+		}
+		return query
+	}).Session(&gorm.Session{})
+	if err := processRunTriggers(t.Context(), repository.NewRunRepository(scoped)); err != nil {
 		t.Fatal(err)
 	}
 	var run models.Run
-	if err := db.First(&run, "workspace_id = ?", target.ID).Error; err != nil {
+	if err := db.First(&run, "workspace_id = ? AND id <> ?", target.ID, head.ID).Error; err != nil {
 		t.Fatalf("the triggered run: %v", err)
 	}
 	reserve := func() []repository.Reserved {
@@ -432,7 +440,13 @@ func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
 	if ok, err := workspaces.Unlock(target.ID, &repository.LockHolder{UserID: user.ID}); err != nil || !ok {
 		t.Fatalf("unlocking the target: %v, %v", ok, err)
 	}
+	if got := reserve(); len(got) != 0 {
+		t.Fatalf("a launcher reserved %d runs while the current run was planned", len(got))
+	}
+	if ok, err := repository.NewRunRepository(db).Discard(head.ID, []models.RunStatus{models.RunStatusPlanned}); err != nil || !ok {
+		t.Fatalf("discarding the current run: %t, %v", ok, err)
+	}
 	if got := reserve(); len(got) != 1 || got[0].Run == nil || got[0].Run.ID != run.ID {
-		t.Errorf("after the unlock reserved %d runs, want the triggered one", len(got))
+		t.Errorf("after the current run ended reserved %d runs, want the triggered one", len(got))
 	}
 }

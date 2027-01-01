@@ -268,7 +268,7 @@ func TestWorkspaceSearch_StatusGroupCounts(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	suffix := uuid.NewString()[:8]
 	members := make(map[string][]string)
-	latest := make(map[string]string)
+	current := make(map[string]string)
 	for i, fixture := range []struct {
 		name, group string
 		status      models.RunStatus
@@ -312,15 +312,19 @@ func TestWorkspaceSearch_StatusGroupCounts(t *testing.T) {
 			createWorkspaceSearchRow(t, db, &models.Run{
 				WorkspaceID: ws.ID, Status: models.RunStatusErrored, Operation: run.Operation, CreatedAt: start,
 			})
+		case "target-confirmable":
+			createWorkspaceSearchRow(t, db, &models.Run{
+				WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: run.Operation, CreatedAt: run.CreatedAt.Add(time.Minute),
+			})
 		case "tied-error":
 			createWorkspaceSearchRow(t, db, &models.Run{
 				ID: fmt.Sprintf("run-%s%06da", suffix, i), WorkspaceID: ws.ID,
-				Status: models.RunStatusPlanned, Operation: run.Operation, CreatedAt: run.CreatedAt,
+				Status: models.RunStatusApplied, Operation: run.Operation, CreatedAt: run.CreatedAt,
 			})
 		}
 		createWorkspaceSearchRow(t, db, run)
 		members[fixture.group] = append(members[fixture.group], ws.ID)
-		latest[ws.ID] = run.ID
+		current[ws.ID] = run.ID
 	}
 	want := repository.WorkspaceSearchCounts{All: 18, NeedsAttention: 2, OnHold: 2, Errored: 2, Running: 7, Success: 4}
 	checkCounts := func(t *testing.T, doc workspaceSearchResponse, want repository.WorkspaceSearchCounts) {
@@ -342,8 +346,8 @@ func TestWorkspaceSearch_StatusGroupCounts(t *testing.T) {
 			workspaceSearchPages(t, get, query, 5, members[group], func(doc workspaceSearchResponse) {
 				checkCounts(t, doc, want)
 				for _, ws := range doc.Data {
-					if got := ws.Relationships.CurrentRun.Data.ID; got != latest[ws.ID] {
-						t.Errorf("workspace %s renders run %s, want %s", ws.ID, got, latest[ws.ID])
+					if got := ws.Relationships.CurrentRun.Data.ID; got != current[ws.ID] {
+						t.Errorf("workspace %s renders run %s, want %s", ws.ID, got, current[ws.ID])
 					}
 				}
 			})

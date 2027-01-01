@@ -15,6 +15,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -95,7 +96,7 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
 		authed.POST("/jobs/:id/output", h.JobOutput)
 		authed.POST("/jobs/:id/snapshot", middleware.JobData(), h.UploadSnapshot)
-		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
+		authed.POST("/jobs/:id/complete", h.JobComplete)
 		authed.POST("/work-items/:id/submodule-tokens", middleware.JobData(), h.SubmoduleToken)
 	})
 	return &workItemRunnerFixture{agentPrepFixture: f, h: h, r: r, svc: svc, store: store, items: ansible.NewWorkItemService(f.db, nil)}
@@ -990,4 +991,103 @@ func TestLegacySnapshotUploadTakesWorkspaceGuardBeforeWorkItem(t *testing.T) {
 		}
 	}
 	t.Fatal("snapshot upload did not take the workspace mutation guard")
+}
+
+func (f *workItemRunnerFixture) claimConfigurationSnapshot(t *testing.T, run *models.Run) *models.WorkItem {
+	t.Helper()
+	item := f.requestConfigurationSnapshot(t, run)
+	f.claim(t, "a2", item.ID, "capture")
+	return item
+}
+
+func (f *workItemRunnerFixture) requestConfigurationSnapshot(t *testing.T, run *models.Run) *models.WorkItem {
+	t.Helper()
+	require.NoError(t, f.db.Transaction(func(tx *gorm.DB) error {
+		return repository.AttachFetchingVersion(tx, run)
+	}))
+	item, err := f.items.RequestConfigurationSnapshot(t.Context(), run)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, f.db.Delete(&models.WorkItem{}, "id = ?", item.ID).Error)
+	})
+	f.onPool(t, item)
+	return item
+}
+
+func TestConfigurationSnapshot_ConcurrentUploadAndFailure(t *testing.T) {
+	for _, uploadFirst := range []bool{true, false} {
+		name := "failure first"
+		if uploadFirst {
+			name = "upload first"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			ws, run := f.storedWorkspaceNaming(t, f.vcsConn)
+			item := f.claimConfigurationSnapshot(t, run)
+			base := "/api/v2/runner/jobs/" + item.ID
+			upload := func(r *gin.Engine) *httptest.ResponseRecorder {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/snapshot", strings.NewReader("config tarball"))
+				req.Header.Set("X-Test-Key", "capture")
+				req.Header.Set(runnercontract.HeaderSnapshotCommit, "feedface")
+				reply := httptest.NewRecorder()
+				r.ServeHTTP(reply, req)
+				return reply
+			}
+			fail := func(r *gin.Engine) *httptest.ResponseRecorder {
+				return runnerDo(t, r, "capture", http.MethodPost, base+"/complete",
+					JobCompleteRequest{RunnerID: f.runnerA2.ID.String(), Status: "failed", ErrorMessage: "capture failed"})
+			}
+			first, second := fail, upload
+			if uploadFirst {
+				first, second = upload, fail
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			tx := f.db.WithContext(ctx).Begin()
+			require.NoError(t, tx.Error)
+			defer tx.Rollback()
+			require.NoError(t, repository.NewWorkspaceRepository(tx).LockMutation(ws.ID))
+			var pid int
+			require.NoError(t, tx.Raw("SELECT pg_backend_pid()").Scan(&pid).Error)
+			scoped := *f.h
+			scoped.db = tx
+			firstRouter := f.router(func(authed *gin.RouterGroup) {
+				authed.POST("/jobs/:id/snapshot", middleware.JobData(), scoped.UploadSnapshot)
+				authed.POST("/jobs/:id/complete", middleware.JobData(), scoped.JobComplete)
+			})
+			done := make(chan struct{})
+			var secondReply *httptest.ResponseRecorder
+			go func() {
+				defer close(done)
+				secondReply = second(f.r)
+			}()
+			defer func() {
+				tx.Rollback()
+				<-done
+			}()
+			waitUntil(t, "the second request waits for the workspace guard", func() bool {
+				var blocked bool
+				err := f.db.Raw("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked).Error
+				require.NoError(t, err)
+				return blocked
+			})
+			reply := first(firstRouter)
+			require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+			require.NoError(t, tx.Commit().Error)
+			<-done
+			reply = secondReply
+			wantReply, wantRun, wantVersion := http.StatusConflict, models.RunStatusErrored, models.ConfigurationVersionStatusErrored
+			if uploadFirst {
+				wantReply, wantRun, wantVersion = http.StatusOK, models.RunStatusPending, models.ConfigurationVersionStatusUploaded
+			}
+			require.Equal(t, wantReply, reply.Code, reply.Body.String())
+			require.Equal(t, models.WorkItemStatusFailed, f.reload(t, item.ID).Status)
+			var stored models.Run
+			require.NoError(t, f.db.Take(&stored, "id = ?", run.ID).Error)
+			require.Equal(t, wantRun, stored.Status)
+			var version models.ConfigurationVersion
+			require.NoError(t, f.db.Take(&version, "id = ?", *run.ConfigurationVersionID).Error)
+			require.Equal(t, wantVersion, version.Status)
+		})
+	}
 }

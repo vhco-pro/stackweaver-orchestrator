@@ -10,6 +10,7 @@ package terraform
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,7 +98,7 @@ func setupRunLockFixture(t *testing.T) *runLockFixture {
 		nil, repository.NewConfigurationVersionRepository(db), nil, nil, nil, nil, rbacService, nil, nil, nil,
 		repository.NewTaskStageRepository(db), nil, middleware.NewDBOrgResolver(db),
 	)
-	w := &WorkspaceHandlerV2{workspaceRepo: workspaceRepo, authService: authService, rbacService: rbacService}
+	w := &WorkspaceHandlerV2{db: db, orgRepo: orgRepo, workspaceRepo: workspaceRepo, runRepo: repository.NewRunRepository(db), authService: authService, rbacService: rbacService}
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -109,6 +110,10 @@ func setupRunLockFixture(t *testing.T) *runLockFixture {
 	})
 	router.POST("/runs", h.Create)
 	router.GET("/runs/:id/placement", h.GetPlacement)
+	router.GET("/runs/:id", h.Get)
+	router.GET("/workspaces/:id", w.GetByID)
+	router.GET("/workspaces/:id/runs", h.ListByWorkspace)
+	router.GET("/organizations/:name/workspaces", w.ListByOrganization)
 	router.POST("/runs/:id/actions/apply", h.Apply)
 	router.POST("/runs/:id/actions/cancel", h.Cancel)
 	router.POST("/runs/:id/actions/force-cancel", h.ForceCancel)
@@ -352,5 +357,275 @@ func TestRunApply_RefusesALostApplyWhosePlanIsStale(t *testing.T) {
 	}
 	if got := f.status(t, run); got != models.RunStatusErrored {
 		t.Errorf("the refused run is %s, want errored", got)
+	}
+}
+
+func TestRunCreate_KeepsExistingRuns(t *testing.T) {
+	for name, attrs := range map[string]string{"plan-and-apply": `{}`, "destroy": `{"is-destroy":true}`, "plan-only": `{"plan-only":true}`} {
+		t.Run(name, func(t *testing.T) {
+			f := setupRunLockFixture(t)
+			if err := f.db.Create(&models.ConfigurationVersion{WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-api"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			body := `{"data":{"type":"runs","attributes":` + attrs + `,"relationships":{"workspace":{"data":{"type":"workspaces","id":"` + f.workspace + `"}}}}}`
+			create := func() string {
+				rec := f.do(t, f.admin, http.MethodPost, "/runs", body)
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("creating run: %d %s", rec.Code, rec.Body.String())
+				}
+				var doc struct {
+					Data struct{ ID string } `json:"data"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || doc.Data.ID == "" {
+					t.Fatalf("reading created run: %v, %s", err, rec.Body.String())
+				}
+				return doc.Data.ID
+			}
+			first, second := create(), create()
+			if first == second {
+				t.Errorf("both creates returned %s", first)
+			}
+			if got := f.status(t, first); got != models.RunStatusPending {
+				t.Errorf("first run status = %s, want pending", got)
+			}
+		})
+	}
+}
+
+func TestRunApply_LostApplyTakesTurnAheadOfPending(t *testing.T) {
+	f := setupRunLockFixture(t)
+	lost := f.seedRun(t, map[string]any{"status": models.RunStatusErrored, "error_message": repository.LostDuringApply})
+	waiting := f.seedRun(t, nil)
+	rec := f.do(t, f.writer, http.MethodPost, "/runs/"+lost+"/actions/apply", "")
+	if rec.Code != http.StatusAccepted || f.status(t, lost) != models.RunStatusApplying {
+		t.Fatalf("re-queue with only a pending run: %d %s, want 202 and applying", rec.Code, rec.Body)
+	}
+	if got := f.status(t, waiting); got != models.RunStatusPending {
+		t.Errorf("re-queue changed the pending run to %s", got)
+	}
+}
+
+func TestForceExecute_RefusesUnmetPrerequisites(t *testing.T) {
+	f := setupRunLockFixture(t)
+	planOnly := f.seedRun(t, map[string]any{"operation": models.RunOperationPlanOnly})
+	rec := f.do(t, f.writer, http.MethodPost, "/runs/"+planOnly+"/actions/force-execute", "")
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("force-execute a plan-only run: %d %s, want 403", rec.Code, rec.Body)
+	}
+
+	target := f.seedRun(t, nil)
+	path := "/runs/" + target + "/actions/force-execute"
+	rec = f.do(t, f.writer, http.MethodPost, path, "")
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("force-execute without a blocker: %d %s, want 403", rec.Code, rec.Body)
+	}
+	f.lockBy(t, f.admin)
+	view := f.do(t, f.writer, http.MethodGet, "/runs/"+target, "")
+	if view.Code != http.StatusOK || !strings.Contains(view.Body.String(), `"can-force-execute":false`) {
+		t.Errorf("run read under another person's lock: %d %s", view.Code, view.Body)
+	}
+	rec = f.do(t, f.writer, http.MethodPost, path, "")
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("force-execute under another person's lock: %d %s, want 403", rec.Code, rec.Body)
+	}
+	started := f.seedRun(t, map[string]any{"status": models.RunStatusPlanning})
+	rec = f.do(t, f.admin, http.MethodPost, "/runs/"+started+"/actions/force-execute", "")
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("force-execute on a started run: %d %s, want 403", rec.Code, rec.Body)
+	}
+}
+
+func TestForceExecute_DiscardsOnlyRunsAhead(t *testing.T) {
+	f := setupRunLockFixture(t)
+	head := f.seedRun(t, map[string]any{"status": models.RunStatusPlanned})
+	before := f.seedRun(t, nil)
+	target := f.seedRun(t, nil)
+	after := f.seedRun(t, nil)
+	stage := &models.TaskStage{RunID: before, Stage: models.TaskStagePrePlan, Status: models.TaskStageStatusPending}
+	if err := f.db.Create(stage).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&models.TaskStage{}, "id = ?", stage.ID).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	rec := f.do(t, f.writer, http.MethodPost, "/runs/"+target+"/actions/force-execute", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("force-execute: %d %s, want 202", rec.Code, rec.Body.String())
+	}
+	for id, want := range map[string]models.RunStatus{
+		head: models.RunStatusDiscarded, before: models.RunStatusDiscarded,
+		target: models.RunStatusPending, after: models.RunStatusPending,
+	} {
+		if got := f.status(t, id); got != want {
+			t.Errorf("run %s = %s, want %s", id, got, want)
+		}
+	}
+	if err := f.db.Take(stage, "id = ?", stage.ID).Error; err != nil || stage.Status != models.TaskStageStatusCanceled {
+		t.Errorf("predecessor task stage = %s, %v, want canceled", stage.Status, err)
+	}
+	if ok, err := repository.NewRunRepository(f.db).ClaimForDispatch(target); err != nil || !ok {
+		t.Errorf("claiming the force-executed run: %t, %v", ok, err)
+	}
+	if ok, err := repository.NewRunRepository(f.db).ClaimForDispatch(after); err != nil || ok {
+		t.Errorf("claiming the run after the force-executed run: %t, %v, want refused", ok, err)
+	}
+}
+
+func TestForceExecute_LeavesEverythingWhenBlocked(t *testing.T) {
+	for name, status := range map[string]models.RunStatus{
+		"planning": models.RunStatusPlanning, "applying": models.RunStatusApplying, "tasks": models.RunStatusPostPlanRunning,
+		"retained hold": models.RunStatusCancelled,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupRunLockFixture(t)
+			f.lockBy(t, f.admin)
+			ahead := f.seedRun(t, nil)
+			stage := &models.TaskStage{RunID: ahead, Stage: models.TaskStagePrePlan, Status: models.TaskStageStatusPending}
+			if err := f.db.Create(stage).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := f.db.Delete(stage).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			result := &models.TaskResult{TaskStageID: stage.ID, TaskName: "queue task", Status: models.TaskResultStatusPending}
+			if err := f.db.Create(result).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := f.db.Delete(result).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			blocker := f.seedRun(t, map[string]any{"status": status, "holds_state": status == models.RunStatusCancelled})
+			target := f.seedRun(t, nil)
+			rec := f.do(t, f.admin, http.MethodPost, "/runs/"+target+"/actions/force-execute", "")
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), blocker) {
+				t.Fatalf("force-execute: %d %s, want 409 naming %s", rec.Code, rec.Body.String(), blocker)
+			}
+			if !f.locked(t) || f.status(t, ahead) != models.RunStatusPending || f.status(t, blocker) != status || f.status(t, target) != models.RunStatusPending {
+				t.Error("force-execute changed the lock or a run on refusal")
+			}
+			var storedStage models.TaskStage
+			if err := f.db.Take(&storedStage, "id = ?", stage.ID).Error; err != nil ||
+				storedStage.Status != stage.Status || !storedStage.UpdatedAt.Equal(stage.UpdatedAt.Truncate(time.Microsecond)) {
+				t.Errorf("force-execute changed the stage on refusal: status %s, updated %v, %v", storedStage.Status, storedStage.UpdatedAt, err)
+			}
+			var storedResult models.TaskResult
+			if err := f.db.Take(&storedResult, "id = ?", result.ID).Error; err != nil ||
+				storedResult.Status != result.Status || storedResult.CanceledAt != nil {
+				t.Errorf("force-execute changed the task result on refusal: status %s, canceled at %v, %v", storedResult.Status, storedResult.CanceledAt, err)
+			}
+		})
+	}
+}
+
+func TestRunQueue_ReadsNameTheSameCurrentRun(t *testing.T) {
+	f := setupRunLockFixture(t)
+	head := f.seedRun(t, map[string]any{"status": models.RunStatusPlanned})
+	followers := []string{f.seedRun(t, nil), f.seedRun(t, nil), f.seedRun(t, nil)}
+	latest := f.seedRun(t, map[string]any{"operation": models.RunOperationPlanOnly})
+	find := func(path string) []byte {
+		t.Helper()
+		rec := f.do(t, f.admin, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	for i, id := range followers {
+		var run struct {
+			Data struct{ Attributes RunAttributes }
+		}
+		if err := json.Unmarshal(find("/runs/"+id), &run); err != nil || run.Data.Attributes.PositionInQueue != i+1 {
+			t.Errorf("run %s position = %d (%v), want %d", id, run.Data.Attributes.PositionInQueue, err, i+1)
+		}
+		if body := string(find("/runs/" + id + "/placement")); !strings.Contains(body, `"queue-reason":"workspace_queue"`) ||
+			!strings.Contains(body, `"blocked-by-run":"`+head+`"`) {
+			t.Errorf("placement = %s, want workspace_queue and blocker %s", body, head)
+		}
+	}
+	var listing struct {
+		Data []struct {
+			ID         string
+			Attributes RunAttributes
+		}
+	}
+	if err := json.Unmarshal(find("/workspaces/"+f.workspace+"/runs"), &listing); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range followers {
+		found := false
+		for _, row := range listing.Data {
+			if row.ID == id {
+				found = true
+				if row.Attributes.PositionInQueue != i+1 {
+					t.Errorf("listed run %s position = %d, want %d", id, row.Attributes.PositionInQueue, i+1)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("run %s missing from workspace run list", id)
+		}
+	}
+
+	var org models.Organization
+	if err := f.db.Joins("JOIN projects ON projects.organization_id = organizations.id").
+		Joins("JOIN workspaces ON workspaces.project_id = projects.id").Take(&org, "workspaces.id = ?", f.workspace).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/workspaces/" + f.workspace, "/organizations/" + org.Name + "/workspaces"} {
+		if body := string(find(path)); !strings.Contains(body, `"current-run":{"data":{"id":"`+head+`"`) {
+			t.Errorf("current run on %s does not name %s, newest is %s: %s", path, head, latest, body)
+		}
+	}
+	f.lockBy(t, f.admin)
+	if body := string(find("/runs/" + followers[0] + "/placement")); !strings.Contains(body, `"queue-reason":"workspace_locked"`) ||
+		strings.Contains(body, `"blocked-by-run"`) {
+		t.Errorf("placement with a person's lock = %s, want lock reason", body)
+	}
+	if err := f.db.Model(&models.Run{}).Where("workspace_id = ? AND id <> ?", f.workspace, latest).
+		Update("status", models.RunStatusApplied).Error; err != nil {
+		t.Fatal(err)
+	}
+	if body := string(find("/workspaces/" + f.workspace)); !strings.Contains(body, `"current-run":{"data":{"id":"`+latest+`"`) {
+		t.Errorf("empty queue did not return latest run %s: %s", latest, body)
+	}
+}
+
+func TestRunCreate_RefusedInsertKeepsTheExistingRun(t *testing.T) {
+	f := setupRunLockFixture(t)
+	existing := f.seedRun(t, map[string]any{"status": models.RunStatusPlanned})
+	if err := f.db.Create(&models.ConfigurationVersion{WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-api"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	callback := f.db.Callback().Create()
+	const name = "test:refuse-run-insert"
+	if err := callback.Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		if run, ok := tx.Statement.Dest.(*models.Run); ok && run.WorkspaceID == f.workspace {
+			_ = tx.AddError(errors.New("refusing the test run insert"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callback.Remove(name); err != nil {
+			t.Error(err)
+		}
+	})
+	body := `{"data":{"type":"runs","attributes":{},"relationships":{"workspace":{"data":{"type":"workspaces","id":"` + f.workspace + `"}}}}}`
+	rec := f.do(t, f.admin, http.MethodPost, "/runs", body)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("creating with a refused insert: %d %s, want 500", rec.Code, rec.Body.String())
+	}
+	if got := f.status(t, existing); got != models.RunStatusPlanned {
+		t.Errorf("the existing run became %s, want planned", got)
+	}
+	var count int64
+	if err := f.db.Model(&models.Run{}).Where("workspace_id = ?", f.workspace).Count(&count).Error; err != nil || count != 1 {
+		t.Errorf("workspace run count = %d, %v, want one", count, err)
 	}
 }

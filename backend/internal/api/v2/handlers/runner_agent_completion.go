@@ -41,17 +41,18 @@ var (
 // completedClaim captures the phase whose SQL outcome won. External finalization
 // uses this value after commit, even if another launcher has already claimed apply.
 type completedClaim struct {
-	kind         models.JobType
-	id           string
-	phase        string
-	cancelMarker bool
-	organization uuid.UUID
-	pool         *uuid.UUID
-	reporter     uuid.UUID
-	template     *uuid.UUID           // the job template of a finished Ansible job
-	deleted      bool                 // the job's row is gone
-	outcome      metrics.ClaimOutcome // what the claim ended with, empty when the report ended none
-	stopping     bool                 // the job is over and still runs: nothing was settled, and its token stays valid
+	kind           models.JobType
+	id             string
+	phase          string
+	freedWorkspace string
+	cancelMarker   bool
+	organization   uuid.UUID
+	pool           *uuid.UUID
+	reporter       uuid.UUID
+	template       *uuid.UUID           // the job template of a finished Ansible job
+	deleted        bool                 // the job's row is gone
+	outcome        metrics.ClaimOutcome // what the claim ended with, empty when the report ended none
+	stopping       bool                 // the job is over and still runs: nothing was settled, and its token stays valid
 }
 
 // heldJobReleaser starts the next job a template holds once one of its jobs has finished.
@@ -727,7 +728,13 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	if stopping {
 		return nil
 	}
-	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
+	if err := repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID); err != nil {
+		return err
+	}
+	if run.Status.IsFinal() {
+		effect.freedWorkspace = run.WorkspaceID
+	}
+	return nil
 }
 
 func (h *RunnerAgentHandler) recordProviderLock(c *gin.Context, run *models.Run, req *JobCompleteRequest) error {
@@ -945,6 +952,11 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	if err := ansible.LockWorkItemInventory(h.db, effect.id); err != nil {
 		return err
 	}
+	// Configuration uploads lock the workspace before the item. The run link is immutable.
+	workspaceID, err := ansible.LockWorkItemWorkspace(h.db, effect.id)
+	if err != nil {
+		return err
+	}
 	var item models.WorkItem
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -987,6 +999,9 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 		return refuseCompletedClaim(c)
 	}
 	effect.outcome = workItemOutcome(stored)
+	if stored != models.WorkItemStatusCompleted {
+		effect.freedWorkspace = workspaceID
+	}
 	return nil
 }
 

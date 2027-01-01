@@ -5358,6 +5358,30 @@
               }
             }
           }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "queue-cap": {
+                      "type": "integer"
+                    },
+                    "queue-in-flight": {
+                      "type": "integer"
+                    },
+                    "queue-position": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },

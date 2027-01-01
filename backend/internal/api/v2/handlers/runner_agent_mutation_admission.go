@@ -186,6 +186,7 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
 		}
+		repository.NewRunRepository(h.db.WithContext(ctx)).WakeWaitingRuns(run.WorkspaceID)
 		writeMutationAdmissionConflict(c)
 	case errors.Is(err, repository.ErrClaimConflict), errors.Is(err, repository.ErrInvalidClaim), errors.Is(err, gorm.ErrRecordNotFound):
 		writeMutationAdmissionConflict(c)

@@ -266,7 +266,7 @@ func TestRunCreate_AFailedRunInsertLeavesNoFetchingVersion(t *testing.T) {
 	}
 }
 
-func TestRunCreate_VCSDestroyCancelsRunsAcrossSources(t *testing.T) {
+func TestRunCreate_VCSDestroyKeepsRunsAcrossSources(t *testing.T) {
 	f := setupRunConfigurationVersions(t)
 	conn := &models.VCSConnection{OrganizationID: f.orgA, Provider: models.VCSProviderGitLab, AccountName: "destroy-" + uuid.NewString()}
 	require.NoError(t, f.db.Create(conn).Error)
@@ -297,11 +297,10 @@ func TestRunCreate_VCSDestroyCancelsRunsAcrossSources(t *testing.T) {
 	require.NoError(t, err)
 	rec := f.postRunDocument(t, map[string]any{"is-destroy": true}, "")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	for _, run := range runs {
-		require.NoError(t, f.db.Take(run, "id = ?", run.ID).Error)
-		if run.Status != models.RunStatusCancelled {
-			t.Errorf("run of configuration %s remained %s, want cancelled", *run.ConfigurationVersionID, run.Status)
-		}
+	for _, predecessor := range runs {
+		var stored models.Run
+		require.NoError(t, f.db.Take(&stored, "id = ?", predecessor.ID).Error)
+		require.Equal(t, predecessor.Status, stored.Status, "run of configuration %s", *predecessor.ConfigurationVersionID)
 	}
 }
 
@@ -375,12 +374,8 @@ func TestRunCreate_VCSCaptureAgainstDisconnect(t *testing.T) {
 			if err := f.db.Take(previous, "id = ?", previous.ID).Error; err != nil {
 				t.Fatal(err)
 			}
-			wantStatus := models.RunStatusCancelled
-			if disconnectFirst {
-				wantStatus = models.RunStatusPending
-			}
-			if previous.Status != wantStatus {
-				t.Errorf("previous run status = %s, want %s", previous.Status, wantStatus)
+			if previous.Status != models.RunStatusPending {
+				t.Errorf("previous run status = %s, want pending", previous.Status)
 			}
 			if disconnectFirst {
 				if len(versions) != 0 || len(runs) != 1 {

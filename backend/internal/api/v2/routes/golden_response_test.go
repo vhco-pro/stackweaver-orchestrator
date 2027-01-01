@@ -2105,6 +2105,28 @@ func TestGoldenResponses(t *testing.T) {
 				return
 			}
 			got := h.capture(t, router, rt.Method, rt.Path)
+			if route == "GET /api/v2/runs/:id/placement" {
+				workspace := h.families["workspaces"]
+				first := &models.Run{WorkspaceID: workspace, Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPlanned}
+				next := &models.Run{WorkspaceID: workspace, Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPending}
+				for _, run := range []*models.Run{first, next} {
+					if err := h.db.Create(run).Error; err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						if err := h.db.Delete(&models.Run{}, "id = ?", run.ID).Error; err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				h.named["recording_queued_run_id"] = next.ID
+				variant := h.captureWith(t, router, rt.Method, rt.Path, map[string]string{"id": "recording_queued_run_id"})
+				if variant.Status != http.StatusOK {
+					t.Fatalf("reading queued placement = HTTP %d, want 200", variant.Status)
+				}
+				got.Variants = append(got.Variants, variant.Body)
+				got.NullTypes = append(got.NullTypes, variant.NullTypes...)
+			}
 			if route == "GET /api/v2/ansible/jobs/:id" {
 				var template models.AnsibleJobTemplate
 				if err := h.db.Take(&template, "id = ?", h.families["job-templates"]).Error; err != nil {

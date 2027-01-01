@@ -1,5 +1,5 @@
-version: 77
-inputs: 30c7140429d526115173592e08e9352dc815cf4cc98f2a25d07ee8ec9ed76269
+version: 78
+inputs: 6f6bc5840dc6cba7139c990e8e7e11d86281b2b9200908071aad60e9097463fa
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -2219,6 +2219,7 @@ index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
 index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
 index CREATE INDEX idx_runs_workspace_latest ON public.runs USING btree (workspace_id, created_at DESC, id DESC)
+index CREATE INDEX idx_runs_workspace_queue ON public.runs USING btree (workspace_id, created_at, id) WHERE (((operation)::text = ANY ((ARRAY['plan-and-apply'::character varying, 'destroy'::character varying])::text[])) AND ((status)::text <> ALL ((ARRAY['applied'::character varying, 'errored'::character varying, 'canceled'::character varying, 'discarded'::character varying, 'planned_and_finished'::character varying, 'force_canceled'::character varying])::text[])))
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)
@@ -5003,6 +5004,7 @@ index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
 index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
 index CREATE INDEX idx_runs_workspace_latest ON public.runs USING btree (workspace_id, created_at DESC, id DESC)
+index CREATE INDEX idx_runs_workspace_queue ON public.runs USING btree (workspace_id, created_at, id) WHERE (((operation)::text = ANY ((ARRAY['plan-and-apply'::character varying, 'destroy'::character varying])::text[])) AND ((status)::text <> ALL ((ARRAY['applied'::character varying, 'errored'::character varying, 'canceled'::character varying, 'discarded'::character varying, 'planned_and_finished'::character varying, 'force_canceled'::character varying])::text[])))
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)

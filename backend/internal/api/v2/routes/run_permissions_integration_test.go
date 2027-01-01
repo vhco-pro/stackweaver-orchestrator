@@ -415,6 +415,7 @@ func TestRunPermissions_CustomReads(t *testing.T) {
 						}
 						require.NoError(t, json.Unmarshal(w.Body.Bytes(), &lookup))
 						assert.Equal(t, []string{}, lookup.Data.Attributes.TagNames, path)
+						assert.Contains(t, w.Body.String(), `"current-run":{"data":{"id":"`+run.ID+`","type":"runs"}}`, path)
 					}
 				}
 				if level != "read" {
@@ -488,6 +489,27 @@ func TestRunPermissions_CustomReads(t *testing.T) {
 							assert.NotContains(t, w.Body.String(), historicalLog)
 						}
 					})
+				}
+				if level == "read" {
+					return
+				}
+				if scope == "project" {
+					require.NoError(t, f.db.Model(&models.TeamProjectAccess{}).
+						Where("team_id = ? AND project_id = ?", team.ID, o.workspace.ProjectID).
+						Update("workspace_state_versions", "read-outputs").Error)
+				} else {
+					require.NoError(t, f.db.Model(&models.TeamWorkspaceAccess{}).
+						Where("team_id = ? AND workspace_id = ?", team.ID, o.workspace.ID).
+						Update("state_versions", "read-outputs").Error)
+				}
+				for _, path := range []string{ws, ws + "?include=outputs", byName, byName + "?include=outputs"} {
+					w := f.request(t, caller, http.MethodGet, path)
+					assert.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body)
+					assert.Contains(t, w.Body.String(), `"current-run":{"data":{"id":"`+run.ID+`","type":"runs"}}`, path)
+					if strings.HasSuffix(path, "?include=outputs") {
+						assert.Contains(t, w.Body.String(), `"outputs":{"data":[]}`, path)
+						assert.NotContains(t, w.Body.String(), `"execution-mode"`, path)
+					}
 				}
 			})
 		}
@@ -573,7 +595,7 @@ func (f *runPermissionsFixture) checkRunActions(t *testing.T, o *runPermissionsO
 		{"cancel", "can-cancel", models.RunStatusPlanning, models.RunStatusCancelled, http.StatusAccepted, caller.apply, runApplyRefusal},
 		{"discard", "can-discard", models.RunStatusPlanned, models.RunStatusDiscarded, http.StatusAccepted, caller.apply, runApplyRefusal},
 		{"force-cancel", "can-force-cancel", models.RunStatusPlanning, models.RunStatusCancelled, http.StatusAccepted, caller.admin, runForceCancelRefusal},
-		{"force-execute", "can-force-execute", models.RunStatusPending, models.RunStatusPending, http.StatusAccepted, caller.apply && !caller.custom, runApplyRefusal},
+		{"force-execute", "can-force-execute", models.RunStatusPending, models.RunStatusPending, http.StatusAccepted, caller.apply, runApplyRefusal},
 		{"override", "can-override", models.RunStatusPostPlanRunning, models.RunStatusPostPlanCompleted, http.StatusOK, caller.apply, runApplyRefusal},
 	} {
 		t.Run(action.name, func(t *testing.T) {
@@ -589,7 +611,14 @@ func (f *runPermissionsFixture) checkRunActions(t *testing.T, o *runPermissionsO
 				f.seed(t, stage)
 				path = "/api/v2/task-stages/" + stage.ID
 			}
-			if action.name == "force-execute" {
+			var predecessor *models.Run
+			if action.name == "force-execute" && caller.custom {
+				// Apply alone can advance the queue when there is no person-lock to remove.
+				predecessor = &models.Run{
+					WorkspaceID: o.workspace.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanAndApply,
+				}
+				f.seed(t, predecessor)
+			} else if action.name == "force-execute" {
 				// Force-execute removes the lock, so without admin access it takes the caller's own lock.
 				if action.allowed && !caller.admin {
 					if locked := f.request(t, caller, http.MethodPost, "/api/v2/workspaces/"+o.workspace.ID+"/actions/lock"); locked.Code != http.StatusOK {
@@ -677,8 +706,18 @@ func (f *runPermissionsFixture) checkRunActions(t *testing.T, o *runPermissionsO
 				if err := f.db.Take(&ws, "id = ?", o.workspace.ID).Error; err != nil {
 					t.Fatal(err)
 				}
-				if ws.Locked == action.allowed {
-					t.Errorf("workspace locked = %t, want %t", ws.Locked, !action.allowed)
+				wantLocked := !caller.custom && !action.allowed
+				if ws.Locked != wantLocked {
+					t.Errorf("workspace locked = %t, want %t", ws.Locked, wantLocked)
+				}
+				if predecessor != nil {
+					want := models.RunStatusPlanned
+					if action.allowed {
+						want = models.RunStatusDiscarded
+					}
+					if err := f.db.Take(predecessor, "id = ?", predecessor.ID).Error; err != nil || predecessor.Status != want {
+						t.Errorf("force-execute predecessor = %s, %v, want %s", predecessor.Status, err, want)
+					}
 				}
 			}
 			if caller.name == "Write team token" && action.name == "force-cancel" && w.Code == http.StatusForbidden {

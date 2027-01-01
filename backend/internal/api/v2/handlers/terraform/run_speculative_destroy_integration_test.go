@@ -233,10 +233,7 @@ func TestSpeculativeDestroyRun(t *testing.T) {
 		}
 	})
 
-	// The duplicate check that answers a CLI retry with the run it already created must not
-	// answer a destroy preview with another destroy: a real destroy that is pending, or a preview
-	// of other configuration. A retry sends the same configuration version and gets its run back.
-	t.Run("a destroy preview is answered only by a retry of itself", func(t *testing.T) {
+	t.Run("each destroy preview creates a separate run", func(t *testing.T) {
 		laterPreview := f.seedConfigurationVersion(t, models.ConfigurationVersionStatusUploaded, true, 2)
 		pendingDestroy := &models.Run{
 			WorkspaceID: f.workspace, Operation: models.RunOperationDestroy, Status: models.RunStatusPending,
@@ -282,8 +279,8 @@ func TestSpeculativeDestroyRun(t *testing.T) {
 		if second == first {
 			t.Errorf("a preview of another configuration version was answered with the earlier preview %s", first)
 		}
-		if retry := create(t, laterPreview); retry != second {
-			t.Errorf("a retry of the preview created run %s, want its run %s back", retry, second)
+		if retry := create(t, laterPreview); retry == second || retry == first || retry == pendingDestroy.ID {
+			t.Errorf("a repeated preview request reused run %s, want a new run", retry)
 		}
 	})
 }

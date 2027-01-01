@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+
 	"gorm.io/gorm"
 )
 
@@ -157,5 +160,29 @@ func TestMigrationAddsRunEngineVersion(t *testing.T) {
 		if got != "" {
 			t.Errorf("run %s has engine version %q, want an empty decision", id, got)
 		}
+	}
+}
+
+func TestWorkspaceRunQueueIndex(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is required for the workspace queue index proof")
+	}
+	db, err := dbtest.Open(t, dsn, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	var index struct {
+		Valid      bool
+		Definition string
+	}
+	err = db.Raw(`SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS definition
+		FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE c.relnamespace = current_schema()::regnamespace AND c.relname = 'idx_runs_workspace_queue'`).Scan(&index).Error
+	if err != nil || !index.Valid || !strings.Contains(index.Definition, "(workspace_id, created_at, id) WHERE") {
+		t.Fatalf("workspace queue index = %+v, %v, want a valid partial ordering index", index, err)
 	}
 }
