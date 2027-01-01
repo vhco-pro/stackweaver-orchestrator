@@ -1,0 +1,28 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/storage",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "artifacts-bytes": 0,
+        "cache-bytes": 0,
+        "cache-size-limit": null,
+        "complete": false,
+        "configuration-bytes": 0,
+        "logs-bytes": 0,
+        "measured-at": null,
+        "over-quota": false,
+        "registry-bytes": 0,
+        "registry-storage-limit": 53687091200,
+        "state-bytes": 0,
+        "storage-quota": null,
+        "storage-quota-level": "none",
+        "total-bytes": 0,
+        "unsized-count": 0
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "storage-usage"
+    }
+  }
+}

@@ -240,6 +240,7 @@ func (s *Service) soleProvider(ctx context.Context, in SignIn, groups pgtype.Arr
 	if err := s.db.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 `+candidateTeams+`
 		AND p.team_id IS NULL AND t.name <> ?)`,
 		in.UserID, groups, s.config.RemoveFromNonSSOTeams, models.OrganizationMemberSourceSSO,
+		s.config.GroupOrganizations == nil, s.config.GroupOrganizations[in.Answer.ProviderID],
 		models.TeamNameOwners, models.TeamNameOwners).Scan(&needed).Error; err != nil {
 		logger.Warnf("TeamSync - Checking for unassigned teams for user %s: %v", in.UserID, err)
 		return soleLookup{}
@@ -275,8 +276,9 @@ func loginPolicyContext(ctx context.Context) (context.Context, context.CancelFun
 }
 
 // candidateTeams selects teams that can change a membership or that should be reported as
-// skipped owners. A teamless synced organization membership still needs a managed team
-// checked under lock before it can be removed.
+// skipped owners, within the answering provider's organization limit. A teamless synced
+// organization membership still needs a managed team checked under lock before it can be removed.
+// With a configured limit, an unlisted provider's empty organization list matches no rows.
 const candidateTeams = `FROM teams t
 	JOIN organizations o ON o.id = t.organization_id AND o.deleted_at IS NULL
 	CROSS JOIN (SELECT ?::uuid AS user_id, ?::text[] AS groups, ?::boolean AS remove) a
@@ -285,6 +287,7 @@ const candidateTeams = `FROM teams t
 	LEFT JOIN organization_members om ON om.organization_id = t.organization_id AND om.user_id = a.user_id
 	LEFT JOIN organization_member_sources src ON src.organization_member_id = om.id AND src.source = ?
 	WHERE t.sso_team_id <> ''
+	AND (? OR t.organization_id IN ?)
 	AND (
 		(t.sso_team_id = ANY(a.groups) AND (m.team_id IS NULL OR om.id IS NULL))
 		OR (a.remove AND (
@@ -341,6 +344,7 @@ func (s *Service) applyLocked(ctx context.Context, tx *gorm.DB, in SignIn, fence
 	if err := tx.Raw(`SELECT t.id, t.organization_id, t.name, t.sso_team_id, p.team_id IS NULL AS unassigned `+candidateTeams+`
 		AND (p.provider_id = ? OR (p.team_id IS NULL AND ?))`,
 		userID, groupArray, s.config.RemoveFromNonSSOTeams, models.OrganizationMemberSourceSSO,
+		s.config.GroupOrganizations == nil, s.config.GroupOrganizations[provider],
 		models.TeamNameOwners, provider, !sole.done || sole.id == provider).Scan(&found).Error; err != nil {
 		return Result{}, fmt.Errorf("reading the teams answer %q may change: %w", in.IntentID, err)
 	}

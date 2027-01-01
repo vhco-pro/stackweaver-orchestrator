@@ -64,6 +64,10 @@
                   "resource_id": {
                     "type": "string"
                   },
+                  "resource_index": {
+                    "type": "integer",
+                    "nullable": true
+                  },
                   "status": {
                     "type": "string"
                   }

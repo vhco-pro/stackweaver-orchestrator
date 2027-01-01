@@ -1001,9 +1001,9 @@ func identityFromEnv() harnessIdentity {
 // without a reachable instance and the routes register either way. A service that cannot be
 // constructed is logged and passed as nil, which loses its routes rather than the whole run - the
 // alternative is a harness that refuses to record anything at all when Zitadel is down.
-func buildHarnessRouter(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity) *gin.Engine {
+func buildHarnessRouter(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, opts ...v2routes.Option) *gin.Engine {
 	t.Helper()
-	return buildHarnessRouterWithGitHub(t, db, authService, id, nil)
+	return buildHarnessRouterWithExchange(t, db, authService, id, nil, fixtureExchangeClient(t), opts...)
 }
 
 // buildHarnessRouterWithGitHub is buildHarnessRouter with a GitHub App, which the harness

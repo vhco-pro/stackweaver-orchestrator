@@ -334,13 +334,13 @@ func TestApply_AuthoritativeEmptyListRemovesManagedTeams(t *testing.T) {
 func TestConfigFromEnv(t *testing.T) {
 	t.Setenv("ENABLE_OIDC_TEAM_SYNC", "")
 	t.Setenv("OIDC_REMOVE_FROM_NON_SSO_TEAMS", "")
-	if cfg := ConfigFromEnv(); cfg.Enabled || cfg.RemoveFromNonSSOTeams {
-		t.Errorf("unset variables give %+v, want both off", cfg)
+	if cfg, err := ConfigFromEnv(); err != nil || cfg.Enabled || cfg.RemoveFromNonSSOTeams {
+		t.Errorf("unset variables give %+v, %v, want both off", cfg, err)
 	}
 	t.Setenv("ENABLE_OIDC_TEAM_SYNC", "TRUE")
 	t.Setenv("OIDC_REMOVE_FROM_NON_SSO_TEAMS", "True")
-	if cfg := ConfigFromEnv(); !cfg.Enabled || !cfg.RemoveFromNonSSOTeams {
-		t.Errorf("true in any case gives %+v, want both on", cfg)
+	if cfg, err := ConfigFromEnv(); err != nil || !cfg.Enabled || !cfg.RemoveFromNonSSOTeams {
+		t.Errorf("true in any case gives %+v, %v, want both on", cfg, err)
 	}
 }
 

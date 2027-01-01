@@ -127,6 +127,9 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "storage-quota": {
+                  "description": "The organization endpoint refuses this attribute. Set it through the administrator organization route."
+                },
                 "tofu-run-image-id": {
                   "type": "string",
                   "nullable": true

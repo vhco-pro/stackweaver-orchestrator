@@ -78,9 +78,23 @@ func TestCompleteRunPhase_VCSRunKeepsItsOwnAutoApply(t *testing.T) {
 }
 
 // A push a VCS provider delivers queues a run that stores the workspace's auto-apply; a pull
-// request's speculative plan stores none.
+// request's speculative plan stores none. Webhook captures still queue when storage is at quota.
 func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 	f := setupCapture(t)
+	f.org.StorageQuota = new(int64(1024))
+	if err := f.db.Model(f.org).UpdateColumn("storage_quota", f.org.StorageQuota).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	snapshot := models.OrganizationStorageSnapshot{OrganizationID: f.org.ID, TotalBytes: 1024, MeasuredAt: &now}
+	if err := f.db.Create(&snapshot).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&snapshot).Error; err != nil {
+			t.Errorf("removing the storage snapshot: %v", err)
+		}
+	})
 	for _, tc := range []struct {
 		name        string
 		commit      string
@@ -106,6 +120,9 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 			run, created, err := f.handler.queueCapturedRun(t.Context(), &ws, spec, nil)
 			if err != nil || !created {
 				t.Fatalf("queueCapturedRun: created %v, %v", created, err)
+			}
+			if run.ConfigurationVersionID == nil {
+				t.Fatal("capture queued a run without its configuration version")
 			}
 			var stored models.Run
 			if err := f.db.First(&stored, "id = ?", run.ID).Error; err != nil {

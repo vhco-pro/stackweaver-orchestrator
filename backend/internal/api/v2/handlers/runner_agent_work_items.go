@@ -1230,8 +1230,13 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 			}
 			return tx.Model(&models.WorkItem{}).Where("id = ?", item.ID).Update("commit", commit).Error
 		})
-	var quota *repository.ErrRegistryStorageLimitReached
-	if errors.As(err, &quota) {
+	var registryLimit *repository.ErrRegistryStorageLimitReached
+	storageQuotaReached := errors.Is(err, repository.ErrStorageQuotaReached)
+	if storageQuotaReached || errors.As(err, &registryLimit) {
+		reason := repository.ErrStorageQuotaReached.Error()
+		if !storageQuotaReached {
+			reason = registryLimit.Error()
+		}
 		alreadyPublished := false
 		ok := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
 			return lockHeldWorkItem(c, tx, item)
@@ -1245,7 +1250,7 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 				return nil
 			}
 			ctx := c.Request.Context()
-			finished, err := ansible.NewWorkItemRuntime(tx, nil, nil).FinishedContext(ctx, item, models.WorkItemStatusFailed, quota.Error(), nil)
+			finished, err := ansible.NewWorkItemRuntime(tx, nil, nil).FinishedContext(ctx, item, models.WorkItemStatusFailed, reason, nil)
 			if err != nil {
 				return fmt.Errorf("failing the registry capture: %w", err)
 			}
@@ -1258,7 +1263,7 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 		if ok && alreadyPublished {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", registry.ErrVersionExists.Error())
 		} else if ok {
-			writeRegistryStorageLimit(c, quota)
+			writeRegistryPublishLimit(c, err)
 		}
 		return
 	}

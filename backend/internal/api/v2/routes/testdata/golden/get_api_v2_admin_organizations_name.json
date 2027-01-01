@@ -7,6 +7,7 @@
       "attributes": {
         "cache-size-limit": 0,
         "created-at": "\u003ctimestamp\u003e",
+        "effective-storage-quota": null,
         "external-id": "\u003cuuid\u003e",
         "hosted-max-concurrent-jobs": null,
         "hosted-placement-group": "default",
@@ -15,6 +16,9 @@
         "name": "demo",
         "notification-email": "demo@example.invalid",
         "registry-storage-limit": 0,
+        "storage-over-quota": false,
+        "storage-quota": null,
+        "storage-total-bytes": null,
         "workspace-count": 6
       },
       "id": "demo",

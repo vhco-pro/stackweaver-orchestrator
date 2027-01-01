@@ -113,6 +113,10 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "effective-storage-quota": {
+                      "type": "integer",
+                      "nullable": true
+                    },
                     "external-id": {
                       "type": "string",
                       "format": "uuid"
@@ -138,6 +142,17 @@
                     },
                     "registry-storage-limit": {
                       "type": "integer"
+                    },
+                    "storage-over-quota": {
+                      "type": "boolean"
+                    },
+                    "storage-quota": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "storage-total-bytes": {
+                      "type": "integer",
+                      "nullable": true
                     },
                     "workspace-count": {
                       "type": "integer"
@@ -203,6 +218,10 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "effective-storage-quota": {
+                    "type": "integer",
+                    "nullable": true
+                  },
                   "external-id": {
                     "type": "string",
                     "format": "uuid"
@@ -228,6 +247,17 @@
                   },
                   "registry-storage-limit": {
                     "type": "integer"
+                  },
+                  "storage-over-quota": {
+                    "type": "boolean"
+                  },
+                  "storage-quota": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "storage-total-bytes": {
+                    "type": "integer",
+                    "nullable": true
                   },
                   "workspace-count": {
                     "type": "integer"
@@ -18455,6 +18485,11 @@
                     "type": "integer",
                     "description": "Storage limit in bytes. Zero uses the deployment default.",
                     "nullable": true
+                  },
+                  "storage-quota": {
+                    "type": "integer",
+                    "description": "Storage quota in bytes. Zero disables the quota. Null uses the deployment default.",
+                    "nullable": true
                   }
                 }
               },
@@ -22127,6 +22162,9 @@
                   "speculative-plan-management-enabled": {
                     "type": "boolean",
                     "nullable": true
+                  },
+                  "storage-quota": {
+                    "description": "The organization endpoint refuses this attribute. Set it through the administrator organization route."
                   },
                   "tofu-run-image-id": {
                     "type": "string",
@@ -27358,6 +27396,9 @@
                             "type": "integer"
                           }
                         }
+                      },
+                      "storage-quota": {
+                        "type": "integer"
                       },
                       "submodule-public-hosts": {
                         "type": "array",
@@ -34117,6 +34158,28 @@
           }
         }
       },
+      "post-api-v2-organizations-name-registry-modules-module_name-provider-versions-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-registry-modules-module_name-provider-versions-error-503": {
         "type": "object",
         "properties": {
@@ -34267,6 +34330,28 @@
         }
       },
       "post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -34511,6 +34596,72 @@
         "required": [
           "data"
         ]
+      },
+      "post-api-v2-organizations-name-storage-actions-measure-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-storage-actions-measure-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-storage-actions-measure-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "post-api-v2-organizations-name-tasks-error-404": {
         "type": "object",
@@ -37619,6 +37770,10 @@
                     "resource_id": {
                       "type": "string"
                     },
+                    "resource_index": {
+                      "type": "integer",
+                      "nullable": true
+                    },
                     "status": {
                       "type": "string"
                     }
@@ -40412,6 +40567,28 @@
         }
       },
       "post-api-v2-workspaces-id-configuration-versions-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-configuration-versions-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -46360,6 +46537,77 @@
                     }
                   }
                 }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "storage-usage-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "artifacts-bytes": {
+                    "type": "integer"
+                  },
+                  "cache-bytes": {
+                    "type": "integer"
+                  },
+                  "cache-size-limit": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "configuration-bytes": {
+                    "type": "integer"
+                  },
+                  "logs-bytes": {
+                    "type": "integer"
+                  },
+                  "measured-at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "over-quota": {
+                    "type": "boolean"
+                  },
+                  "registry-bytes": {
+                    "type": "integer"
+                  },
+                  "registry-storage-limit": {
+                    "type": "integer"
+                  },
+                  "state-bytes": {
+                    "type": "integer"
+                  },
+                  "storage-quota": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "storage-quota-level": {
+                    "type": "string"
+                  },
+                  "total-bytes": {
+                    "type": "integer"
+                  },
+                  "unsized-count": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
               },
               "type": {
                 "type": "string"
@@ -52638,7 +52886,7 @@
         }
       },
       "patch": {
-        "description": "A platform administrator can update any subset of the four settings in one request. Omitted settings keep their values. Use an administrator session or a user token with platform:admin.",
+        "description": "A platform administrator can update any subset of the settings in one request. Omitted settings keep their values. Use an administrator session or a user token with platform:admin.",
         "operationId": "patch-api-v2-admin-organizations-name",
         "parameters": [
           {
@@ -52659,7 +52907,8 @@
                     "cache-size-limit": 21474836480,
                     "hosted-max-concurrent-jobs": null,
                     "hosted-placement-group": "blue",
-                    "registry-storage-limit": 107374182400
+                    "registry-storage-limit": 107374182400,
+                    "storage-quota": 214748364800
                   },
                   "type": "organizations"
                 }
@@ -52767,6 +53016,47 @@
         ],
         "x-stackweaver-client": {
           "key": "get-api-v2-admin-organizations-name-hosted-capacity",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/admin/organizations/{name}/storage": {
+      "get": {
+        "description": "Returns the last storage measurement for the named organization. Use an administrator session or a user token with platform:admin. The cache-size-limit attribute is null when cache cleanup is off.",
+        "operationId": "get-api-v2-admin-organizations-name-storage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/storage-usage-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/admin/organizations/:name/storage",
+        "tags": [
+          "admin"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-admin-organizations-name-storage",
           "pagination": []
         }
       }
@@ -68064,6 +68354,16 @@
             },
             "description": "Conflict"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-error-422"
+                }
+              }
+            },
+            "description": "The publish request is invalid or exceeds a storage limit. Registry Storage Limit Reached takes precedence over Storage Quota Reached."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -68656,6 +68956,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-registry-modules-module_name-provider-versions-error-422"
+                }
+              }
+            },
+            "description": "The publish request is invalid or exceeds a storage limit. Registry Storage Limit Reached takes precedence over Storage Quota Reached."
           },
           "503": {
             "content": {
@@ -69272,6 +69582,123 @@
         "summary": "POST /api/v2/organizations/:name/ssh-keys",
         "tags": [
           "ssh-keys"
+        ]
+      }
+    },
+    "/api/v2/organizations/{name}/storage": {
+      "get": {
+        "description": "Returns the last storage measurement in bytes. Organization members can use their sessions or user tokens. An organization token needs organization-wide read. The cache-size-limit attribute is null when cache cleanup is off.",
+        "operationId": "get-api-v2-organizations-name-storage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/storage-usage-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/organizations/:name/storage",
+        "tags": [
+          "storage"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-storage",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/organizations/{name}/storage/actions/measure": {
+      "post": {
+        "description": "Takes no request body. Requests a fresh measurement. A sizing backlog can produce an incomplete snapshot. If object storage cannot be listed while eligible sizes are missing, the request returns 503 and the previous snapshot stays available. Only owners using a session or user token can request a measurement. A 429 includes the remaining cooldown in Retry-After. The cache-size-limit attribute is null when cache cleanup is off.",
+        "operationId": "post-api-v2-organizations-name-storage-actions-measure",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/storage-usage-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-storage-actions-measure-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "measurement-cooldown": {
+                    "summary": "An organization can request one measurement every ten minutes. Retry-After gives a delay in seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "An owner can request a storage measurement once every ten minutes",
+                          "status": "429",
+                          "title": "Too Many Requests"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-storage-actions-measure-error-429"
+                }
+              }
+            },
+            "description": "HTTP 429"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-storage-actions-measure-error-503"
+                }
+              }
+            },
+            "description": "Object storage could not be listed while eligible sizes were missing. The previous snapshot is unchanged."
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/storage/actions/measure",
+        "tags": [
+          "storage"
         ]
       }
     },
@@ -82984,6 +83411,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-configuration-versions-error-422"
+                }
+              }
+            },
+            "description": "Storage Quota Reached. The organization is at or above its storage quota."
           }
         },
         "summary": "POST /api/v2/workspaces/:id/configuration-versions",

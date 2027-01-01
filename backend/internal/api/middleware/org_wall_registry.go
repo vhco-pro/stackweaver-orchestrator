@@ -147,6 +147,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/organizations/:name":                 handlerScopedRoute(),
 	"/api/v2/admin/organizations/:name/hosted-capacity": handlerScopedRoute(),
 	"/api/v2/admin/organizations/:name/usage":           handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name/storage":         handlerScopedRoute(),
 	"/api/v2/admin/usage-organizations":                 handlerScopedRoute(),
 	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
 	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
@@ -431,6 +432,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/registry-providers":                                                                      orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name":                             orgByName(),
 	"/api/v2/organizations/:name/registry/storage":                                                                        orgByName(),
+	"/api/v2/organizations/:name/storage":                                                                                 orgByName(),
+	"/api/v2/organizations/:name/storage/actions/measure":                                                                 orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions":                    orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version":           orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms": orgByName(),

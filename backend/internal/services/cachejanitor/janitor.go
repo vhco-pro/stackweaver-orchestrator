@@ -19,7 +19,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
-	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
@@ -35,8 +34,13 @@ const batch = 200
 type Janitor struct {
 	DB    *gorm.DB
 	Store storage.Client
+	// OpenCursorDB opens a pool owned by the sweep. The API uses it to keep the
+	// cursor out of the shared pool that eviction and the scheduler use.
+	OpenCursorDB func() (*gorm.DB, error)
 	// DefaultLimit is the deployment's per-organization bound (CACHE_SIZE_LIMIT).
 	DefaultLimit int64
+	// DeploymentQuota is the validated deployment storage quota (STORAGE_QUOTA).
+	DeploymentQuota int64
 	// PromotionRetention is how long a promotion is kept once created.
 	PromotionRetention time.Duration
 }
@@ -45,11 +49,7 @@ type Janitor struct {
 // and tried again by the next sweep; the others still run.
 func (j *Janitor) Sweep(ctx context.Context) error {
 	var errs []error
-	// First what no pool holds, so that it does not count toward an organization's limit.
-	if err := j.removeWithoutPool(ctx); err != nil {
-		errs = append(errs, err)
-	}
-	if err := j.applyLimits(ctx); err != nil {
+	if err := j.sweepEntries(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	if j.PromotionRetention > 0 {
@@ -84,56 +84,91 @@ func (j *Janitor) withObject(ctx context.Context, key string, fn func(tx *gorm.D
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
-// removeWithoutPool removes the entries stored before the cache was divided by pool and those of
-// pools that no longer exist. Neither is ever offered or served.
-func (j *Janitor) removeWithoutPool(ctx context.Context) error {
-	for {
-		var entries []models.CacheEntry
-		if err := j.DB.WithContext(ctx).
-			Where("agent_pool_id IS NULL OR NOT EXISTS (SELECT 1 FROM agent_pools WHERE agent_pools.id = cache_entries.agent_pool_id)").
-			Order("id").Limit(batch).Find(&entries).Error; err != nil {
-			return fmt.Errorf("listing the cache entries without a pool: %w", err)
+// The cursor sees the entries and limits at sweep start, even if an upload that
+// began before the sweep commits while eviction is running.
+const selectEvictions = `
+	WITH pooled_totals AS (
+		SELECT c.organization_id, SUM(c.size_bytes) AS bytes
+		FROM cache_entries c JOIN agent_pools p ON p.id = c.agent_pool_id
+		GROUP BY c.organization_id
+	), limits AS (
+		SELECT totals.organization_id, totals.bytes,
+			CASE
+				WHEN o.id IS NULL THEN 0
+				WHEN s.measured_at IS NOT NULL AND COALESCE(o.storage_quota, ?) > 0
+					AND s.total_bytes >= COALESCE(o.storage_quota, ?) THEN 0
+				WHEN o.cache_size_limit > 0 THEN o.cache_size_limit
+				ELSE ?
+			END AS byte_limit
+		FROM pooled_totals totals
+		LEFT JOIN organizations o ON o.id = totals.organization_id AND o.deleted_at IS NULL
+		LEFT JOIN organization_storage_snapshots s ON s.organization_id = o.id
+	), ranked AS (
+		SELECT c.*, true AS has_pool, limits.byte_limit,
+			limits.bytes - COALESCE(SUM(c.size_bytes) OVER (
+				PARTITION BY c.organization_id ORDER BY c.last_used_at, c.id
+				ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+			), 0) AS bytes_before_eviction
+		FROM limits
+		JOIN cache_entries c ON c.organization_id = limits.organization_id
+		JOIN agent_pools p ON p.id = c.agent_pool_id
+		WHERE limits.byte_limit = 0 OR limits.bytes > limits.byte_limit
+	)
+	SELECT * FROM ranked WHERE byte_limit = 0 OR bytes_before_eviction > byte_limit
+	UNION ALL
+	SELECT c.*, false, 0, 0 FROM cache_entries c
+	WHERE NOT EXISTS (SELECT 1 FROM agent_pools p WHERE p.id = c.agent_pool_id)
+	ORDER BY has_pool, organization_id, last_used_at, id`
+
+func (j *Janitor) sweepEntries(ctx context.Context) error {
+	type candidate struct {
+		models.CacheEntry
+		HasPool bool
+	}
+	cursorDB := j.DB
+	if j.OpenCursorDB != nil {
+		var err error
+		cursorDB, err = j.OpenCursorDB()
+		if err != nil {
+			return fmt.Errorf("opening the cache eviction cursor database: %w", err)
 		}
-		for i := range entries {
-			if err := j.remove(ctx, &entries[i]); err != nil {
-				return err
+		pool, err := cursorDB.DB()
+		if err != nil {
+			return fmt.Errorf("getting the cache eviction cursor pool: %w", err)
+		}
+		defer func() { _ = pool.Close() }()
+		pool.SetMaxOpenConns(1)
+	}
+	return cursorDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("DECLARE cache_evictions NO SCROLL CURSOR FOR "+selectEvictions,
+			j.DeploymentQuota, j.DeploymentQuota, j.DefaultLimit).Error; err != nil {
+			return fmt.Errorf("selecting cache entries for eviction: %w", err)
+		}
+		var errs []error
+		failed := make(map[uuid.UUID]bool)
+		var entries []candidate
+		for {
+			if err := tx.Raw(fmt.Sprintf("FETCH FORWARD %d FROM cache_evictions", batch)).Scan(&entries).Error; err != nil {
+				return errors.Join(append(errs, fmt.Errorf("reading cache eviction candidates: %w", err))...)
+			}
+			for _, entry := range entries {
+				group := entry.OrganizationID
+				if !entry.HasPool {
+					group = uuid.Nil
+				}
+				if failed[group] {
+					continue
+				}
+				if err := j.remove(ctx, &entry.CacheEntry); err != nil {
+					errs = append(errs, err)
+					failed[group] = true
+				}
+			}
+			if len(entries) < batch {
+				return errors.Join(errs...)
 			}
 		}
-		if len(entries) < batch {
-			return nil
-		}
-	}
-}
-
-// applyLimits keeps each organization's entries under its limit.
-func (j *Janitor) applyLimits(ctx context.Context) error {
-	var totals []struct {
-		OrganizationID uuid.UUID
-		Total          int64
-	}
-	if err := j.DB.WithContext(ctx).Model(&models.CacheEntry{}).
-		Select("organization_id, SUM(size_bytes) AS total").Group("organization_id").Scan(&totals).Error; err != nil {
-		return fmt.Errorf("summing the caches: %w", err)
-	}
-	var errs []error
-	for _, t := range totals {
-		var org models.Organization
-		limit := int64(0) // an organization that is gone keeps nothing
-		switch err := j.DB.WithContext(ctx).Select("id", "cache_size_limit").First(&org, "id = ?", t.OrganizationID).Error; {
-		case err == nil:
-			limit = settings.EffectiveCacheSizeLimit(&org, j.DefaultLimit).Value
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			errs = append(errs, err)
-			continue
-		}
-		if t.Total <= limit {
-			continue
-		}
-		if err := j.evict(ctx, t.OrganizationID, t.Total, limit); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 }
 
 // removeAbandoned deletes the objects of the cache that no entry names and that were last written
@@ -202,44 +237,29 @@ func (j *Janitor) removeUnnamed(ctx context.Context, key string) error {
 	})
 }
 
-// remove deletes an entry, object first.
+// remove deletes the object before committing the entry deletion.
 func (j *Janitor) remove(ctx context.Context, e *models.CacheEntry) error {
+	var removed bool
 	err := j.withObject(ctx, e.ObjectKey(), func(tx *gorm.DB) error {
+		result := tx.Delete(&models.CacheEntry{}, "id = ?", e.ID)
+		if result.Error != nil {
+			return fmt.Errorf("deleting the cache entry %s: %w", e.ID, result.Error)
+		}
+		if result.RowsAffected == 0 {
+			// A sweep already removed it. A refill can now own the same object key.
+			return nil
+		}
 		if err := j.Store.Delete(ctx, e.ObjectKey()); err != nil && !errors.Is(err, storage.ErrNotFound) {
 			return fmt.Errorf("deleting the cache object %s: %w", e.SHA256, err)
 		}
-		if err := tx.Delete(&models.CacheEntry{}, "id = ?", e.ID).Error; err != nil {
-			return fmt.Errorf("deleting the cache entry %s: %w", e.ID, err)
-		}
+		removed = true
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	logger.Infof("Cache janitor: removed %s %s %s of organization %s (%d bytes)", e.Kind, e.Name, e.Version, e.OrganizationID, e.SizeBytes)
-	return nil
-}
-
-// evict removes an organization's least recently used entries, object first, until it is under
-// limit.
-func (j *Janitor) evict(ctx context.Context, org uuid.UUID, total, limit int64) error {
-	for total > limit {
-		var entries []models.CacheEntry
-		if err := j.DB.WithContext(ctx).Where("organization_id = ?", org).Order("last_used_at").Limit(batch).Find(&entries).Error; err != nil {
-			return fmt.Errorf("listing the cache of %s: %w", org, err)
-		}
-		if len(entries) == 0 {
-			return nil
-		}
-		for _, e := range entries {
-			if total <= limit {
-				return nil
-			}
-			if err := j.remove(ctx, &e); err != nil {
-				return err
-			}
-			total -= e.SizeBytes
-		}
+	if removed {
+		logger.Infof("Cache janitor: removed %s %s %s of organization %s (%d bytes)", e.Kind, e.Name, e.Version, e.OrganizationID, e.SizeBytes)
 	}
 	return nil
 }

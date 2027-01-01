@@ -9,7 +9,8 @@
           "cache-size-limit": 21474836480,
           "hosted-max-concurrent-jobs": null,
           "hosted-placement-group": "blue",
-          "registry-storage-limit": 107374182400
+          "registry-storage-limit": 107374182400,
+          "storage-quota": 214748364800
         },
         "type": "organizations"
       }
@@ -42,6 +43,11 @@
                   "type": "integer",
                   "description": "Storage limit in bytes. Zero uses the deployment default.",
                   "nullable": true
+                },
+                "storage-quota": {
+                  "type": "integer",
+                  "description": "Storage quota in bytes. Zero disables the quota. Null uses the deployment default.",
+                  "nullable": true
                 }
               }
             },
@@ -68,6 +74,7 @@
       "attributes": {
         "cache-size-limit": 21474836480,
         "created-at": "\u003ctimestamp\u003e",
+        "effective-storage-quota": 214748364800,
         "external-id": "\u003cuuid\u003e",
         "hosted-max-concurrent-jobs": null,
         "hosted-placement-group": "blue",
@@ -76,6 +83,9 @@
         "name": "demo",
         "notification-email": "demo@example.invalid",
         "registry-storage-limit": 107374182400,
+        "storage-over-quota": false,
+        "storage-quota": 214748364800,
+        "storage-total-bytes": null,
         "workspace-count": 6
       },
       "id": "demo",
@@ -89,6 +99,9 @@
           "attributes": {
             "properties": {
               "hosted-max-concurrent-jobs": {
+                "type": "integer"
+              },
+              "storage-total-bytes": {
                 "type": "integer"
               }
             }

@@ -81,6 +81,10 @@ var d15Routes = []d15Route{
 	{"GET", "/api/v2/organizations/:name/usage", "org-by-name", false},
 	{"GET", "/api/v2/admin/organizations/:name/usage", "agnostic", false},
 	{"GET", "/api/v2/admin/usage-organizations", "agnostic", false},
+	// Organization storage quota (#1653).
+	{"GET", "/api/v2/organizations/:name/storage", "org-by-name", false},
+	{"POST", "/api/v2/organizations/:name/storage/actions/measure", "org-by-name", false},
+	{"GET", "/api/v2/admin/organizations/:name/storage", "agnostic", false},
 }
 
 // d15Attributes are the attributes the table puts on existing routes, by OpenAPI operation.

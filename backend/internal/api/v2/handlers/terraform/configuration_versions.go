@@ -81,6 +81,17 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 	if !h.authorizeWorkspaceRuns(c, workspace) {
 		return
 	}
+	overQuota, err := repository.StorageOverQuota(h.workspaceRepo.DB().WithContext(c.Request.Context()),
+		workspace.Project.OrganizationID, repository.DeploymentStorageQuota())
+	if err != nil {
+		logger.Errorf("checking the storage quota for workspace %s: %v", workspace.ID, err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if overQuota {
+		apierror.WriteStorageQuotaReached(c)
+		return
+	}
 
 	var req CreateConfigurationVersionRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {

@@ -1,5 +1,5 @@
-version: 75
-inputs: 34c6d3908a0530e04c33b5755c9b13a912fa342a4f8d1e2c3180f2593eb4f748
+version: 77
+inputs: 30c7140429d526115173592e08e9352dc815cf4cc98f2a25d07ee8ec9ed76269
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -717,6 +717,7 @@ column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
 column configuration_versions.preparation_settings jsonb nullable=YES
+column configuration_versions.size_bytes bigint nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
 column configuration_versions.speculative boolean nullable=YES default false
@@ -919,6 +920,17 @@ column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
 column organization_members.role character varying(50) nullable=YES
 column organization_members.user_id uuid nullable=NO
+column organization_storage_snapshots.artifact_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.cache_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.configuration_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.log_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.measure_requested_at timestamp with time zone nullable=YES
+column organization_storage_snapshots.measured_at timestamp with time zone nullable=YES
+column organization_storage_snapshots.organization_id uuid nullable=NO
+column organization_storage_snapshots.registry_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.state_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.total_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.unsized_count bigint nullable=NO default 0
 column organizations.aggregated_commit_status_enabled boolean nullable=YES default false
 column organizations.allow_force_delete_workspaces boolean nullable=YES default false
 column organizations.allow_stored_vcs_credentials_on_agent_pools boolean nullable=NO default false
@@ -948,6 +960,7 @@ column organizations.registry_storage_limit bigint nullable=NO default 0
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
+column organizations.storage_quota bigint nullable=YES
 column organizations.tofu_run_image_id uuid nullable=YES
 column organizations.updated_at timestamp with time zone nullable=YES
 column organizations.user_tokens_enabled boolean nullable=YES default true
@@ -1240,6 +1253,7 @@ column runs.agent_pool_source character varying(32) nullable=YES
 column runs.allow_empty_apply boolean nullable=NO default false
 column runs.apply_deadline timestamp with time zone nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
+column runs.artifact_bytes bigint nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
@@ -1260,6 +1274,7 @@ column runs.error_message text nullable=YES
 column runs.holds_state boolean nullable=NO default false
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
+column runs.log_bytes bigint nullable=YES
 column runs.message text nullable=NO default ''::text
 column runs.notified_status character varying(50) nullable=NO default ''::character varying
 column runs.operation character varying(50) nullable=NO
@@ -2120,6 +2135,7 @@ index CREATE UNIQUE INDEX organization_member_sources_pkey ON public.organizatio
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
+index CREATE UNIQUE INDEX organization_storage_snapshots_pkey ON public.organization_storage_snapshots USING btree (organization_id)
 index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
@@ -2265,7 +2281,6 @@ index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_
 index CREATE UNIQUE INDEX idx_org_team ON public.teams USING btree (organization_id, name)
 index CREATE INDEX idx_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
-index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
 index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
@@ -2541,6 +2556,8 @@ constraint organization_member_sources fk_organization_member_sources_organizati
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
+constraint organization_storage_snapshots fk_organization_storage_snapshots_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint organization_storage_snapshots organization_storage_snapshots_pkey PRIMARY KEY (organization_id)
 constraint platform_secrets platform_secrets_pkey PRIMARY KEY (name)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
@@ -2662,7 +2679,6 @@ constraint team_project_accesses fk_teams_project_access FOREIGN KEY (team_id) R
 constraint team_project_accesses team_project_accesses_pkey PRIMARY KEY (id)
 constraint teams fk_teams_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint teams teams_pkey PRIMARY KEY (id)
-constraint teams uni_teams_sso_team_id UNIQUE (sso_team_id)
 constraint team_sso_providers fk_team_sso_providers_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_sso_providers team_sso_providers_pkey PRIMARY KEY (team_id)
 constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -3480,6 +3496,7 @@ column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
 column configuration_versions.preparation_settings jsonb nullable=YES
+column configuration_versions.size_bytes bigint nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
 column configuration_versions.speculative boolean nullable=YES default false
@@ -3682,6 +3699,17 @@ column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
 column organization_members.role character varying(50) nullable=YES
 column organization_members.user_id uuid nullable=NO
+column organization_storage_snapshots.artifact_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.cache_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.configuration_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.log_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.measure_requested_at timestamp with time zone nullable=YES
+column organization_storage_snapshots.measured_at timestamp with time zone nullable=YES
+column organization_storage_snapshots.organization_id uuid nullable=NO
+column organization_storage_snapshots.registry_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.state_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.total_bytes bigint nullable=NO default 0
+column organization_storage_snapshots.unsized_count bigint nullable=NO default 0
 column organizations.aggregated_commit_status_enabled boolean nullable=YES default false
 column organizations.allow_force_delete_workspaces boolean nullable=YES default false
 column organizations.allow_stored_vcs_credentials_on_agent_pools boolean nullable=NO default false
@@ -3711,6 +3739,7 @@ column organizations.registry_storage_limit bigint nullable=NO default 0
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
+column organizations.storage_quota bigint nullable=YES
 column organizations.tofu_run_image_id uuid nullable=YES
 column organizations.updated_at timestamp with time zone nullable=YES
 column organizations.user_tokens_enabled boolean nullable=YES default true
@@ -4003,6 +4032,7 @@ column runs.agent_pool_source character varying(32) nullable=YES
 column runs.allow_empty_apply boolean nullable=NO default false
 column runs.apply_deadline timestamp with time zone nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
+column runs.artifact_bytes bigint nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
@@ -4023,6 +4053,7 @@ column runs.error_message text nullable=YES
 column runs.holds_state boolean nullable=NO default false
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
+column runs.log_bytes bigint nullable=YES
 column runs.message text nullable=NO default ''::text
 column runs.notified_status character varying(50) nullable=NO default ''::character varying
 column runs.operation character varying(50) nullable=NO
@@ -4888,6 +4919,7 @@ index CREATE UNIQUE INDEX organization_member_sources_pkey ON public.organizatio
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
+index CREATE UNIQUE INDEX organization_storage_snapshots_pkey ON public.organization_storage_snapshots USING btree (organization_id)
 index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
@@ -5033,7 +5065,6 @@ index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_
 index CREATE UNIQUE INDEX idx_org_team ON public.teams USING btree (organization_id, name)
 index CREATE INDEX idx_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
-index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
 index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
@@ -5310,6 +5341,8 @@ constraint organization_member_sources fk_organization_member_sources_organizati
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
+constraint organization_storage_snapshots fk_organization_storage_snapshots_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint organization_storage_snapshots organization_storage_snapshots_pkey PRIMARY KEY (organization_id)
 constraint platform_secrets platform_secrets_pkey PRIMARY KEY (name)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
 constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
@@ -5431,7 +5464,6 @@ constraint team_project_accesses fk_teams_project_access FOREIGN KEY (team_id) R
 constraint team_project_accesses team_project_accesses_pkey PRIMARY KEY (id)
 constraint teams fk_teams_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint teams teams_pkey PRIMARY KEY (id)
-constraint teams uni_teams_sso_team_id UNIQUE (sso_team_id)
 constraint team_sso_providers fk_team_sso_providers_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_sso_providers team_sso_providers_pkey PRIMARY KEY (team_id)
 constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE

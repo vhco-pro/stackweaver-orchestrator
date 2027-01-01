@@ -183,6 +183,18 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"workspaces":    "A scope may name a retained row, whose files the storage check also covers.",
 		"projects":      "A scope may name a retained row, whose files the storage check also covers.",
 	},
+	"backend/internal/services/storageusage/measurer.go:measureOrganizations": {
+		"organizations": "Retained organizations still have stored bytes to measure.",
+	},
+	"backend/internal/services/storageusage/sizer.go:unsizedResources": {
+		"projects":   "Retained projects still own objects that need sizing.",
+		"workspaces": "Retained workspaces still own objects that need sizing.",
+	},
+	"core/repository/storage_quota.go:measureStorageKinds": {
+		"ansible_playbooks": "Retained playbook snapshots still occupy storage.",
+		"projects":          "Retained projects still own stored objects.",
+		"workspaces":        "Retained workspaces still own stored objects.",
+	},
 	"core/repository/git_credential.go:checkGitCredentialConnection": {
 		"projects":   "A grant outside the proposed connection scope may belong to a deleted project.",
 		"workspaces": "Retained workspace grants still restrict which scope a credential can use.",
@@ -216,7 +228,7 @@ var physicalTombstoneReads = map[string]map[string]string{
 	"backend/internal/api/v2/handlers/runner_agent_startup_failure.go:updateRunnerAfterClaim": {
 		"work_items": "Runner capacity reconciliation counts every outstanding placement.",
 	},
-	"backend/internal/services/cachejanitor/janitor.go:removeWithoutPool": {
+	"backend/internal/services/cachejanitor/janitor.go:selectEvictions": {
 		"agent_pools": "The storage janitor must see retained pool references.",
 	},
 	"backend/internal/services/terraform/project_move_blockers.go:ProjectMoveBlockers": {

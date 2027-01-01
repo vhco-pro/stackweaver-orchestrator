@@ -9,7 +9,11 @@ import "testing"
 func TestConfigFromEnv_FollowSoleProvider(t *testing.T) {
 	for value, want := range map[string]bool{"": false, "false": false, "1": false, "yes": false, "truthy": false, "true": true, "TRUE": true, "True": true} {
 		t.Setenv("OIDC_TEAMS_FOLLOW_SOLE_PROVIDER", value)
-		if got := ConfigFromEnv().FollowSoleProvider; got != want {
+		cfg, err := ConfigFromEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.FollowSoleProvider; got != want {
 			t.Errorf("OIDC_TEAMS_FOLLOW_SOLE_PROVIDER=%q: FollowSoleProvider = %v, want %v", value, got, want)
 		}
 	}

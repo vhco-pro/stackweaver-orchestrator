@@ -22,6 +22,7 @@ func TestDeploymentSettings(t *testing.T) {
 		"STACKWEAVER_SYNC_TIMEOUT":                       "900",
 		"STACKWEAVER_JOB_LOG_MAX_BYTES":                  "1048576",
 		"CACHE_SIZE_LIMIT":                               "20Gi",
+		"STORAGE_QUOTA":                                  "1Ki",
 		"RUNNER_RATE_LIMIT_RPS":                          "50",
 		"TOFU_RELEASES_URL":                              "https://mirror.internal/tofu",
 		"STACKWEAVER_GALAXY_SERVERS":                     "hub=https://hub.internal/api/",
@@ -31,6 +32,9 @@ func TestDeploymentSettings(t *testing.T) {
 	}
 	readFile := func(string) ([]byte, error) { return []byte("-----BEGIN CERTIFICATE-----\nca-body\n"), nil }
 	got := deploymentSettings(func(k string) string { return env[k] }, readFile)
+	if got.StorageQuota != 1024 {
+		t.Errorf("storage quota = %d, want 1024", got.StorageQuota)
+	}
 	if len(got.ImagesAllowedRegistries) != 2 || got.HostedDefaultMaxConcurrentJobs != 6 || got.RunTimeoutDefault != 5400 ||
 		got.SyncTimeout != 900 || got.JobLogMaxBytes != 1<<20 || got.CacheSizeLimit != 20<<30 {
 		t.Errorf("settings = %+v", got)

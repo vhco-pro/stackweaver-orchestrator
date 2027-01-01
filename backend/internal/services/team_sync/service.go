@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/google/uuid"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"gorm.io/gorm"
 )
@@ -34,15 +35,25 @@ type Config struct {
 	// tenant's provider could otherwise reach another tenant's team.
 	// Set via OIDC_TEAMS_FOLLOW_SOLE_PROVIDER environment variable.
 	FollowSoleProvider bool
+
+	// GroupOrganizations limits the organizations each answering provider can change.
+	// A nil map allows every organization. A provider absent from a configured map
+	// can change none. Set via OIDC_GROUP_ORGANIZATIONS.
+	GroupOrganizations map[string][]uuid.UUID
 }
 
 // ConfigFromEnv loads TeamSync configuration from environment variables.
-func ConfigFromEnv() Config {
+func ConfigFromEnv() (Config, error) {
+	organizations, err := parseGroupOrganizations(os.LookupEnv(groupOrganizationsEnv))
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
 		Enabled:               strings.EqualFold(os.Getenv("ENABLE_OIDC_TEAM_SYNC"), "true"),
 		RemoveFromNonSSOTeams: strings.EqualFold(os.Getenv("OIDC_REMOVE_FROM_NON_SSO_TEAMS"), "true"),
 		FollowSoleProvider:    strings.EqualFold(os.Getenv("OIDC_TEAMS_FOLLOW_SOLE_PROVIDER"), "true"),
-	}
+		GroupOrganizations:    organizations,
+	}, nil
 }
 
 // Service makes team and organization memberships follow what identity providers say about a

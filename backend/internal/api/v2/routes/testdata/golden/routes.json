@@ -173,7 +173,16 @@
                 "properties": {
                   "attributes": {
                     "properties": {
+                      "effective-storage-quota": {
+                        "type": "integer"
+                      },
                       "hosted-max-concurrent-jobs": {
+                        "type": "integer"
+                      },
+                      "storage-quota": {
+                        "type": "integer"
+                      },
+                      "storage-total-bytes": {
                         "type": "integer"
                       }
                     }
@@ -197,7 +206,16 @@
               "properties": {
                 "attributes": {
                   "properties": {
+                    "effective-storage-quota": {
+                      "type": "integer"
+                    },
                     "hosted-max-concurrent-jobs": {
+                      "type": "integer"
+                    },
+                    "storage-quota": {
+                      "type": "integer"
+                    },
+                    "storage-total-bytes": {
                       "type": "integer"
                     }
                   }
@@ -219,6 +237,35 @@
       "path": "/api/v2/admin/organizations/:name/hosted-capacity",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*HostedCapacityHandler).AdminGet-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/:name/storage",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationStorageHandler).AdminGet-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cache-size-limit": {
+                      "type": "integer"
+                    },
+                    "measured-at": {
+                      "type": "string"
+                    },
+                    "storage-quota": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -3737,6 +3784,41 @@
       "path": "/api/v2/organizations/:name/ssh-keys",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).CreateSSHKey-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/storage",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationStorageHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cache-size-limit": {
+                      "type": "integer"
+                    },
+                    "measured-at": {
+                      "type": "string"
+                    },
+                    "storage-quota": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/storage/actions/measure",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationStorageHandler).Measure-fm"
     },
     {
       "method": "GET",

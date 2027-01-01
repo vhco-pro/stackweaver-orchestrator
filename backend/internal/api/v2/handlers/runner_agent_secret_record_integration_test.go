@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/oidc"
 	"github.com/michielvha/stackweaver/core/services/variable"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +37,12 @@ func artifactTestKeyring(t *testing.T) *crypto.Keyring {
 
 func TestArtifactSecretRecordTracksAnswers(t *testing.T) {
 	f, runID, token := setupOrderedRegistryClaim(t, true)
+	// At quota, an admitted run still gets its artifacts and their recorded inputs.
+	const quota = 1024
+	require.NoError(t, f.db.Model(&models.Organization{}).Where("id = ?", f.orgA).UpdateColumn("storage_quota", quota).Error)
+	snapshot := models.OrganizationStorageSnapshot{OrganizationID: f.orgA, TotalBytes: quota, MeasuredAt: new(time.Now())}
+	require.NoError(t, f.db.Create(&snapshot).Error)
+	t.Cleanup(func() { require.NoError(t, f.db.Delete(&snapshot).Error) })
 	f.handler.registryHost = ""
 	setMirror := func(password, host string) {
 		f.handler.SetMirror(&runnercontract.Mirror{HTTPSProxy: "https://user:" + password + "@" + host})

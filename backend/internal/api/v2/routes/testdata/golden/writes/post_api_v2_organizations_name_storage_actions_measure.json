@@ -1,0 +1,49 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/storage/actions/measure",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "artifacts-bytes": 0,
+        "cache-bytes": 0,
+        "cache-size-limit": null,
+        "complete": false,
+        "configuration-bytes": 0,
+        "logs-bytes": 0,
+        "measured-at": "\u003ctimestamp\u003e",
+        "over-quota": false,
+        "registry-bytes": 0,
+        "registry-storage-limit": 53687091200,
+        "state-bytes": 0,
+        "storage-quota": null,
+        "storage-quota-level": "none",
+        "total-bytes": 0,
+        "unsized-count": 23
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "storage-usage"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "cache-size-limit": {
+                "type": "integer"
+              },
+              "storage-quota": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
