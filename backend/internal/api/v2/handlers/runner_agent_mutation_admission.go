@@ -146,19 +146,18 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 		return
 	}
 	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment.values}
-	var varsMeta map[string]variable.RunVariable
-	if len(proof.EphemeralVariables) != 0 && h.variableService != nil {
-		values, err := h.runVariablesWithMeta(ctx, run)
-		if err != nil {
+	var values map[string]variable.RunVariable
+	if h.variableService != nil {
+		if values, err = h.runVariablesWithMeta(ctx, run); err != nil {
 			h.writeRunInputError(c, run, err)
 			return
 		}
+	}
+	if len(proof.EphemeralVariables) != 0 && values != nil {
 		receipt.Variables = make(map[string]string)
-		varsMeta = make(map[string]variable.RunVariable)
 		for _, name := range proof.EphemeralVariables {
 			if input, ok := values[name]; ok {
 				receipt.Variables[name] = input.Value
-				varsMeta[name] = input
 				if input.HCL {
 					receipt.VariablesHCL = append(receipt.VariablesHCL, name)
 				}
@@ -168,7 +167,10 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 			}
 		}
 	}
-	entries := append(runInputSecretEntries(varsMeta, environment.inputs), environment.identity...)
+	// The saved plan holds the run's other variables. The supervisor gets none of them as an input, but hides the
+	// sensitive ones in what it reports, so they are part of what this apply was given.
+	entries := append(runInputSecretEntries(values, environment.inputs), environment.identity...)
+	receipt.SensitiveValues = sensitiveValues(entries)
 	repo := repository.NewRunRepository(h.db)
 	granted, err := repo.AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,

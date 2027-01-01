@@ -158,6 +158,20 @@ func TestArtifactSecretRecordTracksAnswers(t *testing.T) {
 		}
 		expect(entries, answer.EnvironmentVars[envText.Key], repository.JobSecret)
 		expect(entries, answer.Variables["new_input"], repository.JobSecretUnmarked)
+		// The run's output hides what the record marks as secret, and nothing else.
+		for _, value := range []string{
+			answer.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"], answer.EnvironmentVars[envText.Key],
+			"env-café", "plan-café", "override-secret", "env-secret", "quoted-secret",
+		} {
+			if !slices.Contains(answer.SensitiveValues, value) {
+				t.Fatal("the answer does not name a secret input as sensitive")
+			}
+		}
+		for _, value := range []string{plain.Value, "unmarked-secret", ""} {
+			if slices.Contains(answer.SensitiveValues, value) {
+				t.Fatal("the answer names an ordinary input as sensitive")
+			}
+		}
 	}
 	if !slices.Contains(entries, repository.JobSecretEntry{Name: envText.Key, Value: "env-café", Class: repository.JobSecret}) {
 		t.Fatal("the record is missing the normalized TF_VAR value")
@@ -208,6 +222,9 @@ func TestArtifactSecretRecordTracksAnswers(t *testing.T) {
 	checkMirror(answer, "apply.example.test", entries)
 	expect(entries, answer.Variables[tf.Key], repository.JobSecret)
 	expect(entries, answer.Registry.Hosts[0].Token, repository.JobSecret)
+	if !slices.Contains(answer.SensitiveValues, "apply-only-input") {
+		t.Fatal("the apply's answer does not name its secret input as sensitive")
+	}
 	expect(entries, answer.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"], repository.JobSecret)
 	if slices.ContainsFunc(entries, func(entry repository.JobSecretEntry) bool { return entry.Value == "retried-plan-input" }) {
 		t.Fatal("the apply record includes a value handed out only to the plan")
