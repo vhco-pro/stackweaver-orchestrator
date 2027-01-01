@@ -60,7 +60,7 @@ func terrainSettings() *models.PreparationSettings {
 func TestPreparationArtifacts(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	f.h.SetMirror(&runnercontract.Mirror{
-		HTTPSProxy: "http://proxy.example.test:3128", ProviderNetworkMirror: "https://mirror.example.test/",
+		HTTPSProxy: "http://user:proxy-password-marker@proxy.example.test:3128", ProviderNetworkMirror: "https://mirror.example.test/",
 		GalaxyServers: []runnercontract.GalaxyServer{{Name: "hub", URL: "https://hub.example.test/", Token: "galaxy-token-marker"}},
 	})
 	r := f.preparedRun(t, &models.PreparationSettings{
@@ -85,6 +85,13 @@ func TestPreparationArtifacts(t *testing.T) {
 	rec, art := f.artifacts(t, "wp", r.item.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("artifacts: %d %s", rec.Code, rec.Body.String())
+	}
+	var records int64
+	if err := f.db.Model(&models.JobSecretRecord{}).Where("run_id = ?", r.run.ID).Count(&records).Error; err != nil {
+		t.Fatalf("counting records for a preparing run: %v", err)
+	}
+	if records != 0 {
+		t.Errorf("prepare handout created %d run secret records, want zero", records)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {

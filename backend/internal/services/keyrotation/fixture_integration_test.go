@@ -200,6 +200,12 @@ func (in *installation) insert(entry column, stored string) string {
 		case col.ColumnName == entry.Column:
 			add(col.ColumnName, col.UdtName, stored)
 			continue
+		case entry.Table == "job_secret_records" && col.ColumnName == "run_id":
+			add(col.ColumnName, col.UdtName, "run-"+uuid.NewString()[:16])
+			continue
+		case entry.Table == "job_secret_records" && col.ColumnName == "phase":
+			add(col.ColumnName, col.UdtName, "plan")
+			continue
 		case col.ColumnName == entry.SelectorColumn:
 			add(col.ColumnName, col.UdtName, "true")
 			continue

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,9 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/variable"
+	"github.com/michielvha/stackweaver/core/tofu"
+	"github.com/zclconf/go-cty/cty"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -64,6 +68,56 @@ func (h *RunnerAgentHandler) finalizeHandout(c *gin.Context, orgID uuid.UUID, lo
 		return false
 	}
 	return true
+}
+
+func recordPhase(run *models.Run) string {
+	if run.Status == models.RunStatusApplying {
+		return "apply"
+	}
+	return "plan"
+}
+
+// runInputSecretEntries uses the metadata of the inputs in the answer, without reading them again.
+func runInputSecretEntries(variables, environment map[string]variable.RunVariable) []repository.JobSecretEntry {
+	var entries []repository.JobSecretEntry
+	add := func(entry repository.JobSecretEntry, hcl bool) {
+		entries = append(entries, entry)
+		if hcl {
+			for _, literal := range tofu.ExpressionLiterals(entry.Value) {
+				entry.Value = literal
+				entries = append(entries, entry)
+			}
+		}
+	}
+	for name, input := range variables {
+		if !input.IsSensitive() && !input.RunOverride {
+			continue
+		}
+		class := repository.JobSecret
+		if !input.IsSensitive() && !environment["TF_VAR_"+name].IsSensitive() {
+			class = repository.JobSecretUnmarked
+		}
+		value := input.Value
+		if !input.HCL {
+			value = cty.StringVal(value).AsString()
+		}
+		add(repository.JobSecretEntry{Name: name, Value: value, Class: class}, input.HCL)
+	}
+	for name, input := range environment {
+		if !input.IsSensitive() {
+			continue
+		}
+		entry := repository.JobSecretEntry{Name: name, Value: input.Value, Class: repository.JobSecret}
+		isTofuInput := strings.HasPrefix(name, "TF_VAR_")
+		add(entry, isTofuInput)
+		if isTofuInput {
+			if normalized := cty.StringVal(entry.Value).AsString(); normalized != entry.Value {
+				entry.Value = normalized
+				entries = append(entries, entry)
+			}
+		}
+	}
+	return entries
 }
 
 // jobKeyStillAuthorizes locks the presented job token's key row FOR SHARE and checks that it still

@@ -1,5 +1,5 @@
-version: 74
-inputs: 871b3c5606876274102e7c26a72f54425ab064c1d1abffd7ba14bb29272532ed
+version: 75
+inputs: 34c6d3908a0530e04c33b5755c9b13a912fa342a4f8d1e2c3180f2593eb4f748
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -820,6 +820,11 @@ column identity_sweep_lease.id bigint nullable=NO
 column identity_sweep_lease.token uuid nullable=YES
 column jit_token_origins.api_key_id uuid nullable=NO
 column jit_token_origins.minted_with character varying(16) nullable=NO
+column job_secret_records.ansible_job_id uuid nullable=YES
+column job_secret_records.entries text nullable=NO
+column job_secret_records.id uuid nullable=NO default uuid_generate_v4()
+column job_secret_records.phase character varying(20) nullable=NO
+column job_secret_records.run_id character varying(20) nullable=YES
 column kept_states.attempt bigint nullable=NO
 column kept_states.created_at timestamp with time zone nullable=YES
 column kept_states.deleting_at timestamp with time zone nullable=YES
@@ -2084,6 +2089,9 @@ index CREATE UNIQUE INDEX idx_identity_binding_pool_name ON public.identity_bind
 index CREATE INDEX idx_identity_bindings_organization_id ON public.identity_bindings USING btree (organization_id)
 index CREATE UNIQUE INDEX identity_sweep_lease_pkey ON public.identity_sweep_lease USING btree (id)
 index CREATE UNIQUE INDEX jit_token_origins_pkey ON public.jit_token_origins USING btree (api_key_id)
+index CREATE UNIQUE INDEX job_secret_records_pkey ON public.job_secret_records USING btree (id)
+index CREATE UNIQUE INDEX uq_job_secret_record_ansible_phase ON public.job_secret_records USING btree (ansible_job_id, phase)
+index CREATE UNIQUE INDEX uq_job_secret_record_run_phase ON public.job_secret_records USING btree (run_id, phase)
 index CREATE INDEX idx_kept_states_organization_id ON public.kept_states USING btree (organization_id)
 index CREATE INDEX idx_kept_states_status ON public.kept_states USING btree (status)
 index CREATE INDEX idx_kept_states_workspace_id ON public.kept_states USING btree (workspace_id)
@@ -2501,6 +2509,11 @@ constraint identity_sweep_lease identity_sweep_lease_pkey PRIMARY KEY (id)
 constraint jit_token_origins chk_jit_token_origins_minted_with CHECK (((minted_with)::text = ANY ((ARRAY['personal'::character varying, 'agent_token'::character varying])::text[])))
 constraint jit_token_origins fk_jit_token_origins_api_key FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
 constraint jit_token_origins jit_token_origins_pkey PRIMARY KEY (api_key_id)
+constraint job_secret_records ck_job_secret_record_owner CHECK (((run_id IS NULL) <> (ansible_job_id IS NULL)))
+constraint job_secret_records ck_job_secret_record_run_phase CHECK (((run_id IS NULL) OR ((phase)::text = ANY ((ARRAY['plan'::character varying, 'apply'::character varying])::text[]))))
+constraint job_secret_records fk_job_secret_records_ansible_job FOREIGN KEY (ansible_job_id) REFERENCES ansible_jobs(id) ON DELETE CASCADE
+constraint job_secret_records fk_job_secret_records_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint job_secret_records job_secret_records_pkey PRIMARY KEY (id)
 constraint kept_states ck_kept_state_attempt_positive CHECK ((attempt > 0))
 constraint kept_states ck_kept_state_digest CHECK ((octet_length(digest) = 32))
 constraint kept_states ck_kept_state_parts_nonnegative CHECK ((parts >= 0))
@@ -3570,6 +3583,11 @@ column identity_sweep_lease.id bigint nullable=NO
 column identity_sweep_lease.token uuid nullable=YES
 column jit_token_origins.api_key_id uuid nullable=NO
 column jit_token_origins.minted_with character varying(16) nullable=NO
+column job_secret_records.ansible_job_id uuid nullable=YES
+column job_secret_records.entries text nullable=NO
+column job_secret_records.id uuid nullable=NO default uuid_generate_v4()
+column job_secret_records.phase character varying(20) nullable=NO
+column job_secret_records.run_id character varying(20) nullable=YES
 column kept_states.attempt bigint nullable=NO
 column kept_states.created_at timestamp with time zone nullable=YES
 column kept_states.deleting_at timestamp with time zone nullable=YES
@@ -4839,6 +4857,9 @@ index CREATE UNIQUE INDEX idx_identity_binding_pool_name ON public.identity_bind
 index CREATE INDEX idx_identity_bindings_organization_id ON public.identity_bindings USING btree (organization_id)
 index CREATE UNIQUE INDEX identity_sweep_lease_pkey ON public.identity_sweep_lease USING btree (id)
 index CREATE UNIQUE INDEX jit_token_origins_pkey ON public.jit_token_origins USING btree (api_key_id)
+index CREATE UNIQUE INDEX job_secret_records_pkey ON public.job_secret_records USING btree (id)
+index CREATE UNIQUE INDEX uq_job_secret_record_ansible_phase ON public.job_secret_records USING btree (ansible_job_id, phase)
+index CREATE UNIQUE INDEX uq_job_secret_record_run_phase ON public.job_secret_records USING btree (run_id, phase)
 index CREATE INDEX idx_kept_states_organization_id ON public.kept_states USING btree (organization_id)
 index CREATE INDEX idx_kept_states_status ON public.kept_states USING btree (status)
 index CREATE INDEX idx_kept_states_workspace_id ON public.kept_states USING btree (workspace_id)
@@ -5257,6 +5278,11 @@ constraint identity_sweep_lease identity_sweep_lease_pkey PRIMARY KEY (id)
 constraint jit_token_origins chk_jit_token_origins_minted_with CHECK (((minted_with)::text = ANY ((ARRAY['personal'::character varying, 'agent_token'::character varying])::text[])))
 constraint jit_token_origins fk_jit_token_origins_api_key FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
 constraint jit_token_origins jit_token_origins_pkey PRIMARY KEY (api_key_id)
+constraint job_secret_records ck_job_secret_record_owner CHECK (((run_id IS NULL) <> (ansible_job_id IS NULL)))
+constraint job_secret_records ck_job_secret_record_run_phase CHECK (((run_id IS NULL) OR ((phase)::text = ANY ((ARRAY['plan'::character varying, 'apply'::character varying])::text[]))))
+constraint job_secret_records fk_job_secret_records_ansible_job FOREIGN KEY (ansible_job_id) REFERENCES ansible_jobs(id) ON DELETE CASCADE
+constraint job_secret_records fk_job_secret_records_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint job_secret_records job_secret_records_pkey PRIMARY KEY (id)
 constraint kept_states ck_kept_state_attempt_positive CHECK ((attempt > 0))
 constraint kept_states ck_kept_state_digest CHECK ((octet_length(digest) = 32))
 constraint kept_states ck_kept_state_parts_nonnegative CHECK ((parts >= 0))

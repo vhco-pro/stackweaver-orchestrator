@@ -76,7 +76,7 @@ func identityHandler(t *testing.T, f *agentPrepFixture, configured bool) *Runner
 	}
 	h := &RunnerAgentHandler{
 		db: f.db, ansibleJobRepo: repository.NewAnsibleJobRepository(f.db), playbookRepo: repository.NewAnsiblePlaybookRepository(f.db),
-		vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil), storageClient: newSnapshotStore(),
+		vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil), storageClient: newSnapshotStore(), cryptoService: artifactTestKeyring(t),
 	}
 	h.SetOIDCServices(repository.NewAzureOIDCConfigurationRepository(f.db), repository.NewAWSOIDCConfigurationRepository(f.db),
 		repository.NewGCPOIDCConfigurationRepository(f.db), repository.NewVaultOIDCConfigurationRepository(f.db),

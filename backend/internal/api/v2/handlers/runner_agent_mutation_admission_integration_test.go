@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -23,6 +24,8 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/oidc"
+	"gorm.io/gorm"
 )
 
 func TestRunnerMutationAdmission_RequiresVerifiedPreparation(t *testing.T) {
@@ -82,7 +85,20 @@ func testVerifiedMutation(t *testing.T, names []string, hcl, runOverride bool) {
 	testMutationPreparation(t, names, hcl, runOverride, "")
 }
 
+func TestRunnerMutationAdmission_SecretRecord(t *testing.T) {
+	for _, scenario := range []string{"parallel repeats", "missing record", "write failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			testMutationPreparationWithRecord(t, []string{"TFC_RUN_ID", "token"}, true, true, "", scenario)
+		})
+	}
+}
+
 func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool, refusal string) {
+	t.Helper()
+	testMutationPreparationWithRecord(t, names, hcl, runOverride, refusal, "")
+}
+
+func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOverride bool, refusal, recordScenario string) {
 	t.Helper()
 	f := setupAgentPrepFixture(t)
 	pub, secret, err := ed25519.GenerateKey(rand.Reader)
@@ -94,7 +110,27 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 	if refusal == "before artifacts unguarded" {
 		mutationAuthority = nil
 	}
-	router, keys := f.jobDataRouterWithMutationAuthority(t, mutationAuthority)
+	var configure []func(*RunnerAgentHandler)
+	if recordScenario != "" {
+		t.Setenv("DEV_INSECURE_KEY", "1")
+		signingKey, err := oidc.NewSigningKey()
+		if err != nil {
+			t.Fatal("creating the mutation fixture's signing key")
+		}
+		aws := models.AWSOIDCConfiguration{OrganizationID: f.orgA, RoleARN: "arn:aws:iam::123456789012:role/test-" + uuid.NewString()[:8]}
+		if err := f.db.Create(&aws).Error; err != nil {
+			t.Fatal("creating an identity configuration fixture")
+		}
+		t.Cleanup(func() {
+			if err := f.db.Delete(&aws).Error; err != nil {
+				t.Error("deleting the identity configuration fixture")
+			}
+		})
+		configure = append(configure, func(h *RunnerAgentHandler) {
+			h.SetOIDCServices(nil, repository.NewAWSOIDCConfigurationRepository(f.db), nil, nil, oidc.NewTokenService(signingKey, "https://stackweaver.example.test"))
+		})
+	}
+	router, keys := f.jobDataRouterWithMutationAuthority(t, mutationAuthority, configure...)
 	run := f.seedRun(t, f.runnerA1)
 	if slices.Contains(names, "TFC_RUN_ID") {
 		if err := f.db.Model(run).Updates(map[string]any{
@@ -142,11 +178,26 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.4")
 	f.startSavedPlanApply(t, router, keys, run.ID)
 	attempt := 2
-	if strings.HasSuffix(refusal, "requeued") {
+	if strings.HasSuffix(refusal, "requeued") || recordScenario == "erased requeue" {
 		attempt++
 		repo := repository.NewRunRepository(f.db)
 		if err := f.db.Model(run).Updates(map[string]any{"status": models.RunStatusErrored, "error_message": repository.LostDuringApply}).Error; err != nil {
 			t.Fatal(err)
+		}
+		if recordScenario == "erased requeue" {
+			ring := artifactTestKeyring(t)
+			sealed, err := ring.Encrypt(`[{"name":"fixture","class":"secret","value":"earlier-apply-input"}]`)
+			if err != nil {
+				t.Fatal("sealing an earlier apply's fixture")
+			}
+			row := models.JobSecretRecord{RunID: &run.ID, Phase: "apply", Entries: sealed}
+			if err := f.db.Create(&row).Error; err != nil {
+				t.Fatal("creating the earlier apply's record")
+			}
+			expired := f.db.Model(&models.Run{}).Select("id").Where("id = ?", run.ID)
+			if err := repository.EmptyJobSecretRecords(f.db, expired, nil); err != nil {
+				t.Fatal("emptying the earlier apply's record")
+			}
 		}
 		if ok, err := repo.RequeueLostApply(run.ID); err != nil || !ok {
 			t.Fatalf("requeue lost apply = %v, %v", ok, err)
@@ -225,12 +276,15 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 		value = "[42]"
 	}
 	for name, input := range map[string]string{"token": value, "ordinary": "one", "disabled": "two", "shadowed": "three"} {
-		if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "terraform", Key: name, Value: input, HCL: hcl && name == "token"}).Error; err != nil {
+		if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "terraform", Key: name, Value: input, HCL: hcl && name == "token", Sensitive: recordScenario != "" && name == "token"}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	if runOverride {
 		value = "{ answer = 42 }"
+		if recordScenario != "" {
+			value = `{ answer = "guarded-hcl-fixture" }`
+		}
 		sealer, err := crypto.NewCryptoService(secretVarsTestKey)
 		if err != nil {
 			t.Fatal(err)
@@ -342,6 +396,111 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 		}
 	}
 	assertHolds(0)
+	if recordScenario != "" {
+		read := func() ([]repository.JobSecretEntry, bool) {
+			t.Helper()
+			entries, known, err := repository.ReadRunSecretRecord(t.Context(), f.db, artifactTestKeyring(t), f.orgA, run.ID, "apply")
+			if err != nil {
+				t.Fatal("reading the guarded apply record")
+			}
+			return entries, known
+		}
+		if entries, known := read(); known == (recordScenario == "erased requeue") || len(entries) != 0 {
+			t.Fatal("the guarded artifact record has the wrong empty state")
+		}
+		switch recordScenario {
+		case "write failure":
+			callback := f.db.Callback().Update()
+			name := "refuse-admission-record-" + uuid.NewString()
+			seen := false
+			if err := callback.Before("gorm:update").Register(name, func(tx *gorm.DB) {
+				if tx.Statement.Table == "job_secret_records" {
+					seen = true
+					_ = tx.AddError(errors.New("injecting a guarded record write failure"))
+				}
+			}); err != nil {
+				t.Fatal("registering the guarded write failure")
+			}
+			rec := runnerDo(t, router, "apply-job", http.MethodPost, base+"/admit-mutation", matching)
+			if err := callback.Remove(name); err != nil {
+				t.Fatal("removing the guarded write failure")
+			}
+			if !seen || rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "mutation-only") {
+				t.Errorf("the failing record write did not safely refuse admission, status %d", rec.Code)
+			}
+			assertHolds(0)
+			return
+		case "missing record":
+			var row models.JobSecretRecord
+			if err := f.db.Take(&row, "run_id = ? AND phase = 'apply'", run.ID).Error; err != nil {
+				t.Fatal("reading the fixture's apply record")
+			}
+			if err := f.db.Delete(&row).Error; err != nil {
+				t.Fatal("removing the fixture's apply record")
+			}
+		}
+		first := admit(matching, http.StatusOK)
+		var firstReceipt runnercontract.MutationAdmissionResponse
+		if err := json.Unmarshal(first.Body.Bytes(), &firstReceipt); err != nil ||
+			firstReceipt.Meta.EnvironmentVars["SYNTHETIC_PROVIDER_AUTH"] != "mutation-only" {
+			t.Fatal("the admission did not provide the expected environment")
+		}
+		assertHolds(1)
+		if recordScenario == "erased requeue" {
+			if firstReceipt.Meta.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"] == "" || firstReceipt.Meta.Variables["token"] != value {
+				t.Fatal("the requeued apply did not receive its new inputs")
+			}
+			var row models.JobSecretRecord
+			if err := f.db.Take(&row, "run_id = ? AND phase = 'apply'", run.ID).Error; err != nil || row.Entries != "" {
+				t.Fatal("the requeued apply replaced its emptied record")
+			}
+			if entries, known := read(); known || entries != nil {
+				t.Fatal("the requeued apply made its older record known")
+			}
+			return
+		}
+		if recordScenario == "missing record" {
+			if entries, known := read(); known || entries != nil {
+				t.Fatal("admission created a partial record for an older claim")
+			}
+			return
+		}
+		replies := make(chan *httptest.ResponseRecorder, 2)
+		start := make(chan struct{})
+		for range 2 {
+			go func() {
+				<-start
+				replies <- runnerDo(t, router, "apply-job", http.MethodPost, base+"/admit-mutation", matching)
+			}()
+		}
+		close(start)
+		replays := []*httptest.ResponseRecorder{<-replies, <-replies}
+		entries, known := read()
+		if !known {
+			t.Fatal("the approved claim has no known record")
+		}
+		want := []string{"mutation-only", "guarded-hcl-fixture", firstReceipt.Meta.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"]}
+		for _, rec := range replays {
+			var replay runnercontract.MutationAdmissionResponse
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &replay) != nil || replay.Meta.HoldID != firstReceipt.Meta.HoldID {
+				t.Fatalf("the replay did not receive the original hold, status %d", rec.Code)
+			}
+			token := replay.Meta.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"]
+			if token == "" || slices.Contains(want, token) {
+				t.Fatal("a repeated admission did not mint its own identity token")
+			}
+			want = append(want, token)
+		}
+		for _, value := range want {
+			if value == "" || !slices.ContainsFunc(entries, func(entry repository.JobSecretEntry) bool {
+				return entry.Value == value && entry.Class == repository.JobSecret
+			}) {
+				t.Fatal("the admission record is missing a sensitive value from a successful answer")
+			}
+		}
+		assertHolds(1)
+		return
+	}
 	first := admit(matching, http.StatusOK)
 	second := admit(matching, http.StatusOK)
 	if first.Body.String() != second.Body.String() {
