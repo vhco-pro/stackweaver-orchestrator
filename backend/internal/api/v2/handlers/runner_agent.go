@@ -2973,6 +2973,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	for _, credential := range settings.MirrorURLCredentials(response.Mirror) {
 		entries = append(entries, repository.JobSecretEntry{Name: credential.Name, Value: credential.Value, Class: repository.JobSecret})
 	}
+	response.SensitiveValues = sensitiveValues(entries)
 
 	// TFE-compatible: Include latest state so the self-hosted runner can restore it.
 	// Self-hosted runners use fresh temp dirs per job, so they need the current state

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,6 +119,19 @@ func runInputSecretEntries(variables, environment map[string]variable.RunVariabl
 		}
 	}
 	return entries
+}
+
+// sensitiveValues are the values of entries that the run's output hides. An override that a run set itself
+// and nothing marks as sensitive is not one of them.
+func sensitiveValues(entries []repository.JobSecretEntry) []string {
+	var values []string
+	for _, entry := range entries {
+		if entry.Class == repository.JobSecret && entry.Value != "" {
+			values = append(values, entry.Value)
+		}
+	}
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 // jobKeyStillAuthorizes locks the presented job token's key row FOR SHARE and checks that it still

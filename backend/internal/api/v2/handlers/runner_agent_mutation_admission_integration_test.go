@@ -300,8 +300,15 @@ func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOve
 			t.Fatal(err)
 		}
 	}
-	if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "env", Key: "SYNTHETIC_PROVIDER_AUTH", Value: "mutation-only", Sensitive: true}).Error; err != nil {
-		t.Fatal(err)
+	for _, v := range []models.Variable{
+		{Category: "env", Key: "SYNTHETIC_PROVIDER_AUTH", Value: "mutation-only", Sensitive: true},
+		{Category: "terraform", Key: "db_password", Value: "planned-password", Sensitive: true},
+		{Category: "terraform", Key: "db_user", Value: "planned-user"},
+	} {
+		v.WorkspaceID = run.WorkspaceID
+		if err := f.db.Create(&v).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	if rec := runnerDo(t, router, "apply-job", http.MethodGet, base+"/artifacts", nil); rec.Code != http.StatusConflict ||
 		strings.Contains(rec.Body.String(), "mutation-only") {
@@ -531,6 +538,10 @@ func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOve
 	var held models.RunnerMutationAttempt
 	if err := f.db.Take(&held, "id = ?", receipt.HoldID).Error; err != nil {
 		t.Fatalf("admission answered before committing the hold: %v", err)
+	}
+	if !slices.Contains(receipt.SensitiveValues, "mutation-only") || !slices.Contains(receipt.SensitiveValues, "planned-password") ||
+		slices.Contains(receipt.SensitiveValues, "configured") || slices.Contains(receipt.SensitiveValues, "planned-user") {
+		t.Fatal("the receipt does not name exactly its secret inputs as sensitive")
 	}
 	if receipt.EnvironmentVars["SYNTHETIC_PROVIDER_AUTH"] != "mutation-only" {
 		t.Fatal("the committed admission did not provide the original worker's execution environment")
