@@ -22,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -34,6 +35,7 @@ import (
 const imageCollectionsKey = "ansible-image-collections"
 
 type projectRoutesFixture struct {
+	handler         *ProjectHandlerV2
 	router          *gin.Engine
 	db              *gorm.DB
 	org             *models.Organization
@@ -90,6 +92,8 @@ func newProjectRoutesFixture(t *testing.T) *projectRoutesFixture {
 	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(db), repository.NewTeamRepository(db), repository.NewProjectRepository(db)
 	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, nil, repository.NewTagBindingRepository(db),
 		auth.NewService(repository.NewUserRepository(db)), nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	h.SetLevelRefs(levelrefs.New(db))
+	f.handler = h
 	gin.SetMode(gin.TestMode)
 	f.router = gin.New()
 	f.router.Use(func(c *gin.Context) {
@@ -103,6 +107,7 @@ func newProjectRoutesFixture(t *testing.T) *projectRoutesFixture {
 	f.router.PATCH("/organizations/:name/projects/:project_name", h.Update)
 	f.router.GET("/projects/:id", h.GetByID)
 	f.router.PATCH("/projects/:id", h.UpdateByID)
+	f.router.DELETE("/projects/:id", h.DeleteByID)
 	return f
 }
 

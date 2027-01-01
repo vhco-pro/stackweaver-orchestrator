@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -114,16 +115,35 @@ func TestGenericGitPollAdmissionLeavesRoomForAnotherOrganization(t *testing.T) {
 		return g.polls.ReconcileAndClaim(ctx, 5, lease, busy)
 	}
 	arrived := make(chan struct{}, 5)
+	stallsReady := make(chan struct{})
+	markStallsReady := sync.OnceFunc(func() { close(stallsReady) })
+	stallEnded := make(chan struct{})
+	markStallEnded := sync.OnceFunc(func() { close(stallEnded) })
 	release := make(chan struct{})
 	releasePolls := sync.OnceFunc(func() { close(release) })
 	stalledServer.Before(func(w http.ResponseWriter, r *http.Request) bool {
 		arrived <- struct{}{}
+		if len(arrived) >= 4 {
+			markStallsReady()
+		}
 		select {
 		case <-release:
 			w.WriteHeader(http.StatusBadGateway)
 		case <-r.Context().Done():
+			markStallEnded()
 		}
 		return true
+	})
+	fastServer.Before(func(_ http.ResponseWriter, r *http.Request) bool {
+		// Hold the response until all four stalled requests are in flight.
+		select {
+		case <-stallsReady:
+			return false
+		case <-release:
+			return true
+		case <-r.Context().Done():
+			return true
+		}
 	})
 	defer func() {
 		releasePolls()
@@ -133,21 +153,36 @@ func TestGenericGitPollAdmissionLeavesRoomForAnotherOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	timeout := time.NewTimer(5 * time.Second)
-	defer timeout.Stop()
-	for range 4 {
+	// Observe the worker leaving the busy set before checking its result.
+	check := time.NewTicker(10 * time.Millisecond)
+	defer check.Stop()
+	for {
+		busy := g.busyConnections()
+		fastBusy := slices.Contains(busy, fast.conn.ID)
+		stalled := len(busy)
+		if fastBusy {
+			stalled--
+		}
+		if stalled != 4 {
+			t.Fatalf("the stalled organization has %d busy connections, want 4", stalled)
+		}
+		if !fastBusy {
+			break
+		}
 		select {
-		case <-arrived:
-		case <-timeout.C:
-			t.Fatal("four stalled polls did not reach the server")
+		case <-stallEnded:
+			t.Fatal("a stalled request ended before the second organization's poll finished")
+		case <-check.C:
 		}
 	}
-	for fast.checkpoint(t, "main").Commit != head {
-		select {
-		case <-timeout.C:
-			t.Fatal("the second organization's poll did not finish while the first was stalled")
-		case <-time.After(10 * time.Millisecond):
-		}
+	if got := len(arrived); got != 4 {
+		t.Fatalf("%d stalled requests reached the server, want 4", got)
+	}
+	for range 4 {
+		<-arrived
+	}
+	if got := fast.checkpoint(t, "main").Commit; got != head {
+		t.Fatalf("the second organization's checkpoint = %q, want %q", got, head)
 	}
 
 	// The fifth target stays due, even when the poller looks for more work on the next tick.
@@ -167,6 +202,11 @@ func TestGenericGitPollAdmissionLeavesRoomForAnotherOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDue()
+	select {
+	case <-stallEnded:
+		t.Fatal("a stalled request ended before the test released it")
+	default:
+	}
 	releasePolls()
 	g.polling.Wait()
 	if err := g.Tick(ctx); err != nil {

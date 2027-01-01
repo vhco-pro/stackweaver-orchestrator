@@ -37,12 +37,14 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
-func (f *agentPrepFixture) cacheRouter(store *snapshotStore) (*gin.Engine, *apikey.Service) {
-	r, svc, _ := f.cacheRouterWithHandler(store)
+func (f *agentPrepFixture) cacheRouter(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service) {
+	t.Helper()
+	r, svc, _ := f.cacheRouterWithHandler(t, store)
 	return r, svc
 }
 
-func (f *agentPrepFixture) cacheRouterWithHandler(store *snapshotStore) (*gin.Engine, *apikey.Service, *RunnerAgentHandler) {
+func (f *agentPrepFixture) cacheRouterWithHandler(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service, *RunnerAgentHandler) {
+	t.Helper()
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	h := &RunnerAgentHandler{
 		db:             f.db,
@@ -52,6 +54,7 @@ func (f *agentPrepFixture) cacheRouterWithHandler(store *snapshotStore) (*gin.En
 		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
 		playbookRepo:   repository.NewAnsiblePlaybookRepository(f.db),
 		storageClient:  store,
+		cryptoService:  artifactTestKeyring(t),
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
@@ -156,7 +159,7 @@ func cachePath(kind, sum string, q url.Values) string {
 func TestCache_JobTokenReadsOnlyItsOrganization(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	run := f.seedRun(t, f.runnerA1)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
@@ -195,7 +198,7 @@ func TestCache_JobTokenReadsOnlyItsOrganization(t *testing.T) {
 func TestCache_NoJobTokenWrites(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, svc := f.cacheRouter(store)
+	r, svc := f.cacheRouter(t, store)
 	f.cleanupCacheRows(t, f.orgA)
 	run := f.seedRun(t, f.runnerA1)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
@@ -218,7 +221,7 @@ func TestCache_NoJobTokenWrites(t *testing.T) {
 func TestCache_PutRehashesTheBody(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, _ := f.cacheRouter(store)
+	r, _ := f.cacheRouter(t, store)
 	orgB := *f.runnerB1.OrganizationID
 	f.cleanupCacheRows(t, f.orgA, orgB)
 	body := []byte("terraform-provider-null_3.2.4_linux_amd64.zip contents")
@@ -291,7 +294,7 @@ func TestCache_LauncherReadsOnlyOrganizationsItServes(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
 	store := newSnapshotStore()
-	r, _ := f.cacheRouter(store)
+	r, _ := f.cacheRouter(t, store)
 	orgB := *f.runnerB1.OrganizationID
 	entryA := f.seedCacheEntry(t, store, f.orgA, "collection", []byte("ansible.posix 2.2.2"))
 
@@ -340,7 +343,7 @@ func (f *agentPrepFixture) cacheRows(t *testing.T, org uuid.UUID) int64 {
 func TestCache_UploadNeedsItsPromotion(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, _ := f.cacheRouter(store)
+	r, _ := f.cacheRouter(t, store)
 	f.cleanupCacheRows(t, f.orgA)
 	null := runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, Name: "registry.opentofu.org/hashicorp/null", Version: "3.2.4", Platform: "linux_amd64"}
 	role := runnercontract.CacheEntry{Kind: runnercontract.CacheKindRole, Name: "geerlingguy.pip", Version: "3.0.3"}
@@ -438,7 +441,7 @@ func (r *changeOnRead) Read(p []byte) (int, error) {
 // A promotion that settles, or a launcher that changes pool, while the upload runs stops it (AC-04).
 func TestCache_UploadRechecksAtCommit(t *testing.T) {
 	f := setupAgentPrepFixture(t)
-	r, _ := f.cacheRouter(newSnapshotStore())
+	r, _ := f.cacheRouter(t, newSnapshotStore())
 	f.cleanupCacheRows(t, f.orgA)
 	null := runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, Name: "registry.opentofu.org/hashicorp/null", Version: "3.2.4", Platform: "linux_amd64"}
 	body := []byte("null 3.2.4")
@@ -502,7 +505,7 @@ func (s *sweptStore) PutStream(ctx context.Context, key string, r io.Reader, siz
 func TestCache_UploadWhoseObjectWasRemovedIsRepeated(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := &sweptStore{snapshotStore: newSnapshotStore(), sweep: true}
-	r, _, h := f.cacheRouterWithHandler(store.snapshotStore)
+	r, _, h := f.cacheRouterWithHandler(t, store.snapshotStore)
 	h.storageClient = store
 	f.cleanupCacheRows(t, f.orgA)
 	tofu := runnercontract.CacheEntry{Kind: runnercontract.CacheKindTofu, Name: "tofu", Version: "1.10.0"}
@@ -531,7 +534,7 @@ func TestCache_RepeatedUploadIsHarmless(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
 	store := newSnapshotStore()
-	r, _ := f.cacheRouter(store)
+	r, _ := f.cacheRouter(t, store)
 	hostedOrg, _ := hf.hostedOrgRun(t, "promo")
 	f.cleanupCacheRows(t, f.orgA, hostedOrg)
 	hostedPool := f.cachePool(t, hostedOrg)

@@ -23,7 +23,7 @@ func TestAdminTofuVersionsDecidedRunKeepsItsVersion(t *testing.T) {
 	adminRouter := routes(f.db)
 	setEngineCatalogueEnabled(t, f.db, false, "1.9.4")
 	store := newSnapshotStore()
-	runnerRouter, svc := f.cacheRouter(store)
+	runnerRouter, svc := f.cacheRouter(t, store)
 	old := f.seedNamedCacheEntry(t, store, f.orgA, "tofu", "tofu", "1.9.2", "linux_amd64", []byte("tofu 1.9.2"), time.Now())
 	next := f.seedNamedCacheEntry(t, store, f.orgA, "tofu", "tofu", "1.9.4", "linux_amd64", []byte("tofu 1.9.4"), time.Now())
 	run := f.seedClaimedPlan(t)

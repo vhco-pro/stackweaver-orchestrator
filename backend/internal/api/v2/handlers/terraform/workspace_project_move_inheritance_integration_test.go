@@ -185,7 +185,7 @@ func TestWorkspaceProjectMoveInheritance(t *testing.T) {
 	runHandler := terraform.NewRunHandlerV2(runs, workspaces, orgs, authService, nil, versions, connections, nil, nil,
 		repository.NewRunPhaseStateRepository(db), permissions, nil, nil, nil, repository.NewTaskStageRepository(db), nil, resolver)
 	runnerHandler := handlers.NewRunnerAgentHandlerWithRepos(launchers, repository.NewRunnerJobExecutionRepository(db), pools, keys,
-		repository.NewAnsibleJobRepository(db), nil, nil, nil, nil, nil, nil, nil, variableService, store, db)
+		repository.NewAnsibleJobRepository(db), nil, nil, nil, nil, nil, nil, keyring, variableService, store, db)
 	runnerHandler.SetAllowedRegistries([]string{"registry.example.test"})
 	runnerHandler.SetOIDCServices(nil, repository.NewAWSOIDCConfigurationRepository(db), nil, nil, oidc.NewTokenService(key, "https://stackweaver.example.test"))
 	gin.SetMode(gin.TestMode)
