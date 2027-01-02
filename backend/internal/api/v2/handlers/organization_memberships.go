@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -242,6 +243,10 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Email is required")
 		return
 	}
+	if !isFullEmail(email) {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Enter a valid email address")
+		return
+	}
 
 	// Refuse an email that already belongs to a member of this organization, matched
 	// case-insensitively, before resolving or creating any user. One bounded lookup, not a scan of
@@ -405,7 +410,7 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 	jsonapi.WriteDoc(c, http.StatusOK, response)
 }
 
-// Update updates an organization membership role by ID
+// Update returns the current membership. Teams govern permissions, so the deprecated role is ignored.
 // PATCH /api/v2/organization-memberships/:id
 func (h *OrganizationMembershipHandlerV2) Update(c *gin.Context) {
 	memberID, err := uuid.Parse(c.Param("id"))
@@ -467,51 +472,56 @@ func (h *OrganizationMembershipHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Check if user has permission to manage organization memberships (must be in "owners" team)
-	hasPermission, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !hasPermission {
+	// Read permissions, the membership, visibility and assignments from one snapshot. The request's
+	// memo can already contain permission rows from before the transaction.
+	var membershipData *OrgMembershipResource
+	ctx, release := rbac.WithLookupMemo(c.Request.Context())
+	defer release()
+	var hasPermission bool
+	err = h.teamRepo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		authz := h.rbacService.On(tx)
+		var err error
+		hasPermission, err = authz.CheckOrgManageMembership(ctx, user.ID, org.ID)
+		if err != nil || !hasPermission {
+			return err
+		}
+		membershipToUpdate, err = repository.NewOrganizationRepository(tx).GetMemberByID(memberID)
+		if err != nil {
+			return fmt.Errorf("reading the membership: %w", err)
+		}
+		membershipData = formatOrganizationMembershipResponse(membershipToUpdate, org.Name)
+		seesAllTeams, visibleTeams, err := authz.VisibleTeamIDs(ctx, user.ID, org.ID)
+		if err != nil {
+			return fmt.Errorf("resolving team visibility: %w", err)
+		}
+		teams, err := repository.NewTeamRepository(tx).GetTeamsByUserID(membershipToUpdate.UserID, org.ID)
+		if err != nil {
+			return fmt.Errorf("loading membership teams: %w", err)
+		}
+		for _, team := range teams {
+			if seesAllTeams || visibleTeams[team.ID] {
+				membershipData.Relationships.Teams.Data = append(membershipData.Relationships.Teams.Data, jsonapi.ResourceID{ID: team.ID.String(), Type: "teams"})
+			}
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization membership not found")
+		return
+	}
+	if err != nil {
+		logger.Warn("reading membership teams", "error", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not load membership teams")
+		return
+	}
+	if !hasPermission {
 		apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, "Only members of the 'owners' team can manage organization memberships", "Organization membership not found")
 		return
 	}
 
-	// Roles are deprecated - organization membership updates are no-ops
-	// Permissions are now managed via team memberships instead
-	// For TFE compatibility, we accept the request but don't update roles
-	// If role is provided in request, we ignore it (roles are deprecated)
-	if req.Data.Attributes.Role != "" {
-		// Log deprecation warning (roles are ignored)
-		// In production, you might want to log this to monitoring system
-		_ = req.Data.Attributes.Role // Explicitly ignore role field
-	}
-
-	// No role update needed - roles are deprecated
-	// Just return the existing membership (membership is unchanged, permissions come from teams)
-	// Get organization name for response formatting
-	org, err = h.orgRepo.GetByID(membershipToUpdate.OrganizationID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve organization")
-		return
-	}
-
-	// Reload membership with user data for response
-	updatedMember, err := h.orgRepo.GetMemberByID(memberID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve organization membership")
-		return
-	}
-
-	// Format response - always include user data in included array (JSON:API pattern)
-	membershipData := formatOrganizationMembershipResponse(updatedMember, org.Name)
-	included := make([]any, 0)
-
-	if updatedMember.User.ID != uuid.Nil {
-		userData := formatOrganizationMembershipUserResponse(&updatedMember.User)
-		included = append(included, userData)
-	}
-
 	response := jsonapi.Document{Data: membershipData}
-	if len(included) > 0 {
-		response.Included = included
+	if membershipToUpdate.User.ID != uuid.Nil {
+		response.Included = []any{formatOrganizationMembershipUserResponse(&membershipToUpdate.User)}
 	}
 
 	jsonapi.WriteDoc(c, http.StatusOK, response)

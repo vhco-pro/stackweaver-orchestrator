@@ -759,8 +759,7 @@ func init() {
 		writeCase{
 			// Called by the task service, not by a user: it authenticates with the access token
 			// the server put in the webhook it sent, which is minted here the way the
-			// orchestrator mints it. The outcomes travel in `included`, the only place this
-			// handler reads them from; TFE documents them under data.relationships.outcomes.
+			// orchestrator mints it. The handler test also covers legacy `included` callbacks.
 			route: "PATCH /api/v2/task-results/:id/callback",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				resultID, runID := workspaceSeededTaskResult(t, w, "running", "running")
@@ -769,7 +768,7 @@ func init() {
 					"message": "No drift detected in 14 resources.",
 					"url":     "https://tasks.example.com/drift/results/1042",
 				})
-				doc["included"] = []any{map[string]any{
+				outcomes := []any{map[string]any{
 					"type": "task-result-outcomes",
 					"attributes": map[string]any{
 						"outcome-id":  "DRIFT-001",
@@ -782,6 +781,9 @@ func init() {
 						},
 					},
 				}}
+				doc["data"].(map[string]any)["relationships"] = map[string]any{
+					"outcomes": map[string]any{"data": outcomes},
+				}
 				req := w.jsonRequest(t, http.MethodPatch, "/api/v2/task-results/"+resultID+"/callback", doc)
 				req.Header.Set("Authorization", "Bearer "+workspaceTaskToken(t, w, resultID, runID))
 				return req
@@ -854,4 +856,23 @@ func init() {
 			},
 		},
 	)
+}
+
+// A callback with an incomplete finding (#931): refused before the verdict or the findings are written.
+func init() {
+	registerErrorCases(errorCase{
+		route: "PATCH /api/v2/task-results/:id/callback", name: "incomplete-outcome",
+		summary: "A finding needs an outcome ID and a description. The stored verdict and findings stay.",
+		status:  http.StatusUnprocessableEntity,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			resultID, runID := workspaceSeededTaskResult(t, w, "running", "running")
+			doc := document("task-results", map[string]any{"status": "passed"})
+			doc["data"].(map[string]any)["relationships"] = map[string]any{"outcomes": map[string]any{"data": []any{
+				map[string]any{"type": "task-result-outcomes", "attributes": map[string]any{"outcome-id": "DRIFT-001"}},
+			}}}
+			req := w.jsonRequest(t, http.MethodPatch, "/api/v2/task-results/"+resultID+"/callback", doc)
+			req.Header.Set("Authorization", "Bearer "+workspaceTaskToken(t, w, resultID, runID))
+			return req
+		},
+	})
 }

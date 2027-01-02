@@ -377,6 +377,7 @@ func (h *WorkflowHandler) authorizeGraph(c *gin.Context, userID uuid.UUID, workf
 	engine := h.engine.RememberTemplates()
 	templates := map[uuid.UUID]*models.AnsibleJobTemplate{}
 	known := map[graphReferents]bool{}
+	usable := map[uuid.UUID]bool{} // inventories the caller may name
 	// A template the caller may launch stays launchable whatever the variables, as long as they are of the
 	// same kind: whether CheckLaunchVariables refuses them is all that authorizeNodeTemplate looks at.
 	launchable := map[graphLaunch]bool{}
@@ -392,7 +393,9 @@ func (h *WorkflowHandler) authorizeGraph(c *gin.Context, userID uuid.UUID, workf
 		if p.NamesOther() {
 			names := referentsOf(&node)
 			if !known[names] {
-				if err := engine.CheckNodeReferents(ctx, workflow.OrganizationID, &node); err != nil {
+				others := node // the inventory is checked last, in mayNameInventory
+				others.InventoryID = nil
+				if err := engine.CheckNodeReferents(ctx, workflow.OrganizationID, &others); err != nil {
 					graphReferentRefused(c, err, at(""))
 					return nil, false
 				}
@@ -405,7 +408,27 @@ func (h *WorkflowHandler) authorizeGraph(c *gin.Context, userID uuid.UUID, workf
 			}
 			known[names] = true
 		}
+		mayNameInventory := func() bool {
+			if !p.NamesOther() || node.InventoryID == nil {
+				return true
+			}
+			if !usable[*node.InventoryID] && !namedInventoryAccepted(c, h.workflowRepo.DB(), h.rbacService, userID, workflow.OrganizationID, workflow.ProjectID, *node.InventoryID, at("/relationships/inventory")) {
+				return false
+			}
+			usable[*node.InventoryID] = true
+			if node.InventorySourceID == nil {
+				return true
+			}
+			if err := engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, &node); err != nil { // the source is one of the inventory
+				graphReferentRefused(c, err, at(""))
+				return false
+			}
+			return true
+		}
 		if node.JobTemplateID == nil || node.NodeType != models.WorkflowNodeTypeJobTemplate {
+			if !mayNameInventory() {
+				return nil, false
+			}
 			continue
 		}
 		template := templates[*node.JobTemplateID]
@@ -436,6 +459,9 @@ func (h *WorkflowHandler) authorizeGraph(c *gin.Context, userID uuid.UUID, workf
 				return nil, false
 			}
 			launchable[launch] = true
+		}
+		if !mayNameInventory() {
+			return nil, false
 		}
 		held[i] = &node
 	}

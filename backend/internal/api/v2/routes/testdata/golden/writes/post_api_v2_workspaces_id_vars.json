@@ -35,7 +35,8 @@
                   "type": "boolean"
                 },
                 "key": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. An empty key returns 422."
                 },
                 "sensitive": {
                   "type": "boolean"
@@ -43,10 +44,7 @@
                 "value": {
                   "type": "string"
                 }
-              },
-              "required": [
-                "key"
-              ]
+              }
             },
             "type": {
               "type": "string"

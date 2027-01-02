@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,7 +41,53 @@ import (
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"github.com/stretchr/testify/require"
 )
+
+func TestRegistryModuleCreate_AttributeLengths(t *testing.T) {
+	db := setupTestDB(t)
+	require.NoError(t, testschema.Ensure(db))
+	org := setupTestOrg(t, db)
+	owner := createRegistryTestUser(t, db)
+	registryTestInsert(t, db, &models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: owner.ID})
+	makeUserOrgOwner(t, db, org, owner)
+
+	modules := repository.NewModuleRepository(db)
+	versions := repository.NewModuleVersionRepository(db)
+	orgs := repository.NewOrganizationRepository(db)
+	h := NewRegistryPublishingHandler(modules, versions, orgs, nil,
+		auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db), nil,
+		registry.NewModulePublisher(modules, versions, orgs, nil, storagetest.NewMemory()))
+	router := storedAsSentRouter()
+	router.POST("/api/v2/organizations/:name/registry/modules", h.CreateModule)
+	path := "/api/v2/organizations/" + org.Name + "/registry/modules"
+
+	for _, field := range []struct {
+		name  string
+		limit int
+	}{
+		{"provider", 50},
+		{"name", 255},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			attrs := map[string]string{"name": "manual-module", "provider": "aws"}
+			attrs[field.name] = strings.Repeat("a", field.limit+1)
+			body := func() string {
+				raw, err := json.Marshal(map[string]any{"data": map[string]any{"type": "registry-modules", "attributes": attrs}})
+				require.NoError(t, err)
+				return string(raw)
+			}
+			code, reply := storedAsSentCall(t, router, http.MethodPost, path, owner.ID, body())
+			require.Equal(t, http.StatusUnprocessableEntity, code, "%s", reply)
+			require.Contains(t, string(reply), "/data/attributes/"+field.name)
+			require.Contains(t, string(reply), fmt.Sprintf("%s must be at most %d characters", field.name, field.limit))
+
+			attrs[field.name] = strings.Repeat("a", field.limit)
+			code, reply = storedAsSentCall(t, router, http.MethodPost, path, owner.ID, body())
+			require.Equal(t, http.StatusCreated, code, "%s", reply)
+		})
+	}
+}
 
 func TestRegistryModuleCreate_AutoPublishTagsIsStoredAsSent(t *testing.T) {
 	db := setupTestDB(t)
@@ -223,20 +270,30 @@ func TestRegistryModuleCreate_AutoPublishQueuesACaptureOfTheLatestTag(t *testing
 	router := storedAsSentRouter()
 	router.POST("/api/v2/organizations/:name/registry/modules", h.CreateModule)
 
-	name := "autotag-" + uuid.NewString()[:8]
-	raw, _ := json.Marshal(map[string]any{"data": map[string]any{"type": "registry-modules", "attributes": map[string]any{
-		"name": name, "provider": "aws", "vcs_connection_id": vcsConn.ID.String(), "vcs_repository": "acme/" + name, "auto_publish_tags": true,
-	}}})
-	code, body := storedAsSentCall(t, router, http.MethodPost, "/api/v2/organizations/"+org.Name+"/registry/modules", owner.ID, string(raw))
-	if code != http.StatusCreated {
-		t.Fatalf("create = %d, want 201 (%s)", code, body)
+	created := func(autoPublish bool) (models.Module, []models.WorkItem) {
+		t.Helper()
+		name := "autotag-" + uuid.NewString()[:8]
+		raw, _ := json.Marshal(map[string]any{"data": map[string]any{"type": "registry-modules", "attributes": map[string]any{
+			"name": name, "provider": "aws", "vcs_connection_id": vcsConn.ID.String(), "vcs_repository": "acme/" + name, "auto_publish_tags": autoPublish,
+		}}})
+		code, body := storedAsSentCall(t, router, http.MethodPost, "/api/v2/organizations/"+org.Name+"/registry/modules", owner.ID, string(raw))
+		if code != http.StatusCreated {
+			t.Fatalf("create = %d, want 201 (%s)", code, body)
+		}
+		var module models.Module
+		if err := db.First(&module, "organization_id = ? AND name = ?", org.ID, name).Error; err != nil {
+			t.Fatal(err)
+		}
+		var items []models.WorkItem
+		if err := db.Where("module_id = ? AND kind = ?", module.ID, models.WorkItemModuleTagSnapshot).Find(&items).Error; err != nil {
+			t.Fatal(err)
+		}
+		return module, items
 	}
-	var module models.Module
-	if err := db.First(&module, "organization_id = ? AND name = ?", org.ID, name).Error; err != nil {
-		t.Fatal(err)
+	if _, items := created(false); len(items) != 0 {
+		t.Errorf("a module that does not publish from tags queued %+v", items)
 	}
-	var items []models.WorkItem
-	db.Where("module_id = ? AND kind = ?", module.ID, models.WorkItemModuleTagSnapshot).Find(&items)
+	module, items := created(true)
 	if len(items) != 1 || items[0].RequestedRef != "v0.4.0" || items[0].AgentPoolID == nil || *items[0].AgentPoolID != hosted.ID {
 		t.Fatalf("captures after creating the module = %+v, want one of v0.4.0 on the hosted pool", items)
 	}

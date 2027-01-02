@@ -64,54 +64,22 @@ func TestWorkspacePathPreservesCharacters(t *testing.T) {
 	}
 }
 
-func TestAnsiblePathRules(t *testing.T) {
-	for _, test := range []struct {
-		path, changed string
-		want          bool
-	}{
-		{"inventory.yml", "notinventory.yml", false},
-		{"inventory.yml", "dir/inventory.yml", false},
-		{"./inventory.yml", "/inventory.yml", true},
-		{"/inventory.yml", "./inventory.yml", true},
-		{"inventory/", "inventory/hosts.yml", true},
-		{"inventory/", "inventory-other/hosts.yml", false},
-		{"inventory.yml", "inventory.yml ", false},
-	} {
-		inventory := &models.AnsibleInventory{InventoryPath: test.path}
-		if got := InventoryAffected(inventory, Files{Complete: true, Paths: []string{test.changed}}); got != test.want {
-			t.Errorf("inventory %q matches %q = %t, want %t", test.path, test.changed, got, test.want)
-		}
-	}
-	for _, path := range []string{"playbooks/site.yml", "/playbooks/site.yml", "//playbooks/site.yml", "playbooks/./site.yml", "dir/../playbooks/site.yml"} {
-		t.Run(path, func(t *testing.T) {
-			playbook := &models.AnsiblePlaybook{PlaybookPath: path}
-			if !PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks/vars.yml"}}) ||
-				PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks-other/site.yml"}}) {
-				t.Error("the playbook rule did not match exactly its directory")
-			}
-		})
-	}
-}
-
 func TestNeedsFileList(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		resource any
-		want     bool
+		name      string
+		workspace *models.Workspace
+		want      bool
 	}{
 		{"disabled", &models.Workspace{WorkingDirectory: "infra"}, false},
 		{"root", &models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "/"}, false},
+		{"dot", &models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "."}, false},
 		{"patterns", &models.Workspace{FileTriggersEnabled: true, TriggerPatterns: `["*.tf"]`}, true},
 		{"directory", &models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "infra"}, true},
 		{"prefix", &models.Workspace{FileTriggersEnabled: true, TriggerPrefixes: `["infra"]`}, true},
 		{"root prefix", &models.Workspace{FileTriggersEnabled: true, TriggerPrefixes: `["infra", "/"]`}, false},
-		{"no inventory file", &models.AnsibleInventory{}, false},
-		{"inventory file", &models.AnsibleInventory{InventoryPath: "hosts.yml"}, true},
-		{"root playbook", &models.AnsiblePlaybook{PlaybookPath: "site.yml"}, false},
-		{"directory playbook", &models.AnsiblePlaybook{PlaybookPath: "ansible/site.yml"}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := NeedsFileList(test.resource); got != test.want {
+			if got := NeedsFileList(test.workspace); got != test.want {
 				t.Errorf("NeedsFileList = %t, want %t", got, test.want)
 			}
 		})

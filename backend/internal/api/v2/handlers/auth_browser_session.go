@@ -186,6 +186,8 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "could not complete sign-in")
 		return
 	}
+	// Before the answer: the pages that follow then see the organizations of the user's teams.
+	p.applyKeptGroups(c, claims, user.ID)
 	// Signing in again, as the same person or another, replaces the browser's session rather than
 	// keeping the old one alongside it.
 	p.config.BrowserSessions.Supersede(ctx, previous, session.ZitadelSID)

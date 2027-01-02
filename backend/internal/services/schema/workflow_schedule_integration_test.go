@@ -5,6 +5,8 @@
 package schema
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -81,5 +83,27 @@ func TestWorkflowScheduleColumnsMigrate(t *testing.T) {
 	}
 	if got := scalar[int](t, db, `SELECT version FROM schema_version`); got != baseVersion {
 		t.Errorf("the recorded schema version is %d, want %d", got, baseVersion)
+	}
+}
+
+// TestTemplateSchedulesMigrate_LongName turns a template's embedded cron into a schedule whose name
+// fits its column, so one long template name does not keep every other template from its schedule.
+func TestTemplateSchedulesMigrate_LongName(t *testing.T) {
+	db := throwaway(t)
+	migrateBaseline(t, db)
+	w := seedWorld(t, db)
+	long := strings.Repeat("é", 255)
+	for _, name := range []string{"nightly", long} {
+		mustExec(t, db, `INSERT INTO ansible_job_templates (id, project_id, inventory_id, playbook_id, name, schedule_enabled, schedule_cron) VALUES (?, ?, ?, ?, ?, true, '0 2 * * *')`, uuid.New(), w.project, w.inventory, w.playbook, name)
+	}
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := db.Raw(`SELECT name FROM ansible_schedules ORDER BY length(name)`).Scan(&names).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Migrated: nightly", "Migrated: " + strings.Repeat("é", 245)}; !slices.Equal(names, want) {
+		t.Errorf("the schedules are %q, want %q", names, want)
 	}
 }

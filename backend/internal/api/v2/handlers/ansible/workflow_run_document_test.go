@@ -33,8 +33,8 @@ func wantMembers(t *testing.T, where string, r rawResource, want map[string]stri
 	}
 }
 
-func permissions(cancel, relaunch bool) string {
-	return fmt.Sprintf(`{"can-cancel":%t,"can-relaunch":%t}`, cancel, relaunch)
+func permissions(cancel, relaunch, approve bool) string {
+	return fmt.Sprintf(`{"can-cancel":%t,"can-relaunch":%t,"can-approve":%t}`, cancel, relaunch, approve)
 }
 
 // AC-13: a run says what it was launched with, by whom, whether a cancel was requested and what the
@@ -102,7 +102,7 @@ func TestWorkflowRunDocument_Read(t *testing.T) {
 				wantMembers(t, where, run, map[string]string{
 					"status": `"` + tc.status + `"`, "limit": `"web"`, "launched-by": `"The Launcher"`,
 					"extra-vars": `{"a":1,"b":2}`, "launch-extra-vars": `{"b":2}`,
-					"cancel-requested-at": canceledAt, "canceled-by": canceledBy, "permissions": permissions(tc.cancel, tc.relaunch),
+					"cancel-requested-at": canceledAt, "canceled-by": canceledBy, "permissions": permissions(tc.cancel, tc.relaunch, tc.cancel && tc.status == models.WorkflowRunRunning),
 				})
 				if got := related(t, run, "inventory"); got != f.inventory {
 					t.Errorf("%s: the inventory is %q, want %s", where, got, f.inventory)
@@ -111,7 +111,7 @@ func TestWorkflowRunDocument_Read(t *testing.T) {
 					t.Errorf("%s: the origin is %q, want %s", where, got, origin)
 				}
 				wantMembers(t, where+" by a reader", get(reader, full.ID), map[string]string{
-					"extra-vars": `{"a":1,"b":2}`, "launch-extra-vars": `{"b":2}`, "permissions": permissions(false, false),
+					"extra-vars": `{"a":1,"b":2}`, "launch-extra-vars": `{"b":2}`, "permissions": permissions(false, false, false),
 				})
 				run = get(f.admin, bare.ID)
 				wantMembers(t, where+" of a run that has none of it", run, map[string]string{
@@ -151,9 +151,9 @@ func TestWorkflowRunDocument_Actions(t *testing.T) {
 				wantMembers(t, path, doc.Data, map[string]string{"extra-vars": tc.vars, "launch-extra-vars": tc.launchVars, "permissions": want})
 				return "/ansible/workflow-jobs/" + doc.Data.ID + "/actions/"
 			}
-			run := act("/ansible/workflows/"+workflow+"/launch", launch, http.StatusCreated, permissions(true, false))
-			act(run+"cancel", "", http.StatusOK, permissions(false, true))
-			again := act(run+"relaunch", "", http.StatusCreated, permissions(true, false))
+			run := act("/ansible/workflows/"+workflow+"/launch", launch, http.StatusCreated, permissions(true, false, true))
+			act(run+"cancel", "", http.StatusOK, permissions(false, true, false))
+			again := act(run+"relaunch", "", http.StatusCreated, permissions(true, false, true))
 			f.call(t, tc.user, http.MethodPost, again+"cancel", "", http.StatusOK)
 		})
 	}
@@ -175,5 +175,49 @@ func TestWorkflowNode_NestedWorkflowsAreRefused(t *testing.T) {
 	f.must(t, f.db.Where("workflow_id = ?", workflow).Find(&nodes).Error)
 	if len(nodes) != 1 || nodes[0].NodeType != models.WorkflowNodeTypeApproval || nodes[0].Limit != "web" {
 		t.Errorf("the workflow's nodes are %+v, want the approval alone, with its new limit", nodes)
+	}
+}
+
+// A step says what its approver should check, how far the sync it requested is and where its output is, and
+// links a job that is left when its first was deleted.
+func TestWorkflowRunDocument_Steps(t *testing.T) {
+	f := setupRunControl(t)
+	workflow := f.newWorkflow(t)
+	f.create(t, "/ansible/workflows/"+workflow+"/nodes", "ansible-workflow-nodes",
+		map[string]any{"node-type": "approval", "identifier": "gate", "approval-message": "Confirm the rollback is ready."}, nil)
+	f.templateNode(t, workflow, "play", "")
+	run := f.launch(t, workflow)
+	left := f.jobsOf(t, run)[0].ID
+	f.must(t, f.db.Model(&models.AnsibleWorkflowNodeJob{}).Where("workflow_job_id = ? AND identifier = ?", run, "play").
+		Updates(map[string]any{"ansible_job_id": nil, "launched_job_ids": datatypes.NewJSONSlice([]uuid.UUID{uuid.New(), left})}).Error)
+
+	inventory := uuid.MustParse(f.inventory)
+	item := &models.WorkItem{Kind: models.WorkItemDynamicSourceSync, OrganizationID: f.orgID, InventoryID: &inventory, Status: models.WorkItemStatusPending}
+	f.must(t, f.db.Create(item).Error)
+	t.Cleanup(func() { f.db.Delete(&models.WorkItem{}, "id = ?", item.ID) })
+	gone := "wi-" + uuid.NewString()
+	for identifier, id := range map[string]*string{"sync": &item.ID, "forgotten": &gone} {
+		f.must(t, f.db.Create(&models.AnsibleWorkflowNodeJob{
+			ID: uuid.New(), WorkflowJobID: uuid.MustParse(run), NodeType: models.WorkflowNodeTypeInventorySync, Identifier: identifier,
+			Status: models.WorkflowNodeJobRunning, WorkItemID: id,
+		}).Error)
+	}
+
+	_, steps := f.readRun(t, f.admin, run)
+	wantMembers(t, "the approval", steps["gate"], map[string]string{"approval-message": `"Confirm the rollback is ready."`, "sync-status": "null"})
+	wantMembers(t, "the sync", steps["sync"], map[string]string{"approval-message": `""`, "sync-status": `"pending"`})
+	wantMembers(t, "the sync whose work item is gone", steps["forgotten"], map[string]string{"sync-status": "null"})
+	if got := related(t, steps["sync"], "inventory"); got != f.inventory {
+		t.Errorf("the sync names the inventory %q, want %s", got, f.inventory)
+	}
+	if got := related(t, steps["play"], "job"); got != left.String() {
+		t.Errorf("the step links the job %q, want %s, which is left", got, left)
+	}
+
+	// One who reads the workflow's project alone may not open the sync history, so the step names no inventory.
+	_, steps = f.readRun(t, f.newMember(t, nil, "read"), run)
+	wantMembers(t, "the sync for a project reader", steps["sync"], map[string]string{"sync-status": `"pending"`})
+	if got, ok := steps["sync"].Relationships["inventory"]; ok {
+		t.Errorf("the sync names the inventory %s to a project reader, want none", got)
 	}
 }

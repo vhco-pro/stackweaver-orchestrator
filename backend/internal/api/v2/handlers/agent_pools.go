@@ -859,12 +859,19 @@ func (h *AgentPoolHandlerV2) JITToken(c *gin.Context) {
 			return
 		}
 	}
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "expires-in")
+	if !ok {
+		return
+	}
 	var req JITTokenRequest
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return
 		}
+	}
+	if unknown.Refuse(c) {
+		return
 	}
 	ttl := apikey.DefaultJITTokenTTL
 	if req.Data != nil && req.Data.Attributes != nil && req.Data.Attributes.ExpiresIn != nil {

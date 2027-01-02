@@ -53,6 +53,36 @@ func TestIsWorkspaceAffectedByFiles(t *testing.T) {
 			want:         true,
 		},
 		{
+			name:         "dot working directory is also root",
+			workspace:    models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "."},
+			changedFiles: []string{"main.tf"},
+			want:         true,
+		},
+		{
+			name:         "dot trigger prefix is also root",
+			workspace:    models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "infra", TriggerPrefixes: `["./"]`},
+			changedFiles: []string{"main.tf"},
+			want:         true,
+		},
+		{
+			name:         "working directory written with dots matches a file inside it",
+			workspace:    models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "infra/./prod"},
+			changedFiles: []string{"infra/prod/main.tf"},
+			want:         true,
+		},
+		{
+			name:         "scoped workspace matches a submodule that holds it",
+			workspace:    models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "vendor/infra/network"},
+			changedFiles: []string{"vendor/infra"},
+			want:         true,
+		},
+		{
+			name:         "scoped workspace ignores a file whose name starts its directory",
+			workspace:    models.Workspace{FileTriggersEnabled: true, WorkingDirectory: "vendor/infra/network"},
+			changedFiles: []string{"vendor/inf"},
+			want:         false,
+		},
+		{
 			name:         "root workspace with no changed files does not match",
 			workspace:    models.Workspace{FileTriggersEnabled: true},
 			changedFiles: []string{},

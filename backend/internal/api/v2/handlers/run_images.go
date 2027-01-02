@@ -414,6 +414,21 @@ func (h *RunImageHandler) Delete(c *gin.Context) {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&org, "id = ?", r.OrganizationID).Error; err != nil {
 			return fmt.Errorf("locking the run image organization: %w", err)
 		}
+		// Lock the rows the clears below update in the order a project removal takes them, the projects
+		// and then their workspaces, each by id, so a removal and a deletion wait for each other instead
+		// of deadlocking.
+		selecting := tx.Unscoped().Model(&models.Workspace{}).Where("preparation_run_image_id = ? OR run_image_id = ?", r.ID, r.ID)
+		var projectIDs []uuid.UUID
+		if err := tx.Unscoped().Model(&models.Project{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tofu_run_image_id = ? OR ansible_run_image_id = ? OR id IN (?)", r.ID, r.ID, selecting.Session(&gorm.Session{}).Select("project_id")).
+			Order("id").Pluck("id", &projectIDs).Error; err != nil {
+			return fmt.Errorf("locking the projects that select the run image: %w", err)
+		}
+		var workspaceIDs []string
+		if err := selecting.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Order("id").Pluck("id", &workspaceIDs).Error; err != nil {
+			return fmt.Errorf("locking the workspaces that select the run image: %w", err)
+		}
 
 		preparations := tx.Unscoped().Model(&models.Workspace{}).Where("preparation_run_image_id = ?", r.ID)
 		var users []preparationImageUser

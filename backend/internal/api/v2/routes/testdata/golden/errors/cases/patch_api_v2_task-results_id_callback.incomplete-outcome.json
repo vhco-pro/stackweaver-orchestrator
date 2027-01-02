@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/task-results/:id/callback",
+  "case": "incomplete-outcome",
+  "summary": "A finding needs an outcome ID and a description. The stored verdict and findings stay.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "outcome description must be nonempty",
+        "status": "422",
+        "title": "Invalid Attribute"
+      }
+    ]
+  }
+}

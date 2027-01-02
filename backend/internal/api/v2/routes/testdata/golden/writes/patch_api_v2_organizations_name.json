@@ -200,6 +200,7 @@
         "default-execution-mode": "agent",
         "default-terraform-version": "",
         "deletion-retention-days": 30,
+        "description": "Updated by the golden write harness",
         "email": "platform-team@example.com",
         "enforce-hyok": false,
         "external-id": "\u003cuuid\u003e",

@@ -6,6 +6,7 @@
     "data": {
       "attributes": {
         "allow-member-token-management": true,
+        "description": "Ships services onto the platform. Read access to shared infrastructure.",
         "name": "application-developers",
         "organization-access": {
           "access-secret-teams": false,

@@ -5116,6 +5116,9 @@
                     "permissions": {
                       "type": "object",
                       "properties": {
+                        "can-approve": {
+                          "type": "boolean"
+                        },
                         "can-cancel": {
                           "type": "boolean"
                         },
@@ -5318,6 +5321,9 @@
                   "permissions": {
                     "type": "object",
                     "properties": {
+                      "can-approve": {
+                        "type": "boolean"
+                      },
                       "can-cancel": {
                         "type": "boolean"
                       },
@@ -5431,6 +5437,9 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "approval-message": {
+                      "type": "string"
+                    },
                     "denied": {
                       "type": "boolean"
                     },
@@ -5469,9 +5478,13 @@
                     "status-reason": {
                       "type": "string"
                     },
+                    "sync-status": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "withheld-artifact-names": {
                       "type": "array",
-                      "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
+                      "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB, on an approval or an inventory sync too, which then passes none of them on). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -5493,6 +5506,23 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "inventory": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "job-template": {
                       "type": "object",
                       "properties": {
@@ -6806,6 +6836,9 @@
                         },
                         "platform": {
                           "type": "string"
+                        },
+                        "queued": {
+                          "type": "boolean"
                         },
                         "started_at": {
                           "type": "string",
@@ -8464,6 +8497,28 @@
         }
       },
       "delete-api-v2-runners-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-runners-id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -17933,6 +17988,9 @@
                     "deletion-retention-days": {
                       "type": "integer"
                     },
+                    "description": {
+                      "type": "string"
+                    },
                     "email": {
                       "type": "string"
                     },
@@ -18230,6 +18288,9 @@
                   },
                   "deletion-retention-days": {
                     "type": "integer"
+                  },
+                  "description": {
+                    "type": "string"
                   },
                   "email": {
                     "type": "string"
@@ -20813,8 +20874,22 @@
             "items": {
               "type": "object",
               "properties": {
-                "detail": {
+                "code": {
                   "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -20824,7 +20899,8 @@
                 }
               }
             }
-          }
+          },
+          "meta": {}
         }
       },
       "patch-api-v2-ansible-notification-templates-id-request": {
@@ -21790,6 +21866,43 @@
               }
             }
           }
+        }
+      },
+      "patch-api-v2-notification-configurations-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
         }
       },
       "patch-api-v2-notification-configurations-id-request": {
@@ -24584,6 +24697,28 @@
           }
         }
       },
+      "patch-api-v2-task-results-id-callback-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-task-results-id-callback-request": {
         "type": "object",
         "properties": {
@@ -24608,6 +24743,78 @@
                 "type": "string",
                 "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "outcomes": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "description": "Replaces the stored outcomes. Send an empty array to clear them. Omit the list to keep them.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "object",
+                              "properties": {
+                                "body": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "description": "Required. A nonempty one-line description of the finding."
+                                },
+                                "outcome-id": {
+                                  "type": "string",
+                                  "description": "Required. An identifier from the task integration, at most 255 characters."
+                                },
+                                "tags": {
+                                  "type": "object",
+                                  "description": "Each tag group is an array of objects with a string label and an optional level.",
+                                  "properties": {
+                                    "Severity": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "label": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "Status": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "level": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "type": {
                 "type": "string"
               }
@@ -24615,6 +24822,7 @@
           },
           "included": {
             "type": "array",
+            "description": "Legacy outcome input. Used only when data.relationships.outcomes.data is omitted.",
             "items": {
               "type": "object",
               "properties": {
@@ -24625,40 +24833,15 @@
                       "type": "string"
                     },
                     "description": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Required. A nonempty one-line description of the finding."
                     },
                     "outcome-id": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "Required. An identifier from the task integration, at most 255 characters."
                     },
                     "tags": {
-                      "type": "object",
-                      "properties": {
-                        "Severity": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              }
-                            }
-                          }
-                        },
-                        "Status": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "level": {
-                                "type": "string"
-                              }
-                            }
-                          }
-                        }
-                      }
+                      "description": "Each tag group is an array of objects with a string label and an optional level."
                     },
                     "url": {
                       "type": "string"
@@ -29457,7 +29640,51 @@
           }
         }
       },
+      "post-api-v2-ansible-jobs-id-actions-cancel-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-jobs-id-actions-cancel-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-jobs-id-actions-cancel-error-500": {
         "type": "object",
         "properties": {
           "errors": {
@@ -29755,6 +29982,11 @@
                           "type": "string"
                         },
                         "scheduled-for": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true
+                        },
+                        "started-at": {
                           "type": "string",
                           "format": "date-time",
                           "nullable": true
@@ -32963,6 +33195,43 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-notification-templates-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
+        }
+      },
       "post-api-v2-organizations-name-ansible-notification-templates-request": {
         "type": "object",
         "properties": {
@@ -34466,6 +34735,43 @@
           }
         }
       },
+      "post-api-v2-organizations-name-registry-modules-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
+        }
+      },
       "post-api-v2-organizations-name-registry-modules-error-429": {
         "type": "object",
         "properties": {
@@ -35437,7 +35743,8 @@
                     "type": "boolean"
                   },
                   "key": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. An empty key returns 422."
                   },
                   "sensitive": {
                     "type": "boolean"
@@ -35445,10 +35752,7 @@
                   "value": {
                     "type": "string"
                   }
-                },
-                "required": [
-                  "key"
-                ]
+                }
               },
               "type": {
                 "type": "string"
@@ -36877,6 +37181,43 @@
               }
             }
           }
+        }
+      },
+      "post-api-v2-projects-id-notification-configurations-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
         }
       },
       "post-api-v2-projects-id-notification-configurations-request": {
@@ -39906,6 +40247,43 @@
           }
         }
       },
+      "post-api-v2-teams-id-notification-configurations-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
+        }
+      },
       "post-api-v2-teams-id-notification-configurations-request": {
         "type": "object",
         "properties": {
@@ -40264,7 +40642,8 @@
                     "type": "boolean"
                   },
                   "key": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. An empty key returns 422."
                   },
                   "sensitive": {
                     "type": "boolean"
@@ -40272,10 +40651,7 @@
                   "value": {
                     "type": "string"
                   }
-                },
-                "required": [
-                  "key"
-                ]
+                }
               },
               "type": {
                 "type": "string"
@@ -41084,6 +41460,43 @@
           }
         }
       },
+      "post-api-v2-workspaces-id-notification-configurations-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {},
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {}
+        }
+      },
       "post-api-v2-workspaces-id-notification-configurations-request": {
         "type": "object",
         "properties": {
@@ -41494,6 +41907,10 @@
                 "properties": {
                   "address": {
                     "type": "string"
+                  },
+                  "state-version-id": {
+                    "type": "string",
+                    "description": "The state version the caller looked at. When another version is current, the request is refused with 409."
                   }
                 },
                 "required": [
@@ -41751,7 +42168,8 @@
                     "type": "boolean"
                   },
                   "key": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. An empty key returns 422."
                   },
                   "sensitive": {
                     "type": "boolean"
@@ -41759,10 +42177,7 @@
                   "value": {
                     "type": "string"
                   }
-                },
-                "required": [
-                  "key"
-                ]
+                }
               },
               "type": {
                 "type": "string"
@@ -47112,6 +47527,10 @@
                             "type": "string",
                             "format": "date-time"
                           },
+                          "started-at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
                           "status": {
                             "type": "string"
                           }
@@ -47517,6 +47936,10 @@
                           "type": "string"
                         },
                         "scheduled-for": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "started-at": {
                           "type": "string",
                           "format": "date-time"
                         },
@@ -49212,6 +49635,9 @@
                     "allow-member-token-management": {
                       "type": "boolean"
                     },
+                    "description": {
+                      "type": "string"
+                    },
                     "name": {
                       "type": "string"
                     },
@@ -49452,6 +49878,9 @@
                 "properties": {
                   "allow-member-token-management": {
                     "type": "boolean"
+                  },
+                  "description": {
+                    "type": "string"
                   },
                   "name": {
                     "type": "string"
@@ -60658,6 +61087,16 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-jobs-id-actions-cancel-error-400"
+                }
+              }
+            },
+            "description": "The job ID is invalid or the job's state no longer allows cancellation."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -60667,6 +61106,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-jobs-id-actions-cancel-error-500"
+                }
+              }
+            },
+            "description": "The server could not complete the cancellation request."
           }
         },
         "security": [
@@ -60686,7 +61135,7 @@
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored, and with the source mode its launch set, if that was another than the playbook's at the time. A launch that set none, or the playbook's own, follows the playbook's mode now. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, and starts no job, when the template was changed while the job was launched again; send it again. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. It also answers 403 when it would run a playbook kept cached fresh and the caller may not edit the playbook. No refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it. It also answers 409 for a job a provisioning callback started: the host calls again, or you launch the template. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
+        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored, and with the source mode its launch set, if that was another than the playbook's at the time. A launch that set none, or the playbook's own, follows the playbook's mode now. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, and starts no job, when the template was changed while the job was launched again; send it again. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. When the job's template was deleted, or now uses another inventory or playbook, an inventory of another project needs read access, else 404, and permission to run jobs in that project, else 403. It also answers 403 when it would run a playbook kept cached fresh and the caller may not edit the playbook. No refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it. It also answers 409 for a job a provisioning callback started: the host calls again, or you launch the template. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -61133,7 +61582,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "A name longer than 255 characters returns a source.pointer to the name attribute. A change to the destination or its security settings can also require the secret to be sent again or removed."
           }
         },
         "security": [
@@ -62939,7 +63388,7 @@
               "example": {
                 "data": {
                   "attributes": {
-                    "graph-revision": "44e1d2876edcb066bfe21d3186573fa555d8336a715e34aaa4c1e2549f01c454"
+                    "graph-revision": "\u003crevision\u003e"
                   },
                   "id": "\u003cuuid\u003e",
                   "relationships": {
@@ -63160,10 +63609,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PUT /api/v2/ansible/workflows/:id/graph",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "put-api-v2-ansible-workflows-id-graph",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflows/{id}/jobs": {
@@ -65419,6 +65877,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-notification-configurations-id-error-422"
+                }
+              }
+            },
+            "description": "A notification attribute is invalid. A name longer than 255 characters returns a source.pointer to the name attribute."
           }
         },
         "security": [
@@ -68417,6 +68885,16 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-notification-templates-error-422"
+                }
+              }
+            },
+            "description": "A notification attribute is invalid. A name longer than 255 characters returns a source.pointer to the name attribute."
           }
         },
         "security": [
@@ -71759,6 +72237,16 @@
             },
             "description": "Conflict"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-registry-modules-error-422"
+                }
+              }
+            },
+            "description": "A name longer than 255 characters or a provider longer than 50 characters returns a source.pointer to that attribute. Invalid repository settings or unreadable Git tags also return 422."
+          },
           "429": {
             "content": {
               "application/json": {
@@ -74083,7 +74571,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -77080,6 +77568,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-projects-id-notification-configurations-error-422"
+                }
+              }
+            },
+            "description": "A notification attribute is invalid. A name longer than 255 characters returns a source.pointer to the name attribute."
           }
         },
         "security": [
@@ -80012,6 +80510,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "launcher-runs-work": {
+                    "summary": "The launcher is running work. The same status asks for another attempt when its work is changing.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The launcher is running work, or an apply it ran may still be stopping. Drain it, or wait until its runs, jobs and syncs have finished, then delete it. Force-cancel a run whose apply you know has stopped.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-runners-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "security": [
@@ -82175,32 +82697,36 @@
                     "status": "passed",
                     "url": "https://tasks.example.com/drift/results/1042"
                   },
+                  "relationships": {
+                    "outcomes": {
+                      "data": [
+                        {
+                          "attributes": {
+                            "body": "## Drift scan\n\n14 resources checked, 0 drifted.",
+                            "description": "All managed resources match their recorded state.",
+                            "outcome-id": "DRIFT-001",
+                            "tags": {
+                              "Severity": [
+                                {
+                                  "label": "None"
+                                }
+                              ],
+                              "Status": [
+                                {
+                                  "label": "Passed",
+                                  "level": "info"
+                                }
+                              ]
+                            },
+                            "url": "https://tasks.example.com/drift/results/1042#DRIFT-001"
+                          },
+                          "type": "task-result-outcomes"
+                        }
+                      ]
+                    }
+                  },
                   "type": "task-results"
-                },
-                "included": [
-                  {
-                    "attributes": {
-                      "body": "## Drift scan\n\n14 resources checked, 0 drifted.",
-                      "description": "All managed resources match their recorded state.",
-                      "outcome-id": "DRIFT-001",
-                      "tags": {
-                        "Severity": [
-                          {
-                            "label": "None"
-                          }
-                        ],
-                        "Status": [
-                          {
-                            "label": "Passed",
-                            "level": "info"
-                          }
-                        ]
-                      },
-                      "url": "https://tasks.example.com/drift/results/1042#DRIFT-001"
-                    },
-                    "type": "task-result-outcomes"
-                  }
-                ]
+                }
               },
               "schema": {
                 "$ref": "#/components/schemas/patch-api-v2-task-results-id-callback-request"
@@ -82253,6 +82779,30 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "incomplete-outcome": {
+                    "summary": "A finding needs an outcome ID and a description. The stored verdict and findings stay.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "outcome description must be nonempty",
+                          "status": "422",
+                          "title": "Invalid Attribute"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-task-results-id-callback-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/task-results/:id/callback",
@@ -83830,6 +84380,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-teams-id-notification-configurations-error-422"
+                }
+              }
+            },
+            "description": "A notification attribute is invalid. A name longer than 255 characters returns a source.pointer to the name attribute."
           }
         },
         "security": [
@@ -84714,7 +85274,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -88054,6 +88614,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-notification-configurations-error-422"
+                }
+              }
+            },
+            "description": "A notification attribute is invalid. A name longer than 255 characters returns a source.pointer to the name attribute."
           }
         },
         "security": [
@@ -89633,7 +90203,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -90258,7 +90828,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {

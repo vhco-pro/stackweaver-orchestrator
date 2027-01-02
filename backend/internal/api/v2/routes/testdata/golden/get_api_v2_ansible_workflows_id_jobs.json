@@ -16,6 +16,7 @@
           "limit": "",
           "name": "patch-and-verify #1",
           "permissions": {
+            "can-approve": false,
             "can-cancel": false,
             "can-relaunch": true
           },
@@ -51,6 +52,7 @@
           "limit": "",
           "name": "zz-state-workflow-run",
           "permissions": {
+            "can-approve": false,
             "can-cancel": false,
             "can-relaunch": true
           },
@@ -93,6 +95,7 @@
           "limit": "",
           "name": "zz-state-workflow-run-now",
           "permissions": {
+            "can-approve": false,
             "can-cancel": false,
             "can-relaunch": true
           },

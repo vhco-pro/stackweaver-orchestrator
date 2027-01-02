@@ -409,7 +409,7 @@ func enableExistingLaunchPrompts(db *gorm.DB) error {
 func consolidateTemplateSchedules(db *gorm.DB) error {
 	if err := db.Exec(`
 		INSERT INTO ansible_schedules (id, organization_id, name, description, type, status, job_template_id, cron_expression, timezone, config, created_at, updated_at)
-		SELECT uuid_generate_v4(), p.organization_id, 'Migrated: ' || t.name,
+		SELECT uuid_generate_v4(), p.organization_id, left('Migrated: ' || t.name, 255),
 		       'Migrated from the job template''s embedded schedule fields',
 		       'job_template', 'enabled', t.id, t.schedule_cron, 'UTC', '{}', NOW(), NOW()
 		FROM ansible_job_templates t

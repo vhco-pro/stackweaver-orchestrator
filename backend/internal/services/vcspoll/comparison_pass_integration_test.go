@@ -139,6 +139,12 @@ func TestGenericGitComparisonPassResumesAndSerializesEffects(t *testing.T) {
 		cp.Commit = next
 		return decision
 	}
+	// A push reaches every playbook and inventory of its branch, so these leave it first.
+	for _, resource := range []any{&f.playbook, &f.inventory} {
+		if err := db.Model(resource).Update("vcs_branch", "untracked").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	next := sha("no-matching-files")
 	complete(next)
 	if err := g.Tick(ctx); err != nil {

@@ -467,7 +467,9 @@ type ScheduleRunJSON struct {
 	Status       string  `json:"status"`
 	CreatedAt    string  `json:"created-at"`
 	ScheduledFor *string `json:"scheduled-for"`
-	FinishedAt   *string `json:"finished-at"`
+	// StartedAt is null while the run waits in the queue.
+	StartedAt  *string `json:"started-at"`
+	FinishedAt *string `json:"finished-at"`
 	// Reason is why an occurrence was skipped, on an entry of kind skipped only: late,
 	// previous_occurrence_queued or queue_full.
 	Reason string `json:"reason,omitempty"`
@@ -544,6 +546,8 @@ type WorkflowJobAttributes struct {
 type WorkflowJobPermissions struct {
 	CanCancel   bool `json:"can-cancel"`
 	CanRelaunch bool `json:"can-relaunch"`
+	// CanApprove is whether the caller may approve and deny the approval steps the run waits for.
+	CanApprove bool `json:"can-approve"`
 }
 
 // WorkflowJobRelationships: the schedule only on a run a schedule started, for a caller who may read
@@ -566,9 +570,15 @@ type WorkflowNodeJobAttributes struct {
 	Denied     bool                         `json:"denied"`
 	// StatusReason says why the step ended as it did where its status does not; empty otherwise.
 	StatusReason string `json:"status-reason"`
+	// ApprovalMessage is what the workflow asks the approver of an approval step to check, as it was when
+	// the run was launched.
+	ApprovalMessage string `json:"approval-message"`
+	// SyncStatus is the status of the work item an inventory_sync step requested, which waits for a
+	// launcher while the step is running. Null on any other step, and once the work item is gone.
+	SyncStatus *string `json:"sync-status"`
 	// The names a reader of the workflow may see, who may not be allowed to read the jobs: never a value.
 	ReceivedArtifactNames []string                      `json:"received-artifact-names" doc:"The names of the values the launch of the node's job accepted of what the jobs of earlier nodes published with set_stats. A priority variable set can still replace one. Never a value, nor the name of a value published as not to be logged."`
-	WithheldArtifactNames []models.WithheldArtifactName `json:"withheld-artifact-names" doc:"The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut."`
+	WithheldArtifactNames []models.WithheldArtifactName `json:"withheld-artifact-names" doc:"The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB, on an approval or an inventory sync too, which then passes none of them on). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut."`
 	OmittedArtifactCount  int                           `json:"omitted-artifact-count" doc:"How many plain values the node's job was not given that no entry of withheld-artifact-names stands for. An entry stands for the values with its name and its reason, so a listed name can have values counted here for another reason. A name that several other projects published counts once for each of them."`
 	HiddenArtifactCount   int                           `json:"hidden-artifact-count" doc:"How many more values, published as not to be logged, the node's job was given or not given. Their names are not returned."`
 }
@@ -581,6 +591,8 @@ type WorkflowNodeJobRelationships struct {
 	JobTemplate *jsonapi.Relationship `json:"job-template,omitempty"`
 	// WorkItem is the sync work item an inventory_sync node requested.
 	WorkItem *jsonapi.Relationship `json:"work-item,omitempty"`
+	// Inventory is the one that work item syncs, whose sync history holds its output and its error.
+	Inventory *jsonapi.Relationship `json:"inventory,omitempty"`
 }
 
 // GroupAttributes is the ansible-groups attribute block.

@@ -128,6 +128,45 @@ func artifactsAs(t *testing.T, r *gin.Engine, key, runID, capabilities string, e
 	return arts, rec.Body.String()
 }
 
+func TestPlanArtifacts_IndicateWhetherApplyIsPossible(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		operation   models.RunOperation
+		speculative bool
+		savePlan    bool
+		want        bool
+	}{
+		{name: "plan only", operation: models.RunOperationPlanOnly, want: true},
+		{name: "destroy preview", operation: models.RunOperationDestroy, speculative: true, want: true},
+		{name: "destroy", operation: models.RunOperationDestroy},
+		{name: "saved plan", operation: models.RunOperationPlanAndApply, savePlan: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupAgentPrepFixture(t)
+			store := newSnapshotStore()
+			router, keys, _ := f.planRouter(t, store)
+			run := f.seedRunWithConfig(t, store, gzTar(t, map[string]string{"main.tf": ""}))
+			if err := f.db.Model(run).Updates(map[string]any{
+				"operation": tc.operation, "save_plan": tc.savePlan,
+				"claimed_run_type": runnercontract.ExecutableRunType(tc.operation, "plan"),
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Model(&models.ConfigurationVersion{ID: *run.ConfigurationVersionID}).
+				Update("speculative", tc.speculative).Error; err != nil {
+				t.Fatal(err)
+			}
+			if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
+				t.Fatalf("minting job token: status %d", code)
+			}
+			handout, _ := artifactsAs(t, router, "plan-job", run.ID, "")
+			if handout.PlanOnly != tc.want {
+				t.Errorf("plan_only = %v, want %v", handout.PlanOnly, tc.want)
+			}
+		})
+	}
+}
+
 func TestBlob_LargeTarballThroughTheBlobRouteOnce(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()

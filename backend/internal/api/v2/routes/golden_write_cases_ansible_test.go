@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -617,6 +619,10 @@ func ansibleGraphDocument(t *testing.T, w *writeRun, gate map[string]any) map[st
 	list := func(name string) []any {
 		relationship, _ := relationships[name].(map[string]any)
 		data, _ := relationship["data"].([]any)
+		// The steps and links come back in the order of their times and random ids, which a recording cannot hold.
+		slices.SortFunc(data, func(a, b any) int {
+			return strings.Compare(mustJSON(t, normaliseRequest(a)), mustJSON(t, normaliseRequest(b)))
+		})
 		return data
 	}
 	if len(list("nodes")) == 0 {

@@ -349,6 +349,27 @@ func TestRunTriggerSeesACaptureCommittedWhileItWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	done := startWaitingRunTriggers(t, db)
+	if err := capture.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var queued int64
+	if err := db.Model(&models.Run{}).Where("workspace_id = ?", target.ID).Count(&queued).Error; err != nil || queued != 0 {
+		t.Fatalf("queued %d runs on the superseded version, want 0, error %v", queued, err)
+	}
+	var fired models.Run
+	if err := db.Take(&fired, "id = ?", applied.ID).Error; err != nil || fired.RunTriggersFiredAt == nil {
+		t.Fatalf("the source's triggers are not marked fired: %v", err)
+	}
+}
+
+// startWaitingRunTriggers processes the run triggers in the background and returns once they wait for
+// a workspace lock that the test holds.
+func startWaitingRunTriggers(t *testing.T, db *gorm.DB) <-chan error {
+	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- processRunTriggers(t.Context(), repository.NewRunRepository(db)) }()
 	deadline := time.Now().Add(10 * time.Second)
@@ -366,19 +387,59 @@ func TestRunTriggerSeesACaptureCommittedWhileItWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := capture.Commit().Error; err != nil {
+	return done
+}
+
+// Turning the setting off while the trigger waits for the workspace holds for the run it then queues.
+func TestRunTriggerSeesAutoApplyTurnedOffWhileItWaits(t *testing.T) {
+	db := dbtest.Throwaway(t, "sw_run_trigger_setting_", &gorm.Config{})
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	org := models.Organization{ID: uuid.New(), Name: "run-trigger-setting"}
+	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
+	source := models.Workspace{ProjectID: project.ID, Name: "source"}
+	target := models.Workspace{ProjectID: project.ID, Name: "target", AutoApplyRunTrigger: true}
+	for _, row := range []any{&org, &project, &source, &target} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	completed := time.Now()
+	for _, row := range []any{
+		&models.ConfigurationVersion{WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs"},
+		&models.RunTrigger{WorkspaceID: target.ID, SourceableID: source.ID},
+		&models.Run{WorkspaceID: source.ID, Status: models.RunStatusApplied, Operation: models.RunOperationPlanAndApply, CompletedAt: &completed},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	change := db.Begin()
+	if change.Error != nil {
+		t.Fatal(change.Error)
+	}
+	t.Cleanup(func() { change.Rollback() })
+	if err := repository.LockRunCreation(change, target.ID, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := startWaitingRunTriggers(t, db)
+	if err := change.Model(&models.Workspace{}).Where("id = ?", target.ID).Update("auto_apply_run_trigger", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := change.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	var queued int64
-	if err := db.Model(&models.Run{}).Where("workspace_id = ?", target.ID).Count(&queued).Error; err != nil || queued != 0 {
-		t.Fatalf("queued %d runs on the superseded version, want 0, error %v", queued, err)
+	var queued models.Run
+	if err := db.Take(&queued, "workspace_id = ?", target.ID).Error; err != nil {
+		t.Fatal(err)
 	}
-	var fired models.Run
-	if err := db.Take(&fired, "id = ?", applied.ID).Error; err != nil || fired.RunTriggersFiredAt == nil {
-		t.Fatalf("the source's triggers are not marked fired: %v", err)
+	if queued.AutoApply {
+		t.Error("the triggered run applies by itself after the setting was turned off")
 	}
 }
 

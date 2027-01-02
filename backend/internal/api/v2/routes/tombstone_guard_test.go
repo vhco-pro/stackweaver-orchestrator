@@ -353,6 +353,10 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"projects":              "Resolves physical ownership to order the locks for removal.",
 		"ansible_job_templates": "Resolves physical ownership to order the locks for removal.",
 	},
+	"core/repository/ansible_playbook.go:PlaybookInventoryProjects": {
+		"ansible_job_templates": "A kept template runs the edited playbook again once its project is restored, so its inventory counts.",
+		"ansible_inventories":   "A kept inventory is run on again once its project is restored, so its project counts.",
+	},
 	"core/repository/ansible_playbook.go:ForceDelete": {
 		"ansible_job_templates": "Playbook removal orders locks on its physical template references.",
 		"ansible_schedules":     "Playbook removal cleans up physical schedule references.",

@@ -512,6 +512,11 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if workflow.InventoryID != nil &&
+		!namedInventoryAccepted(c, h.workflowRepo.DB(), h.rbacService, user.ID, org.ID, workflow.ProjectID, *workflow.InventoryID, "") {
+		return
+	}
+
 	if answeredRefusedFields(c, ansible.CheckLimitLength(workflow.Limit), attributePointer) {
 		return
 	}
@@ -946,9 +951,18 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 
 	// The permission check above is about the workflow. What the node names must belong to the
 	// workflow's organization as well, or a launch would run another organization's job
-	// template on that organization's hosts.
-	if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, node), "Failed to create node") {
+	// template on that organization's hosts. The inventory is checked last, in
+	// mayNameInventory, so that no answer about the others tells one the caller may not read from one
+	// that does not exist.
+	others := *node
+	others.InventoryID = nil
+	if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, &others), "Failed to create node") {
 		return
+	}
+	mayNameInventory := func() bool {
+		return node.InventoryID == nil ||
+			namedInventoryAccepted(c, h.workflowRepo.DB(), h.rbacService, user.ID, workflow.OrganizationID, workflow.ProjectID, *node.InventoryID, "") &&
+				referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, node), "Failed to create node")
 	}
 	if node.InventorySourceID != nil {
 		allowed, err := h.checkNodeSourcePermission(c, user.ID, workflow.OrganizationID, *node.InventorySourceID)
@@ -979,6 +993,9 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 				return
 			}
 		}
+		if !mayNameInventory() { // after the template: one the caller may not launch is refused for that
+			return
+		}
 		// After the permission checks: what the caller may not do is said first (#1118).
 		unread, ok := h.unreadTemplates(c, user.ID, candidate)
 		if !ok || !referentsAccepted(c, h.engine.CheckNodeOverrides(node, unread[template.ID]), "Failed to create node") {
@@ -992,6 +1009,8 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		if !promptsAccepted(c, h.engine.CheckWorkflowLimit(workflow.Limit, []models.AnsibleWorkflowNode{*node}, unread), templatePointer, "Failed to create node") {
 			return
 		}
+	} else if !mayNameInventory() {
+		return
 	}
 
 	err = h.workflowRepo.CreateNodeLocked(c.Request.Context(), node, func(locked *models.AnsibleWorkflow) error {

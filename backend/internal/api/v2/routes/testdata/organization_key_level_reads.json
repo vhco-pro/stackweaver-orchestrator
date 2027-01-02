@@ -2217,6 +2217,7 @@
           "limit": "",
           "name": "patch-and-verify #1",
           "permissions": {
+            "can-approve": false,
             "can-cancel": false,
             "can-relaunch": true
           },
@@ -2243,6 +2244,7 @@
       "included": [
         {
           "attributes": {
+            "approval-message": "",
             "denied": false,
             "finished-at": "\u003ctimestamp\u003e",
             "hidden-artifact-count": "\u003cinteger\u003e",
@@ -2253,6 +2255,7 @@
             "started-at": "\u003ctimestamp\u003e",
             "status": "successful",
             "status-reason": "",
+            "sync-status": null,
             "withheld-artifact-names": []
           },
           "id": "\u003cuuid\u003e",
@@ -2274,6 +2277,7 @@
         },
         {
           "attributes": {
+            "approval-message": "",
             "denied": false,
             "finished-at": "\u003ctimestamp\u003e",
             "hidden-artifact-count": "\u003cinteger\u003e",
@@ -2284,10 +2288,17 @@
             "started-at": "\u003ctimestamp\u003e",
             "status": "successful",
             "status-reason": "",
+            "sync-status": "completed",
             "withheld-artifact-names": []
           },
           "id": "\u003cuuid\u003e",
           "relationships": {
+            "inventory": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-inventories"
+              }
+            },
             "node": {
               "data": {
                 "id": "\u003cuuid\u003e",
@@ -2459,6 +2470,7 @@
             "limit": "",
             "name": "patch-and-verify #1",
             "permissions": {
+              "can-approve": false,
               "can-cancel": false,
               "can-relaunch": true
             },
@@ -2494,6 +2506,7 @@
             "limit": "",
             "name": "zz-state-workflow-run",
             "permissions": {
+              "can-approve": false,
               "can-cancel": false,
               "can-relaunch": true
             },
@@ -2536,6 +2549,7 @@
             "limit": "",
             "name": "zz-state-workflow-run-now",
             "permissions": {
+              "can-approve": false,
               "can-cancel": false,
               "can-relaunch": true
             },
@@ -2756,38 +2770,7 @@
     "body": {
       "data": {
         "attributes": {
-          "executions": [
-            {
-              "detail": "Ansible job",
-              "id": "\u003cuuid\u003e",
-              "name": "patch-linux-fleet - 2026-08-31 17:41",
-              "organization_id": "\u003cuuid\u003e",
-              "organization_name": "demo",
-              "platform": "ansible",
-              "started_at": "\u003ctimestamp\u003e",
-              "status": "running"
-            },
-            {
-              "detail": "Ansible job",
-              "id": "\u003cuuid\u003e",
-              "name": "rotate-certificates - 2026-08-31 11:01",
-              "organization_id": "\u003cuuid\u003e",
-              "organization_name": "demo",
-              "platform": "ansible",
-              "started_at": "\u003ctimestamp\u003e",
-              "status": "running"
-            },
-            {
-              "detail": "plan-only",
-              "id": "\u003cid\u003e",
-              "name": "staging-cluster",
-              "organization_id": "\u003cuuid\u003e",
-              "organization_name": "demo",
-              "platform": "terraform",
-              "started_at": "\u003ctimestamp\u003e",
-              "status": "applying"
-            }
-          ],
+          "executions": [],
           "truncated": false
         },
         "type": "dashboard-operations"
@@ -3120,6 +3103,7 @@
             "default-execution-mode": "remote",
             "default-terraform-version": "",
             "deletion-retention-days": "\u003cinteger\u003e",
+            "description": "[demoseed] Generated demo data - safe to delete.",
             "email": "demo@example.invalid",
             "enforce-hyok": false,
             "external-id": "\u003cuuid\u003e",
@@ -3223,6 +3207,7 @@
           "default-execution-mode": "remote",
           "default-terraform-version": "",
           "deletion-retention-days": "\u003cinteger\u003e",
+          "description": "[demoseed] Generated demo data - safe to delete.",
           "email": "demo@example.invalid",
           "enforce-hyok": false,
           "external-id": "\u003cuuid\u003e",
@@ -3433,7 +3418,7 @@
             },
             "running": "\u003cinteger\u003e",
             "succeeded": "\u003cinteger\u003e",
-            "success_rate": "\u003cnumber\u003e",
+            "success_rate": "\u003cinteger\u003e",
             "total": "\u003cinteger\u003e"
           },
           "daily": [
@@ -3753,15 +3738,15 @@
               "detail": "baseline-compliance",
               "failed_at": "\u003ctimestamp\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "baseline-compliance - 2026-08-23 11:01",
+              "name": "baseline-compliance - 2026-08-30 17:24",
               "platform": "ansible",
               "workspace_name": ""
             },
             {
-              "detail": "baseline-compliance",
+              "detail": "patch-linux-fleet",
               "failed_at": "\u003ctimestamp\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "baseline-compliance - 2026-08-30 17:24",
+              "name": "patch-linux-fleet - 2026-08-31 17:41",
               "platform": "ansible",
               "workspace_name": ""
             },
@@ -3785,7 +3770,7 @@
               "detail": "rotate-certificates",
               "failed_at": "\u003ctimestamp\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "rotate-certificates - 2026-08-22 09:35",
+              "name": "rotate-certificates - 2026-08-24 12:05",
               "platform": "ansible",
               "workspace_name": ""
             },
@@ -3793,7 +3778,7 @@
               "detail": "rotate-certificates",
               "failed_at": "\u003ctimestamp\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "rotate-certificates - 2026-08-24 12:05",
+              "name": "rotate-certificates - 2026-08-31 11:01",
               "platform": "ansible",
               "workspace_name": ""
             }
@@ -3862,7 +3847,7 @@
               "failed": "\u003cinteger\u003e",
               "job_count": "\u003cinteger\u003e",
               "succeeded": "\u003cinteger\u003e",
-              "success_rate": "\u003cinteger\u003e",
+              "success_rate": "\u003cnumber\u003e",
               "template_id": "\u003cuuid\u003e",
               "template_name": "patch-linux-fleet"
             }
@@ -4148,19 +4133,20 @@
               "detail": "patch-linux-fleet",
               "duration_seconds": "\u003cinteger\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "patch-linux-fleet - 2026-08-26 09:05",
-              "outcome": "succeeded",
+              "name": "patch-linux-fleet - 2026-08-31 17:41",
+              "outcome": "failed",
               "platform": "ansible",
-              "status": "successful"
+              "status": "error"
             },
             {
               "created_at": "\u003ctimestamp\u003e",
               "detail": "patch-linux-fleet",
+              "duration_seconds": "\u003cinteger\u003e",
               "id": "\u003cuuid\u003e",
-              "name": "patch-linux-fleet - 2026-08-31 17:41",
-              "outcome": "other",
+              "name": "patch-linux-fleet - 2026-08-26 09:05",
+              "outcome": "succeeded",
               "platform": "ansible",
-              "status": "running"
+              "status": "successful"
             },
             {
               "created_at": "\u003ctimestamp\u003e",
@@ -4343,21 +4329,22 @@
               "detail": "plan-only",
               "duration_seconds": "\u003cinteger\u003e",
               "id": "\u003cid\u003e",
+              "name": "staging-cluster",
+              "outcome": "other",
+              "platform": "terraform",
+              "status": "canceled",
+              "workspace_name": "staging-cluster"
+            },
+            {
+              "created_at": "\u003ctimestamp\u003e",
+              "detail": "plan-only",
+              "duration_seconds": "\u003cinteger\u003e",
+              "id": "\u003cid\u003e",
               "name": "analytics-warehouse",
               "outcome": "succeeded",
               "platform": "terraform",
               "status": "planned_and_finished",
               "workspace_name": "analytics-warehouse"
-            },
-            {
-              "created_at": "\u003ctimestamp\u003e",
-              "detail": "plan-only",
-              "id": "\u003cid\u003e",
-              "name": "staging-cluster",
-              "outcome": "other",
-              "platform": "terraform",
-              "status": "applying",
-              "workspace_name": "staging-cluster"
             },
             {
               "created_at": "\u003ctimestamp\u003e",
@@ -4402,11 +4389,12 @@
             {
               "created_at": "\u003ctimestamp\u003e",
               "detail": "rotate-certificates",
+              "duration_seconds": "\u003cinteger\u003e",
               "id": "\u003cuuid\u003e",
               "name": "rotate-certificates - 2026-08-31 11:01",
-              "outcome": "other",
+              "outcome": "failed",
               "platform": "ansible",
-              "status": "running"
+              "status": "error"
             }
           ],
           "truncated": false,
@@ -5185,11 +5173,11 @@
               },
               {
                 "created-at": "\u003ctimestamp\u003e",
-                "failed-job-id": null,
+                "failed-job-id": "\u003cuuid\u003e",
                 "finished-at": "\u003ctimestamp\u003e",
                 "id": "\u003cuuid\u003e",
                 "job-count": "\u003cinteger\u003e",
-                "status": "successful"
+                "status": "failed"
               },
               {
                 "created-at": "\u003ctimestamp\u003e",
@@ -5226,10 +5214,10 @@
               {
                 "created-at": "\u003ctimestamp\u003e",
                 "failed-job-id": null,
-                "finished-at": null,
+                "finished-at": "\u003ctimestamp\u003e",
                 "id": "\u003cuuid\u003e",
                 "job-count": "\u003cinteger\u003e",
-                "status": "running"
+                "status": "successful"
               }
             ],
             "retention-days": null,
@@ -5313,11 +5301,11 @@
               },
               {
                 "created-at": "\u003ctimestamp\u003e",
-                "failed-job-id": null,
+                "failed-job-id": "\u003cuuid\u003e",
                 "finished-at": "\u003ctimestamp\u003e",
                 "id": "\u003cuuid\u003e",
                 "job-count": "\u003cinteger\u003e",
-                "status": "successful"
+                "status": "failed"
               },
               {
                 "created-at": "\u003ctimestamp\u003e",
@@ -5330,10 +5318,10 @@
               {
                 "created-at": "\u003ctimestamp\u003e",
                 "failed-job-id": null,
-                "finished-at": null,
+                "finished-at": "\u003ctimestamp\u003e",
                 "id": "\u003cuuid\u003e",
                 "job-count": "\u003cinteger\u003e",
-                "status": "running"
+                "status": "successful"
               }
             ],
             "retention-days": null,
@@ -6970,194 +6958,6 @@
             "check-mode": false,
             "created-at": "\u003ctimestamp\u003e",
             "diff-mode": false,
-            "error-message": "",
-            "exit-code": null,
-            "extra-vars": {},
-            "extra-vars-withheld": false,
-            "finished-at": null,
-            "forks": "\u003cinteger\u003e",
-            "has-warnings": false,
-            "hosts-changed": "\u003cinteger\u003e",
-            "hosts-failed": "\u003cinteger\u003e",
-            "hosts-ignored": "\u003cinteger\u003e",
-            "hosts-ok": "\u003cinteger\u003e",
-            "hosts-rescued": "\u003cinteger\u003e",
-            "hosts-skipped": "\u003cinteger\u003e",
-            "hosts-total": "\u003cinteger\u003e",
-            "hosts-unreachable": "\u003cinteger\u003e",
-            "inventory-sync-warnings": [],
-            "job-type": "run",
-            "launch-type": "manual",
-            "limit": "",
-            "name": "patch-linux-fleet - 2026-08-31 17:41",
-            "placement": {
-              "attempt": "\u003cinteger\u003e",
-              "driver": "",
-              "identity-binding-id": null,
-              "image": "",
-              "image-digest": "",
-              "image-level": "",
-              "node": "",
-              "placement-id": "",
-              "queue-cap": null,
-              "queue-in-flight": null,
-              "queue-position": null,
-              "queue-reason": ""
-            },
-            "playbook-name": "patch-baseline",
-            "runner-id": null,
-            "skip-tags": "",
-            "slice-count": "\u003cinteger\u003e",
-            "slice-group-id": null,
-            "slice-number": "\u003cinteger\u003e",
-            "source-commit": "",
-            "source-mode": "",
-            "source-repository": "",
-            "source-vcs-account": "",
-            "source-vcs-provider": "",
-            "started-at": "\u003ctimestamp\u003e",
-            "status": "running",
-            "tags": "",
-            "timed-out": false,
-            "timeout-level": "",
-            "timeout-phase": "",
-            "timeout-seconds": "\u003cinteger\u003e",
-            "updated-at": "\u003ctimestamp\u003e",
-            "verbosity": "\u003cinteger\u003e",
-            "warnings-count": "\u003cinteger\u003e"
-          },
-          "id": "\u003cuuid\u003e",
-          "relationships": {
-            "inventory": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-inventories"
-              }
-            },
-            "playbook": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-playbooks"
-              }
-            },
-            "project": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "projects"
-              }
-            },
-            "template": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-job-templates"
-              }
-            }
-          },
-          "type": "ansible-jobs"
-        },
-        {
-          "attributes": {
-            "agent-pool-source": "",
-            "ansible-version": "",
-            "become-enabled": false,
-            "callback-address": "",
-            "check-mode": false,
-            "created-at": "\u003ctimestamp\u003e",
-            "diff-mode": false,
-            "error-message": "",
-            "exit-code": null,
-            "extra-vars": {},
-            "extra-vars-withheld": false,
-            "finished-at": null,
-            "forks": "\u003cinteger\u003e",
-            "has-warnings": false,
-            "hosts-changed": "\u003cinteger\u003e",
-            "hosts-failed": "\u003cinteger\u003e",
-            "hosts-ignored": "\u003cinteger\u003e",
-            "hosts-ok": "\u003cinteger\u003e",
-            "hosts-rescued": "\u003cinteger\u003e",
-            "hosts-skipped": "\u003cinteger\u003e",
-            "hosts-total": "\u003cinteger\u003e",
-            "hosts-unreachable": "\u003cinteger\u003e",
-            "inventory-sync-warnings": [],
-            "job-type": "run",
-            "launch-type": "manual",
-            "limit": "",
-            "name": "rotate-certificates - 2026-08-31 11:01",
-            "placement": {
-              "attempt": "\u003cinteger\u003e",
-              "driver": "",
-              "identity-binding-id": null,
-              "image": "",
-              "image-digest": "",
-              "image-level": "",
-              "node": "",
-              "placement-id": "",
-              "queue-cap": null,
-              "queue-in-flight": null,
-              "queue-position": null,
-              "queue-reason": ""
-            },
-            "playbook-name": "site",
-            "runner-id": null,
-            "skip-tags": "",
-            "slice-count": "\u003cinteger\u003e",
-            "slice-group-id": null,
-            "slice-number": "\u003cinteger\u003e",
-            "source-commit": "",
-            "source-mode": "",
-            "source-repository": "",
-            "source-vcs-account": "",
-            "source-vcs-provider": "",
-            "started-at": "\u003ctimestamp\u003e",
-            "status": "running",
-            "tags": "",
-            "timed-out": false,
-            "timeout-level": "",
-            "timeout-phase": "",
-            "timeout-seconds": "\u003cinteger\u003e",
-            "updated-at": "\u003ctimestamp\u003e",
-            "verbosity": "\u003cinteger\u003e",
-            "warnings-count": "\u003cinteger\u003e"
-          },
-          "id": "\u003cuuid\u003e",
-          "relationships": {
-            "inventory": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-inventories"
-              }
-            },
-            "playbook": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-playbooks"
-              }
-            },
-            "project": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "projects"
-              }
-            },
-            "template": {
-              "data": {
-                "id": "\u003cuuid\u003e",
-                "type": "ansible-job-templates"
-              }
-            }
-          },
-          "type": "ansible-jobs"
-        },
-        {
-          "attributes": {
-            "agent-pool-source": "",
-            "ansible-version": "",
-            "become-enabled": false,
-            "callback-address": "",
-            "check-mode": false,
-            "created-at": "\u003ctimestamp\u003e",
-            "diff-mode": false,
             "error-message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
             "exit-code": null,
             "extra-vars": {},
@@ -7336,26 +7136,7 @@
             }
           },
           "type": "ansible-jobs"
-        }
-      ],
-      "meta": {
-        "pagination": {
-          "current-page": "\u003cinteger\u003e",
-          "next-page": "\u003cinteger\u003e",
-          "page-size": "\u003cinteger\u003e",
-          "prev-page": null,
-          "total-count": "\u003cinteger\u003e",
-          "total-pages": "\u003cinteger\u003e"
-        }
-      }
-    }
-  },
-  "/api/v2/organizations/:name/ansible/jobs/queue": {
-    "read": 200,
-    "write": 200,
-    "admin": 200,
-    "body": {
-      "data": [
+        },
         {
           "attributes": {
             "agent-pool-source": "",
@@ -7365,11 +7146,11 @@
             "check-mode": false,
             "created-at": "\u003ctimestamp\u003e",
             "diff-mode": false,
-            "error-message": "",
+            "error-message": "launcher lost during job: the job was not retried, because a playbook may not be safe to run twice; relaunch it to run a new attempt",
             "exit-code": null,
             "extra-vars": {},
             "extra-vars-withheld": false,
-            "finished-at": null,
+            "finished-at": "\u003ctimestamp\u003e",
             "forks": "\u003cinteger\u003e",
             "has-warnings": false,
             "hosts-changed": "\u003cinteger\u003e",
@@ -7411,7 +7192,7 @@
             "source-vcs-account": "",
             "source-vcs-provider": "",
             "started-at": "\u003ctimestamp\u003e",
-            "status": "running",
+            "status": "error",
             "tags": "",
             "timed-out": false,
             "timeout-level": "",
@@ -7459,11 +7240,11 @@
             "check-mode": false,
             "created-at": "\u003ctimestamp\u003e",
             "diff-mode": false,
-            "error-message": "",
+            "error-message": "launcher lost during job: the job was not retried, because a playbook may not be safe to run twice; relaunch it to run a new attempt",
             "exit-code": null,
             "extra-vars": {},
             "extra-vars-withheld": false,
-            "finished-at": null,
+            "finished-at": "\u003ctimestamp\u003e",
             "forks": "\u003cinteger\u003e",
             "has-warnings": false,
             "hosts-changed": "\u003cinteger\u003e",
@@ -7505,7 +7286,7 @@
             "source-vcs-account": "",
             "source-vcs-provider": "",
             "started-at": "\u003ctimestamp\u003e",
-            "status": "running",
+            "status": "error",
             "tags": "",
             "timed-out": false,
             "timeout-level": "",
@@ -7545,6 +7326,24 @@
           "type": "ansible-jobs"
         }
       ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": "\u003cinteger\u003e",
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
+  "/api/v2/organizations/:name/ansible/jobs/queue": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -7738,6 +7537,7 @@
                 "id": "\u003cuuid\u003e",
                 "kind": "job",
                 "scheduled-for": "\u003ctimestamp\u003e",
+                "started-at": "\u003ctimestamp\u003e",
                 "status": "failed"
               }
             ],
@@ -7914,6 +7714,7 @@
                 "id": "\u003cid\u003e",
                 "kind": "playbook-sync",
                 "scheduled-for": "\u003ctimestamp\u003e",
+                "started-at": "\u003ctimestamp\u003e",
                 "status": "failed"
               }
             ],
@@ -8030,6 +7831,7 @@
                 "id": "\u003cuuid\u003e",
                 "kind": "workflow",
                 "scheduled-for": "\u003ctimestamp\u003e",
+                "started-at": "\u003ctimestamp\u003e",
                 "status": "failed"
               },
               {
@@ -8038,6 +7840,7 @@
                 "id": "\u003cuuid\u003e",
                 "kind": "workflow",
                 "scheduled-for": null,
+                "started-at": "\u003ctimestamp\u003e",
                 "status": "successful"
               },
               {
@@ -8047,6 +7850,7 @@
                 "kind": "skipped",
                 "reason": "previous_occurrence_queued",
                 "scheduled-for": "\u003ctimestamp\u003e",
+                "started-at": null,
                 "status": "skipped"
               }
             ],
@@ -9990,6 +9794,76 @@
             "created-at": "\u003ctimestamp\u003e",
             "engine-version": null,
             "has-changes": false,
+            "is-destroy": false,
+            "message": "",
+            "operation": "plan-only",
+            "permissions": {
+              "can-apply": true,
+              "can-cancel": true,
+              "can-discard": true,
+              "can-force-cancel": true,
+              "can-force-execute": true
+            },
+            "plan-expires-at": null,
+            "plan-only": true,
+            "position-in-queue": "\u003cinteger\u003e",
+            "refresh": true,
+            "refresh-only": false,
+            "replace-addrs": null,
+            "save-plan": false,
+            "source": "tfe-api",
+            "started-at": "\u003ctimestamp\u003e",
+            "status": "canceled",
+            "status-detail": "",
+            "status-timestamps": {
+              "canceled-at": "\u003ctimestamp\u003e",
+              "plan-queueable-at": "\u003ctimestamp\u003e",
+              "planning-at": "\u003ctimestamp\u003e"
+            },
+            "target-addrs": null,
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "apply": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "applies"
+              }
+            },
+            "plan": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "plans"
+              }
+            },
+            "task-stages": {
+              "data": []
+            },
+            "workspace": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "runs"
+        },
+        {
+          "attributes": {
+            "actions": {
+              "is-cancelable": false,
+              "is-confirmable": false,
+              "is-discardable": false,
+              "is-force-cancelable": false
+            },
+            "allow-empty-apply": false,
+            "auto-apply": false,
+            "canceled-at": "\u003ctimestamp\u003e",
+            "completed-at": "\u003ctimestamp\u003e",
+            "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
+            "has-changes": false,
             "is-destroy": true,
             "message": "",
             "operation": "destroy",
@@ -11211,74 +11085,6 @@
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
-            },
-            "target-addrs": null,
-            "updated-at": "\u003ctimestamp\u003e"
-          },
-          "id": "\u003cid\u003e",
-          "relationships": {
-            "apply": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "applies"
-              }
-            },
-            "plan": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "plans"
-              }
-            },
-            "task-stages": {
-              "data": []
-            },
-            "workspace": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "workspaces"
-              }
-            }
-          },
-          "type": "runs"
-        },
-        {
-          "attributes": {
-            "actions": {
-              "is-cancelable": true,
-              "is-confirmable": false,
-              "is-discardable": false,
-              "is-force-cancelable": false
-            },
-            "allow-empty-apply": false,
-            "auto-apply": false,
-            "canceled-at": null,
-            "created-at": "\u003ctimestamp\u003e",
-            "engine-version": null,
-            "has-changes": false,
-            "is-destroy": false,
-            "message": "",
-            "operation": "plan-only",
-            "permissions": {
-              "can-apply": true,
-              "can-cancel": true,
-              "can-discard": true,
-              "can-force-cancel": true,
-              "can-force-execute": true
-            },
-            "plan-expires-at": null,
-            "plan-only": true,
-            "position-in-queue": "\u003cinteger\u003e",
-            "refresh": true,
-            "refresh-only": false,
-            "replace-addrs": null,
-            "save-plan": false,
-            "source": "tfe-api",
-            "started-at": "\u003ctimestamp\u003e",
-            "status": "applying",
-            "status-detail": "",
-            "status-timestamps": {
-              "plan-queueable-at": "\u003ctimestamp\u003e",
-              "planning-at": "\u003ctimestamp\u003e"
             },
             "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
@@ -11408,6 +11214,76 @@
             "created-at": "\u003ctimestamp\u003e",
             "engine-version": null,
             "has-changes": false,
+            "is-destroy": false,
+            "message": "",
+            "operation": "plan-only",
+            "permissions": {
+              "can-apply": false,
+              "can-cancel": false,
+              "can-discard": false,
+              "can-force-cancel": false,
+              "can-force-execute": false
+            },
+            "plan-expires-at": null,
+            "plan-only": true,
+            "position-in-queue": "\u003cinteger\u003e",
+            "refresh": true,
+            "refresh-only": false,
+            "replace-addrs": null,
+            "save-plan": false,
+            "source": "tfe-api",
+            "started-at": "\u003ctimestamp\u003e",
+            "status": "canceled",
+            "status-detail": "",
+            "status-timestamps": {
+              "canceled-at": "\u003ctimestamp\u003e",
+              "plan-queueable-at": "\u003ctimestamp\u003e",
+              "planning-at": "\u003ctimestamp\u003e"
+            },
+            "target-addrs": null,
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "apply": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "applies"
+              }
+            },
+            "plan": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "plans"
+              }
+            },
+            "task-stages": {
+              "data": []
+            },
+            "workspace": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "runs"
+        },
+        {
+          "attributes": {
+            "actions": {
+              "is-cancelable": false,
+              "is-confirmable": false,
+              "is-discardable": false,
+              "is-force-cancelable": false
+            },
+            "allow-empty-apply": false,
+            "auto-apply": false,
+            "canceled-at": "\u003ctimestamp\u003e",
+            "completed-at": "\u003ctimestamp\u003e",
+            "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
+            "has-changes": false,
             "is-destroy": true,
             "message": "",
             "operation": "destroy",
@@ -12629,74 +12505,6 @@
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
-            },
-            "target-addrs": null,
-            "updated-at": "\u003ctimestamp\u003e"
-          },
-          "id": "\u003cid\u003e",
-          "relationships": {
-            "apply": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "applies"
-              }
-            },
-            "plan": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "plans"
-              }
-            },
-            "task-stages": {
-              "data": []
-            },
-            "workspace": {
-              "data": {
-                "id": "\u003cid\u003e",
-                "type": "workspaces"
-              }
-            }
-          },
-          "type": "runs"
-        },
-        {
-          "attributes": {
-            "actions": {
-              "is-cancelable": true,
-              "is-confirmable": false,
-              "is-discardable": false,
-              "is-force-cancelable": false
-            },
-            "allow-empty-apply": false,
-            "auto-apply": false,
-            "canceled-at": null,
-            "created-at": "\u003ctimestamp\u003e",
-            "engine-version": null,
-            "has-changes": false,
-            "is-destroy": false,
-            "message": "",
-            "operation": "plan-only",
-            "permissions": {
-              "can-apply": false,
-              "can-cancel": false,
-              "can-discard": false,
-              "can-force-cancel": false,
-              "can-force-execute": false
-            },
-            "plan-expires-at": null,
-            "plan-only": true,
-            "position-in-queue": "\u003cinteger\u003e",
-            "refresh": true,
-            "refresh-only": false,
-            "replace-addrs": null,
-            "save-plan": false,
-            "source": "tfe-api",
-            "started-at": "\u003ctimestamp\u003e",
-            "status": "applying",
-            "status-detail": "",
-            "status-timestamps": {
-              "plan-queueable-at": "\u003ctimestamp\u003e",
-              "planning-at": "\u003ctimestamp\u003e"
             },
             "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
@@ -12872,83 +12680,7 @@
         {
           "attributes": {
             "allow-member-token-management": true,
-            "name": "application-developers",
-            "organization-access": {
-              "access-secret-teams": false,
-              "manage-agent-pools": false,
-              "manage-ansible": false,
-              "manage-ansible-credentials": false,
-              "manage-ansible-inventories": false,
-              "manage-ansible-job-templates": false,
-              "manage-ansible-jobs": false,
-              "manage-ansible-playbooks": false,
-              "manage-ansible-schedules": false,
-              "manage-membership": false,
-              "manage-modules": false,
-              "manage-organization-access": false,
-              "manage-policies": false,
-              "manage-policy-overrides": false,
-              "manage-projects": false,
-              "manage-providers": false,
-              "manage-run-tasks": false,
-              "manage-teams": false,
-              "manage-vcs-settings": false,
-              "manage-workspaces": false,
-              "read-ansible": false,
-              "read-ansible-credentials": false,
-              "read-ansible-inventories": false,
-              "read-ansible-job-templates": false,
-              "read-ansible-jobs": false,
-              "read-ansible-playbooks": false,
-              "read-ansible-schedules": false,
-              "read-projects": false,
-              "read-workspaces": false
-            },
-            "permissions": {
-              "can-destroy": true,
-              "can-update-api-token": true,
-              "can-update-membership": true,
-              "can-update-organization-access": true,
-              "can-update-visibility": true
-            },
-            "sso-provider-id": null,
-            "sso-team-id": null,
-            "users-count": "\u003cinteger\u003e",
-            "visibility": "secret"
-          },
-          "id": "\u003cuuid\u003e",
-          "links": {
-            "self": "/api/v2/teams/\u003cuuid\u003e"
-          },
-          "relationships": {
-            "authentication-token": {
-              "meta": {}
-            },
-            "organization-memberships": {
-              "data": []
-            },
-            "users": {
-              "data": [
-                {
-                  "id": "\u003cuuid\u003e",
-                  "type": "users"
-                },
-                {
-                  "id": "\u003cuuid\u003e",
-                  "type": "users"
-                },
-                {
-                  "id": "\u003cuuid\u003e",
-                  "type": "users"
-                }
-              ]
-            }
-          },
-          "type": "teams"
-        },
-        {
-          "attributes": {
-            "allow-member-token-management": true,
+            "description": "Organization owners with full control",
             "name": "owners",
             "organization-access": {
               "access-secret-teams": true,
@@ -13030,6 +12762,7 @@
         {
           "attributes": {
             "allow-member-token-management": true,
+            "description": "Owns the shared platform: networking, clusters, and the paved road.",
             "name": "platform-engineering",
             "organization-access": {
               "access-secret-teams": false,
@@ -13103,6 +12836,7 @@
         {
           "attributes": {
             "allow-member-token-management": true,
+            "description": "Reviews changes to production and owns the compliance baseline.",
             "name": "security",
             "organization-access": {
               "access-secret-teams": false,
@@ -13168,6 +12902,84 @@
             }
           },
           "type": "teams"
+        },
+        {
+          "attributes": {
+            "allow-member-token-management": true,
+            "description": "Ships services onto the platform. Read access to shared infrastructure.",
+            "name": "application-developers",
+            "organization-access": {
+              "access-secret-teams": false,
+              "manage-agent-pools": false,
+              "manage-ansible": false,
+              "manage-ansible-credentials": false,
+              "manage-ansible-inventories": false,
+              "manage-ansible-job-templates": false,
+              "manage-ansible-jobs": false,
+              "manage-ansible-playbooks": false,
+              "manage-ansible-schedules": false,
+              "manage-membership": false,
+              "manage-modules": false,
+              "manage-organization-access": false,
+              "manage-policies": false,
+              "manage-policy-overrides": false,
+              "manage-projects": false,
+              "manage-providers": false,
+              "manage-run-tasks": false,
+              "manage-teams": false,
+              "manage-vcs-settings": false,
+              "manage-workspaces": false,
+              "read-ansible": false,
+              "read-ansible-credentials": false,
+              "read-ansible-inventories": false,
+              "read-ansible-job-templates": false,
+              "read-ansible-jobs": false,
+              "read-ansible-playbooks": false,
+              "read-ansible-schedules": false,
+              "read-projects": false,
+              "read-workspaces": false
+            },
+            "permissions": {
+              "can-destroy": true,
+              "can-update-api-token": true,
+              "can-update-membership": true,
+              "can-update-organization-access": true,
+              "can-update-visibility": true
+            },
+            "sso-provider-id": null,
+            "sso-team-id": null,
+            "users-count": "\u003cinteger\u003e",
+            "visibility": "secret"
+          },
+          "id": "\u003cuuid\u003e",
+          "links": {
+            "self": "/api/v2/teams/\u003cuuid\u003e"
+          },
+          "relationships": {
+            "authentication-token": {
+              "meta": {}
+            },
+            "organization-memberships": {
+              "data": []
+            },
+            "users": {
+              "data": [
+                {
+                  "id": "\u003cuuid\u003e",
+                  "type": "users"
+                },
+                {
+                  "id": "\u003cuuid\u003e",
+                  "type": "users"
+                },
+                {
+                  "id": "\u003cuuid\u003e",
+                  "type": "users"
+                }
+              ]
+            }
+          },
+          "type": "teams"
         }
       ],
       "meta": {
@@ -13190,6 +13002,7 @@
       "data": {
         "attributes": {
           "allow-member-token-management": true,
+          "description": "Ships services onto the platform. Read access to shared infrastructure.",
           "name": "application-developers",
           "organization-access": {
             "access-secret-teams": false,
@@ -17503,6 +17316,7 @@
       "data": {
         "attributes": {
           "allow-member-token-management": true,
+          "description": "Ships services onto the platform. Read access to shared infrastructure.",
           "name": "application-developers",
           "organization-access": {
             "access-secret-teams": false,

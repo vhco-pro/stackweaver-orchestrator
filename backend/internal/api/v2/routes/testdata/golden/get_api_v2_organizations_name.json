@@ -19,6 +19,7 @@
         "default-execution-mode": "remote",
         "default-terraform-version": "",
         "deletion-retention-days": 30,
+        "description": "[demoseed] Generated demo data - safe to delete.",
         "email": "demo@example.invalid",
         "enforce-hyok": false,
         "external-id": "\u003cuuid\u003e",

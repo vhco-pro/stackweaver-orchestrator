@@ -1488,6 +1488,9 @@
                           },
                           "scheduled-for": {
                             "type": "string"
+                          },
+                          "started-at": {
+                            "type": "string"
                           }
                         }
                       }
@@ -1733,6 +1736,19 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "included": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "sync-status": {
+                        "type": "string"
                       }
                     }
                   }
@@ -3011,6 +3027,9 @@
                               "type": "string"
                             },
                             "scheduled-for": {
+                              "type": "string"
+                            },
+                            "started-at": {
                               "type": "string"
                             }
                           }

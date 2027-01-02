@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics/metricstest"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -50,10 +51,12 @@ func (f *agentPrepFixture) longPollRouter(t *testing.T, maxWait time.Duration) (
 	}
 	h := &RunnerAgentHandler{
 		db: f.db, runnerRepo: repository.NewRunnerRepository(f.db), ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
+		apiKeyService: apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil),
 	}
 	h.SetWakeup(hub, rdb, maxWait)
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/heartbeat", middleware.RequireRunnerToken(), h.Heartbeat)
+		authed.POST("/deregister", middleware.RequireRunnerToken(), h.Deregister)
 	}), rdb, hub
 }
 
@@ -115,6 +118,97 @@ func TestLongPoll_RequeriesWhenTheWaitEnds(t *testing.T) {
 	}
 	if took < 1500*time.Millisecond {
 		t.Errorf("the heartbeat answered after %s, before its wait ended", took)
+	}
+}
+
+// A drain that arrives while the launcher waits for work holds from then on: the work goes to another
+// launcher of the pool, and the launcher is told.
+func TestLongPoll_DrainedWhileWaiting(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, rdb, hub := f.longPollRouter(t, 20*time.Second)
+	t.Cleanup(func() { f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("drain_requested_at", nil) })
+
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); hub.Waiting() != 1 && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if err := repository.NewRunnerRepository(f.db).RequestDrain(f.runnerA1.ID); err != nil {
+			t.Error(err)
+		}
+		f.seedQueuedJob(t)
+		wakeup.Publish(t.Context(), rdb, f.poolA.String())
+	}()
+	if resp, _ := heartbeatWithWait(t, r, "a1", f.runnerA1, 15); len(resp.PendingJobs) != 0 || !resp.Drain {
+		t.Errorf("the drained launcher got %d offers and drain %v, want none and true", len(resp.PendingJobs), resp.Drain)
+	}
+	if resp, _ := heartbeatWithWait(t, r, "a2", f.runnerA2, 0); len(resp.PendingJobs) != 1 {
+		t.Errorf("another launcher got %d offers, want the job", len(resp.PendingJobs))
+	}
+}
+
+// Work a launcher was offered and had not started goes back to the pool once it drains.
+func TestHeartbeat_DrainReturnsUnstartedWork(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, _, _ := f.longPollRouter(t, time.Second)
+	t.Cleanup(func() { f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("drain_requested_at", nil) })
+	f.seedQueuedJob(t)
+	if resp, _ := heartbeatWithWait(t, r, "a1", f.runnerA1, 0); len(resp.PendingJobs) != 1 {
+		t.Fatalf("offers = %+v, want the job", resp.PendingJobs)
+	}
+	if err := repository.NewRunnerRepository(f.db).RequestDrain(f.runnerA1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := heartbeatWithWait(t, r, "a1", f.runnerA1, 0); len(resp.PendingJobs) != 0 {
+		t.Fatalf("offers = %+v, want none", resp.PendingJobs)
+	}
+	if resp, _ := heartbeatWithWait(t, r, "a2", f.runnerA2, 0); len(resp.PendingJobs) != 1 {
+		t.Errorf("another launcher got %d offers, want the job", len(resp.PendingJobs))
+	}
+}
+
+// Work reserved for the launcher while it waited goes back as soon as the heartbeat sees the drain.
+func TestLongPoll_DrainReturnsWorkReservedDuringTheWait(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, rdb, hub := f.longPollRouter(t, 20*time.Second)
+	t.Cleanup(func() { f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("drain_requested_at", nil) })
+
+	go func() {
+		for deadline := time.Now().Add(5 * time.Second); hub.Waiting() != 1 && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		job := f.seedQueuedJob(t)
+		if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Update("runner_id", f.runnerA1.ID).Error; err != nil {
+			t.Error(err)
+		}
+		if err := repository.NewRunnerRepository(f.db).RequestDrain(f.runnerA1.ID); err != nil {
+			t.Error(err)
+		}
+		wakeup.Publish(t.Context(), rdb, f.poolA.String())
+	}()
+	if resp, _ := heartbeatWithWait(t, r, "a1", f.runnerA1, 15); len(resp.PendingJobs) != 0 || !resp.Drain {
+		t.Fatalf("the drained launcher got %d offers and drain %v, want none and true", len(resp.PendingJobs), resp.Drain)
+	}
+	if resp, _ := heartbeatWithWait(t, r, "a2", f.runnerA2, 0); len(resp.PendingJobs) != 1 {
+		t.Errorf("another launcher got %d offers, want the job", len(resp.PendingJobs))
+	}
+}
+
+// A launcher that leaves takes no unstarted work with it.
+func TestDeregister_ReturnsUnstartedWork(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, _, _ := f.longPollRouter(t, time.Second)
+	t.Cleanup(func() {
+		f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Updates(map[string]any{"status": models.RunnerStatusOnline, "settle_after": nil})
+	})
+	f.seedQueuedJob(t)
+	if resp, _ := heartbeatWithWait(t, r, "a1", f.runnerA1, 0); len(resp.PendingJobs) != 1 {
+		t.Fatalf("offers = %+v, want the job", resp.PendingJobs)
+	}
+	if rec := runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/deregister", map[string]string{"runner_id": f.runnerA1.ID.String()}); rec.Code != http.StatusOK {
+		t.Fatalf("deregister: %d (%s)", rec.Code, rec.Body.String())
+	}
+	if resp, _ := heartbeatWithWait(t, r, "a2", f.runnerA2, 0); len(resp.PendingJobs) != 1 {
+		t.Errorf("another launcher got %d offers, want the job", len(resp.PendingJobs))
 	}
 }
 

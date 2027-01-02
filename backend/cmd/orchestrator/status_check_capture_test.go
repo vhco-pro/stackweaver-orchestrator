@@ -297,7 +297,7 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 	setPlan(unreadable, corrupt)
 	rec.posts = nil
 	poll()
-	wantPost(8, "error", "Unable to check 1 of 2 workspace plans")
+	wantPost(8, "error", "Unable to check 1 of 1 workspace plans")
 	poll()
 	if len(rec.posts) != 1 {
 		t.Fatalf("got %d aggregate posts after repeated poll, want 1", len(rec.posts))
@@ -308,7 +308,7 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 	}
 	rec.posts = nil
 	poll()
-	wantPost(7, "failed", "1 of 2 workspace plans failed, 1 unavailable")
+	wantPost(7, "failed", "1 of 1 workspace plans failed")
 
 	if err := db.Model(readable).Update("status", models.RunStatusPlanned).Error; err != nil {
 		t.Fatal(err)
@@ -316,7 +316,28 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 	setPlan(unreadable, plan)
 	rec.posts = nil
 	poll()
-	wantPost(8, "succeeded", "All 2 workspace plans passed")
+	wantPost(8, "succeeded", "All 1 workspace plans passed")
+
+	// An Azure DevOps check belongs to one pull request, so another one at the same commit does not count.
+	t.Run("two pull requests at one commit", func(t *testing.T) {
+		first, second, other := seed(31), seed(32), seed(33)
+		if err := db.Model(&models.ConfigurationVersion{}).Where("id = ?", *second.ConfigurationVersionID).Update("pr_number", 31).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range []*models.Run{first, second} {
+			setPlan(run, plan)
+		}
+		if err := db.Model(other).Update("status", models.RunStatusPlanning).Error; err != nil {
+			t.Fatal(err)
+		}
+		earlier := runRepo
+		defer func() { runRepo = earlier }()
+		runRepo = repository.NewRunRepository(db.Where("runs.id IN ?", []string{first.ID, second.ID, other.ID}).Session(&gorm.Session{}))
+		rec.posts = nil
+		poll()
+		wantPost(31, "succeeded", "All 2 workspace plans passed")
+		wantPost(33, "pending", "0 of 1 workspace plans completed")
+	})
 
 	for i, scenario := range []string{"retarget", "reopen"} {
 		t.Run(scenario, func(t *testing.T) {

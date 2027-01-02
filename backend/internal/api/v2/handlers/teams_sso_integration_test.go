@@ -522,3 +522,21 @@ func TestTeamSSOProvider_ListReadsOneMapping(t *testing.T) {
 	}
 	t.Fatal("mapped team missing from list")
 }
+
+// A group ID longer than the column is refused by name on create and edit, counted in characters.
+func TestTeamSSOGroup_TooLong(t *testing.T) {
+	f := ssoTeams(t)
+	teamsPath := "/api/v2/organizations/" + f.org.Name + "/teams"
+	longest := "é" + strings.Repeat("a", 254-len(f.org.Name)) + f.org.Name
+	code, created := f.send(t, "owner", http.MethodPost, teamsPath, map[string]any{"name": "long-group", "sso-team-id": longest})
+	if code != http.StatusCreated {
+		t.Fatalf("create with 255 characters = %d, want 201", code)
+	}
+	f.teams["long-group"] = &models.Team{ID: uuid.MustParse(created["__id"].(string))}
+	if code, _ := f.send(t, "owner", http.MethodPost, teamsPath, map[string]any{"name": "too-long", "sso-team-id": longest + "a"}); code != http.StatusUnprocessableEntity {
+		t.Errorf("create with 256 characters = %d, want 422", code)
+	}
+	if code, _ := f.send(t, "owner", http.MethodPatch, f.byID("long-group"), map[string]any{"sso-team-id": longest + "a"}); code != http.StatusUnprocessableEntity {
+		t.Errorf("edit to 256 characters = %d, want 422", code)
+	}
+}

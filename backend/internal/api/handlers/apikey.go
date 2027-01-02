@@ -109,8 +109,13 @@ func apiKeyResource(key *models.APIKey, plainKey string) jsonapi.Resource[APIKey
 // CreateAPIKey creates a new API key
 // POST /api/v2/settings/api-keys
 func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
+	// An attribute left unread would change what the caller believes the key can do, so it is refused.
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "name", "scopes", "expires-at")
+	if !ok {
+		return
+	}
 	var body CreateAPIKeyRequest
-	if !jsonapi.BindDocument(c, &body, "api-keys") {
+	if !jsonapi.BindDocument(c, &body, "api-keys") || unknown.Refuse(c) {
 		return
 	}
 	req := body.Data.Attributes

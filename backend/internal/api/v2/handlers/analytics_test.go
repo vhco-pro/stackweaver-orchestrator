@@ -120,8 +120,9 @@ type analyticsOutcome struct {
 	P95Duration float64  `json:"p95_duration_seconds"`
 	Samples     int64    `json:"duration_samples"`
 	Previous    struct {
-		Total     int64 `json:"total"`
-		Succeeded int64 `json:"succeeded"`
+		Total       int64   `json:"total"`
+		Succeeded   int64   `json:"succeeded"`
+		AvgDuration float64 `json:"avg_duration_seconds"`
 	} `json:"previous"`
 }
 
@@ -874,6 +875,9 @@ func testAnalyticsPreviousPeriodIsDisjoint(t *testing.T, f *analyticsFixture) {
 	_, attrs := analyticsGet(t, f, f.orgName, query, f.member.ID)
 	if attrs.Runs.Total != 0 {
 		t.Errorf("runs.total = %d for the day after the seeded one, want 0", attrs.Runs.Total)
+	}
+	if got := attrs.AnsibleJobs.Previous.AvgDuration; got != 60 {
+		t.Errorf("ansible_jobs.previous.avg_duration_seconds = %v, want 60", got)
 	}
 	if attrs.Runs.Previous.Total != 9 {
 		t.Errorf("runs.previous.total = %d, want 9 (the preceding day holds the seeded rows)", attrs.Runs.Previous.Total)

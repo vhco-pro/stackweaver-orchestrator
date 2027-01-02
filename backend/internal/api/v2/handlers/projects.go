@@ -112,8 +112,10 @@ func (h *ProjectHandlerV2) applyProjectSettings(project *models.Project, attrs p
 		}
 	}
 
-	// TFE requires an agent pool when the default execution mode is agent.
-	if project.DefaultExecutionMode == "agent" && project.DefaultAgentPoolID == nil {
+	// TFE requires an agent pool when the default execution mode is agent. Deleting the default pool
+	// leaves agent mode without one, which must not refuse a save of other settings.
+	touched := attrs.SettingOverwrites != nil || attrs.DefaultExecutionMode != nil || attrs.DefaultAgentPoolID != nil
+	if touched && project.DefaultExecutionMode == "agent" && project.DefaultAgentPoolID == nil {
 		return "default-agent-pool-id is required when default-execution-mode is agent", false
 	}
 

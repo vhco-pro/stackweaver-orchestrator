@@ -134,12 +134,19 @@ func (h *TeamTokenHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Body is optional; a bare POST (no body) mints a non-expiring token.
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "expired-at")
+	if !ok {
+		return
+	}
 	var req teamTokenCreateRequest
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			jsonAPIError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return
 		}
+	}
+	if unknown.Refuse(c) {
+		return
 	}
 	if !mayMintUntil(c, req.Data.Attributes.ExpiredAt) {
 		return

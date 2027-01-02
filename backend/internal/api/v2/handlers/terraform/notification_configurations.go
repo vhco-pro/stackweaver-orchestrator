@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -65,6 +66,14 @@ func NewNotificationConfigurationHandlerV2(
 
 func ncError(c *gin.Context, status int, title, detail string) {
 	jsonapi.WriteError(c, status, title, detail)
+}
+
+func validateNotificationName(c *gin.Context, name *string) bool {
+	if name != nil && utf8.RuneCountInString(*name) > 255 {
+		jsonapi.WriteAttributeError(c, "Invalid Attribute", "name", "name must be at most 255 characters")
+		return false
+	}
+	return true
 }
 
 // ncRequest is the JSON:API create/update body (type: notification-configurations).
@@ -279,8 +288,14 @@ func (h *NotificationConfigurationHandlerV2) buildFromRequest(c *gin.Context) (*
 		ncError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "name is required")
 		return nil, false
 	}
+	if !validateNotificationName(c, req.Data.Attributes.Name) {
+		return nil, false
+	}
 	if req.Data.Attributes.DestinationType == nil {
 		ncError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "destination-type is required")
+		return nil, false
+	}
+	if refuseUnusableNotificationURL(c, &req.Data) {
 		return nil, false
 	}
 	nc := &models.NotificationConfiguration{}
@@ -289,6 +304,17 @@ func (h *NotificationConfigurationHandlerV2) buildFromRequest(c *gin.Context) (*
 		return nil, false
 	}
 	return nc, true
+}
+
+// refuseUnusableNotificationURL answers a request whose url no delivery could be sent to. An empty
+// url clears the destination.
+func refuseUnusableNotificationURL(c *gin.Context, data *notificationConfigurationData) bool {
+	u := data.Attributes.URL
+	if u == nil || *u == "" || validTaskURL(*u) {
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", "url", "url must be an http or https address")
+	return true
 }
 
 func validateRunEmailRecipients(c *gin.Context, nc *models.NotificationConfiguration) bool {
@@ -544,6 +570,12 @@ func (h *NotificationConfigurationHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	if !jsonapi.ValidatePatchID(c, req.Data.ID, nc.ID, "resource") {
+		return
+	}
+	if !validateNotificationName(c, req.Data.Attributes.Name) {
+		return
+	}
+	if refuseUnusableNotificationURL(c, &req.Data.notificationConfigurationData) {
 		return
 	}
 	loaded := *nc

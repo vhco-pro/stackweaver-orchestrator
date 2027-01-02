@@ -698,6 +698,7 @@ func TestWorkflowGraph_TemplateChangedWhileChecked(t *testing.T) {
 	t.Cleanup(func() {
 		f.exec(t, "UPDATE ansible_job_templates SET inventory_id = ? WHERE id = ?", template.InventoryID, own)
 	})
+	f.grant(t, &models.TeamOrganizationAccess{ReadAnsibleInventories: true}, map[uuid.UUID]string{f.projectID: "admin"}) // the step names an organization-wide inventory
 	doc := f.readGraph(t)
 	doc.add("new", map[string]any{"node-type": "job_template", "identifier": "new"}, map[string]string{"job-template": own.String(), "inventory": template.InventoryID.String()})
 	request := doc.encode(t)

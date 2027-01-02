@@ -1631,3 +1631,32 @@ func TestStateVersionContract_OutputFootprintAdmission(t *testing.T) {
 		t.Fatal("the test did not reach four overlapping footprint queries")
 	}
 }
+
+// The caller names the version it showed; another version in between means the address may hold
+// something else, so nothing is removed.
+func TestStateVersionContract_RemovalRefusesAChangedState(t *testing.T) {
+	f := setupStateVersionContract(t)
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	upload := func(serial int) string {
+		t.Helper()
+		f.lockBy(t, &f.owner.ID)
+		code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, serial, "", ""))
+		if code != http.StatusCreated {
+			t.Fatalf("uploading state: HTTP %d %s", code, body)
+		}
+		f.lockBy(t, nil)
+		return decodeStateVersion(t, body).ID
+	}
+	remove := func(version string) (int, []byte) {
+		doc := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"address":"null_resource.a","state-version-id":%q}}}`, version)
+		return f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource", doc)
+	}
+	shown := upload(1)
+	current := upload(2)
+	if code, body := remove(shown); code != http.StatusConflict || !strings.Contains(string(body), "has changed") {
+		t.Fatalf("removal from a replaced version: HTTP %d %s, want 409", code, body)
+	}
+	if code, body := remove(current); code != http.StatusCreated {
+		t.Fatalf("removal from the current version: HTTP %d %s, want 201", code, body)
+	}
+}

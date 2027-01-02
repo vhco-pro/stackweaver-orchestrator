@@ -86,6 +86,17 @@ func TestScopedTokens_TokenRoutesNeedAnAdminKey(t *testing.T) {
 		}
 	}
 
+	t.Run("a past expiry is refused and the working token stays", func(t *testing.T) {
+		key := f.scopedKey(t, "org:"+org+":admin")
+		past := time.Now().Add(-time.Minute)
+		for _, path := range []string{orgToken, auditToken, teamToken} {
+			if rec := f.do(t, key, http.MethodPost, path, tokenBody(&past)); rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("POST %s with a past expired-at = %d, want 422", path, rec.Code)
+			}
+		}
+		stillWorks(t)
+	})
+
 	t.Run("an expiring admin key mints nothing that outlives it", func(t *testing.T) {
 		expires := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 		key := f.expiringKey(t, expires, "org:"+org+":admin")

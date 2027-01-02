@@ -20,6 +20,8 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
+const inventoryInputsChangedDetail = "The inputs of the inventory were changed while the job was launched. Launch it again."
+
 // launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
 // pool the launch may not use, a referent of another organization or another refused input is 400
 // with the service's sentence. An identity binding the pool does not offer and an extra-vars value
@@ -42,6 +44,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
 	case errors.Is(err, ansible.ErrTemplateChanged):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templateChangedDetail)
+	case errors.Is(err, ansible.ErrInventoryInputsChanged):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", inventoryInputsChangedDetail)
 	case errors.Is(err, ansible.ErrCallbackJobRelaunch):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", callbackJobRelaunchDetail)
 	case errors.Is(err, ansible.ErrRunImageUnavailable):

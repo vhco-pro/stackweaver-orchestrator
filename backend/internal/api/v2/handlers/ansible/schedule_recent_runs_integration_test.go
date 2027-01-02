@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -182,9 +183,13 @@ func TestScheduleRecentRuns_SyncsAndWorkflows(t *testing.T) {
 	if len(got.RecentRuns) != 1 || got.RecentRuns[0].ID != queued.ID || got.RecentRuns[0].Kind != "inventory-sync" || got.RecentRuns[0].Status != "pending" {
 		t.Fatalf("queued: %+v", got.RecentRuns)
 	}
+	if got.RecentRuns[0].StartedAt != nil {
+		t.Errorf("a queued sync reports the start %s", *got.RecentRuns[0].StartedAt)
+	}
 	// A launcher claims it: the history row attaches and the run keeps its place.
 	syncRun := uuid.New()
-	if err := f.db.Model(&models.WorkItem{}).Where("id = ?", queued.ID).Updates(map[string]any{"status": models.WorkItemStatusRunning, "sync_run_id": syncRun}).Error; err != nil {
+	claimed := queued.CreatedAt.Add(2 * time.Minute)
+	if err := f.db.Model(&models.WorkItem{}).Where("id = ?", queued.ID).Updates(map[string]any{"status": models.WorkItemStatusRunning, "sync_run_id": syncRun, "started_at": claimed}).Error; err != nil {
 		t.Fatal(err)
 	}
 	canceled := item(t, &s, models.WorkItemStatusCanceled, 30*time.Minute)
@@ -193,6 +198,9 @@ func TestScheduleRecentRuns_SyncsAndWorkflows(t *testing.T) {
 	if len(got.RecentRuns) != 2 || got.RecentRuns[0].ID != canceled.ID || got.RecentRuns[0].Status != "canceled" ||
 		got.RecentRuns[1].ID != queued.ID || got.RecentRuns[1].Status != "running" {
 		t.Errorf("after claim and cancel: %+v", got.RecentRuns)
+	}
+	if start := got.RecentRuns[1].StartedAt; start == nil || *start != jsonapi.FormatTime(claimed) {
+		t.Errorf("the claimed sync's start is %v, want its claim at %s", start, claimed)
 	}
 	if got.RecentRunCounts.Running != 1 || got.RecentRunCounts.Canceled != 1 || got.LatestFailure != nil {
 		t.Errorf("counts %+v, latest failure %+v", got.RecentRunCounts, got.LatestFailure)

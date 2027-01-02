@@ -1617,7 +1617,7 @@ type CreateVariableSetVariableRequestV2 struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"` // Must be "vars"
 		Attributes struct {
-			Key string `json:"key"`
+			Key string `json:"key" doc:"Required. An empty key returns 422."`
 			// Value carries no `required` binding (#674) - see CreateVariableRequestV2 for why an
 			// empty value is legitimate and where the HCL combination is rejected instead.
 			Value       string `json:"value"`

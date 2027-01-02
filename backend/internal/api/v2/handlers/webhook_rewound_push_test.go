@@ -495,6 +495,31 @@ func TestRewoundPush_WithoutAFileListRunsOnlyAtTheHead(t *testing.T) {
 	}
 }
 
+// GitHub lists at most 2048 commits of a push, so a push that lists that many may have changed any file.
+func TestPush_AFullCommitListReachesEveryWorkspace(t *testing.T) {
+	f := setupCapture(t)
+	a, _ := f.pathWorkspaces(t)
+	push := func(before, commit string, commits int) {
+		body := f.githubPush(commit)
+		body["before"] = before
+		listed := make([]map[string]any, commits)
+		for i := range listed {
+			listed[i] = map[string]any{"id": commit, "modified": []string{"README.md"}}
+		}
+		body["commits"] = listed
+		f.github(t, "push", body)
+	}
+	push("", captureNext, 2047)
+	if got := f.runsAt(t, a); got != "" {
+		t.Errorf("runs after a push that lists every commit = %q, want none", got)
+	}
+	f.handler.branchHead = func(context.Context, *models.Workspace) (string, error) { return captureHead, nil }
+	push(captureNext, captureHead, 2048)
+	if got := f.runsAt(t, a); got != "abcd pending" {
+		t.Errorf("runs after a push that lists 2048 commits = %q, want one", got)
+	}
+}
+
 // When the capture of a rewound push errors, delivering it again tries again.
 func TestRewoundPush_AFailedCaptureCanBeRetried(t *testing.T) {
 	f := setupCapture(t)

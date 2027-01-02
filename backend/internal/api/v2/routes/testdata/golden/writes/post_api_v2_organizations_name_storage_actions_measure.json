@@ -23,7 +23,7 @@
         "storage-quota": null,
         "storage-quota-level": "none",
         "total-bytes": 0,
-        "unsized-count": 23
+        "unsized-count": 24
       },
       "id": "\u003cuuid\u003e",
       "type": "storage-usage"

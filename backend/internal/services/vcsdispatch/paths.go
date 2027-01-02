@@ -7,7 +7,6 @@ package vcsdispatch
 import (
 	"encoding/json"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -73,7 +72,7 @@ func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
 		return len(changedFiles) > 0
 	}
 	for _, prefix := range prefixes {
-		normalized := normalizeRepoPath(prefix)
+		normalized := repoDirectory(prefix)
 		if normalized == "" {
 			logger.Infof("Workspace %s - trigger prefix %q is the repository root, matching all changes", workspace.ID, prefix)
 			return len(changedFiles) > 0
@@ -82,11 +81,12 @@ func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
 	}
 
 	// A file counts when it is one of the monitored paths or sits underneath one, so
-	// "infra/prod" matches "infra/prod/main.tf" but not "infra/production/main.tf".
+	// "infra/prod" matches "infra/prod/main.tf" but not "infra/production/main.tf". A changed path above
+	// a monitored directory is a submodule that holds it.
 	for _, file := range changedFiles {
 		normalizedFile := changedRepoPath(file)
 		for _, dir := range monitored {
-			if normalizedFile == dir || strings.HasPrefix(normalizedFile, dir+"/") {
+			if normalizedFile == dir || strings.HasPrefix(normalizedFile, dir+"/") || strings.HasPrefix(dir, normalizedFile+"/") {
 				logger.Infof("Workspace %s - file %q matches monitored path %q", workspace.ID, file, dir)
 				return true
 			}
@@ -101,16 +101,17 @@ func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
 // empty for the root.
 func sourceDirectory(workspace *models.Workspace) string {
 	if workspace.PreparationTool == "" {
-		return normalizeRepoPath(workspace.WorkingDirectory)
+		return repoDirectory(workspace.WorkingDirectory)
 	}
-	directory := normalizeRepoPath(workspace.PreparationDirectory)
-	if directory == "" {
-		return ""
+	return repoDirectory(workspace.PreparationDirectory)
+}
+
+// repoDirectory is a configured directory as changed paths name it, empty for the repository root.
+func repoDirectory(raw string) string {
+	if directory := path.Clean(normalizeRepoPath(raw)); directory != "." {
+		return directory
 	}
-	if directory = path.Clean(directory); directory == "." {
-		return ""
-	}
-	return directory
+	return ""
 }
 
 // workspaceMatchesPatterns reports whether any changed file matches any trigger pattern.
@@ -223,59 +224,17 @@ func changedRepoPath(path string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(path, "/"), "./")
 }
 
-// NeedsFileList reports whether a path rule can narrow which pushes a resource receives.
-func NeedsFileList(resource any) bool {
-	switch value := resource.(type) {
-	case *models.Workspace:
-		if !value.FileTriggersEnabled {
-			return false
-		}
-		if len(decodeTriggerList(value.TriggerPatterns)) > 0 {
-			return true
-		}
-		prefixes := decodeTriggerList(value.TriggerPrefixes)
-		if slices.ContainsFunc(prefixes, func(prefix string) bool { return normalizeRepoPath(prefix) == "" }) {
-			return false
-		}
-		return sourceDirectory(value) != "" || len(prefixes) > 0
-	case *models.AnsibleInventory:
-		return normalizeRepoPath(value.InventoryPath) != ""
-	case *models.AnsiblePlaybook:
-		return playbookDirectory(value) != ""
-	default:
+// NeedsFileList reports whether a path rule of the workspace can narrow which pushes reach it.
+func NeedsFileList(workspace *models.Workspace) bool {
+	if !workspace.FileTriggersEnabled {
+		return false
+	}
+	if len(decodeTriggerList(workspace.TriggerPatterns)) > 0 {
 		return true
 	}
-}
-
-// InventoryAffected matches the inventory's path or a path below its directory.
-func InventoryAffected(inventory *models.AnsibleInventory, files Files) bool {
-	return affectsPath(normalizeRepoPath(inventory.InventoryPath), files)
-}
-
-// PlaybookAffected matches paths in the playbook's directory.
-func PlaybookAffected(playbook *models.AnsiblePlaybook, files Files) bool {
-	return affectsPath(playbookDirectory(playbook), files)
-}
-
-func playbookDirectory(playbook *models.AnsiblePlaybook) string {
-	// Older registrations may still hold the path as entered.
-	file := path.Clean(strings.TrimLeft(filepath.ToSlash(playbook.PlaybookPath), "/"))
-	lastSlash := strings.LastIndexByte(file, '/')
-	if lastSlash < 0 {
-		return ""
+	prefixes := decodeTriggerList(workspace.TriggerPrefixes)
+	if slices.ContainsFunc(prefixes, func(prefix string) bool { return repoDirectory(prefix) == "" }) {
+		return false
 	}
-	return file[:lastSlash]
-}
-
-func affectsPath(rule string, files Files) bool {
-	if !files.Complete {
-		return true
-	}
-	if rule == "" {
-		return len(files.Paths) > 0
-	}
-	return slices.ContainsFunc(files.Paths, func(file string) bool {
-		path := changedRepoPath(file)
-		return path == rule || strings.HasPrefix(path, rule+"/")
-	})
+	return sourceDirectory(workspace) != "" || len(prefixes) > 0
 }

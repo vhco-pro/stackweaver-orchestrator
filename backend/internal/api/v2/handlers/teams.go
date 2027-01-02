@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -108,6 +109,18 @@ func refuseLongProvider(c *gin.Context, provider jsonapi.Nullable[string]) bool 
 		return false
 	}
 	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("sso-provider-id must be at most %d characters", maxSSOProviderID))
+	return true
+}
+
+// maxSSOTeamID is the longest group ID a team can name, in characters (teams.sso_team_id).
+const maxSSOTeamID = 255
+
+// refuseLongGroup answers 422 and returns true for a group ID the team cannot store.
+func refuseLongGroup(c *gin.Context, group jsonapi.Nullable[string]) bool {
+	if utf8.RuneCountInString(group.Value) <= maxSSOTeamID {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("sso-team-id must be at most %d characters", maxSSOTeamID))
 	return true
 }
 
@@ -360,6 +373,7 @@ func formatTeamResponse(team *repository.TeamWithSSOProvider) *TeamResource {
 		Type: "teams",
 		Attributes: TeamAttributes{
 			Name:                       team.Name,
+			Description:                team.Description,
 			Visibility:                 visibility,
 			UsersCount:                 len(team.Members),
 			AllowMemberTokenManagement: team.AllowMemberTokenManagement,
@@ -547,7 +561,7 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 
 	// Before every other check on the request, so the answer does not depend on which of them
 	// would also refuse it.
-	if refuseOwnersMapping(c, attrs.Name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) {
+	if refuseOwnersMapping(c, attrs.Name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) || refuseLongGroup(c, attrs.SSOTeamID) {
 		return
 	}
 
@@ -830,7 +844,7 @@ func (h *TeamHandlerV2) update(c *gin.Context, user *models.User, org *models.Or
 		if name == "" {
 			name = team.Name
 		}
-		if refuseOwnersMapping(c, name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) {
+		if refuseOwnersMapping(c, name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) || refuseLongGroup(c, attrs.SSOTeamID) {
 			return errAnswered
 		}
 		if !allowSystemTeamRename(c, team, attrs.Name) {

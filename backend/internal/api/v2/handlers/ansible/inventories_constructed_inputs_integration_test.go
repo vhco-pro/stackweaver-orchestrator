@@ -168,9 +168,9 @@ func TestConstructedInventoryInputs_AreInventoriesTheEditorMayRead(t *testing.T)
 			t.Errorf("inputs = %v, want %v", got, want)
 		}
 	})
-	t.Run("allowed: an inventory of a project the editor may read", func(t *testing.T) {
-		read := "read"
-		if err := f.db.Create(&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: other.ID, Access: &read}).Error; err != nil {
+	t.Run("allowed: an inventory of a project the editor may run jobs in", func(t *testing.T) {
+		write := "write"
+		if err := f.db.Create(&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: other.ID, Access: &write}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if code, detail := set(t, f.static, elsewhere.ID); code != http.StatusOK {

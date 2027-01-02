@@ -402,6 +402,10 @@ func TestCreateVariableSet_InlineVariables(t *testing.T) {
 				"type":       "vars",
 				"attributes": map[string]any{"key": "DEFAULT_CAT_EMPTY", "value": "v2", "category": ""},
 			},
+			map[string]any{
+				"type":       "vars",
+				"attributes": map[string]any{"key": "TOKEN", "value": secret, "sensitive": true},
+			},
 		})
 		if code != http.StatusCreated {
 			t.Fatalf("status = %d, want 201 (body: %s)", code, body)
@@ -415,6 +419,9 @@ func TestCreateVariableSet_InlineVariables(t *testing.T) {
 					WorkspaceCount int `json:"workspace-count"`
 					ProjectCount   int `json:"project-count"`
 				} `json:"attributes"`
+				Relationships struct {
+					Vars VarsetVarsRelationship `json:"vars"`
+				} `json:"relationships"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal([]byte(body), &doc); err != nil {
@@ -423,20 +430,40 @@ func TestCreateVariableSet_InlineVariables(t *testing.T) {
 		if doc.Data.ID == "" {
 			t.Fatalf("missing variable set id in %s", body)
 		}
-		if doc.Data.Attributes.VarCount != 4 || doc.Data.Attributes.WorkspaceCount != 1 || doc.Data.Attributes.ProjectCount != 1 {
-			t.Errorf("counts = %+v, want var=4 workspace=1 project=1", doc.Data.Attributes)
+		if doc.Data.Attributes.VarCount != 5 || doc.Data.Attributes.WorkspaceCount != 1 || doc.Data.Attributes.ProjectCount != 1 {
+			t.Errorf("counts = %+v, want var=5 workspace=1 project=1", doc.Data.Attributes)
 		}
 
 		storedVars, err := vsvRepo.ListByVariableSet(doc.Data.ID)
 		if err != nil {
 			t.Fatalf("loading stored variables: %v", err)
 		}
-		if len(storedVars) != 4 {
-			t.Fatalf("stored %d variables, want 4", len(storedVars))
+		if len(storedVars) != 5 {
+			t.Fatalf("stored %d variables, want 5", len(storedVars))
 		}
 		byKey := make(map[string]models.VariableSetVariable, len(storedVars))
 		for _, v := range storedVars {
 			byKey[v.Key] = v
+		}
+		reported := doc.Data.Relationships.Vars.Data
+		if len(reported) != len(storedVars) {
+			t.Errorf("create reports %d variable resources, want %d", len(reported), len(storedVars))
+		}
+		seen := make(map[string]bool)
+		for _, v := range reported {
+			key := v.Attributes.Key
+			stored, ok := byKey[key]
+			if !ok || seen[key] || v.Type != "vars" || v.ID != stored.ID {
+				t.Errorf("create reports variable %q with type %q and ID %q, want the stored resource", key, v.Type, v.ID)
+			}
+			seen[key] = true
+			wantValue := stored.Value
+			if stored.Sensitive {
+				wantValue = maskedValue
+			}
+			if v.Attributes.Value != wantValue || v.Attributes.Sensitive != stored.Sensitive {
+				t.Errorf("create reports incorrect value or sensitivity for %q", key)
+			}
 		}
 
 		plain, ok := byKey["PLAIN_EMPTY"]

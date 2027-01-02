@@ -78,6 +78,7 @@
     "data": {
       "attributes": {
         "allow-member-token-management": false,
+        "description": "Updated by the golden write harness",
         "name": "golden-write-renamed",
         "organization-access": {
           "access-secret-teams": false,

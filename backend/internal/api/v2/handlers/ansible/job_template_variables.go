@@ -96,10 +96,12 @@ var errVariableAnswered = errors.New("job template variable write answered")
 // template's credentials are used with (templateCredentialUse): a caller who may not use credentials
 // changes none of them while the template holds a credential. That is decided under the template's
 // row lock, the lock that attaching a credential takes, and write then runs in the same transaction.
-// A caller who may use credentials writes without it.
+//
+// For the same reason a change of what the jobs get takes what naming the template's inventory takes
+// (namedInventoryAccepted): write asks runs before it makes one, and returns its error.
 //
 // A refusal is answered here and returned as errVariableAnswered; any other error is write's.
-func (h *JobTemplateVariableHandlerV2) writeVariable(c *gin.Context, template *models.AnsibleJobTemplate, write func(*repository.AnsibleJobTemplateVariableRepository) error) error {
+func (h *JobTemplateVariableHandlerV2) writeVariable(c *gin.Context, template *models.AnsibleJobTemplate, write func(repo *repository.AnsibleJobTemplateVariableRepository, runs func() error) error) error {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -109,15 +111,17 @@ func (h *JobTemplateVariableHandlerV2) writeVariable(c *gin.Context, template *m
 	if !ok {
 		return errVariableAnswered
 	}
-	if mayUse {
-		return write(h.templateVariableRepo)
-	}
 	_, err = h.templateRepo.UpdateLocked(c.Request.Context(), template.ID, func(tx *gorm.DB, locked *models.AnsibleJobTemplate) (map[string]any, error) {
-		if len(locked.Credentials) > 0 {
+		if !mayUse && len(locked.Credentials) > 0 {
 			refuseCredentialUse(c)
 			return nil, errVariableAnswered
 		}
-		return nil, write(repository.NewAnsibleJobTemplateVariableRepository(tx))
+		return nil, write(repository.NewAnsibleJobTemplateVariableRepository(tx), func() error {
+			if !namedInventoryAccepted(c, tx, h.rbacService.On(tx), user.ID, locked.Project.OrganizationID, locked.ProjectID, locked.InventoryID, "") {
+				return errVariableAnswered
+			}
+			return nil
+		})
 	})
 	return err
 }
@@ -282,7 +286,10 @@ func (h *JobTemplateVariableHandlerV2) Create(c *gin.Context) {
 		Sensitive:     req.Data.Attributes.Sensitive,
 	}
 
-	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) error {
+	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository, runs func() error) error {
+		if err := runs(); err != nil {
+			return err
+		}
 		return repo.Create(variable)
 	}); err != nil {
 		if errors.Is(err, errVariableAnswered) {
@@ -372,8 +379,19 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 	// encryption follows the locked row's sensitivity and the requested one, so a value written
 	// while another request makes the variable sensitive is never stored in plain text (#1330).
 	var updated *models.AnsibleJobTemplateVariable
-	err = h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) (err error) {
+	err = h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository, runs func() error) (err error) {
 		updated, err = repo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, variable *models.AnsibleJobTemplateVariable) (map[string]any, error) {
+			changes := (attrs.Key != "" && attrs.Key != variable.Key) || (attrs.Category != "" && attrs.Category != variable.Category) ||
+				(attrs.HCL != nil && *attrs.HCL != variable.HCL)
+			if attrs.Value != "" {
+				// A value that is not shown is never compared: the answer would say whether a guess matched.
+				changes = changes || variable.Sensitive || variable.Encrypted || attrs.Value != variable.Value
+			}
+			if changes {
+				if err := runs(); err != nil {
+					return nil, err
+				}
+			}
 			columns := map[string]any{}
 			if attrs.Key != "" {
 				columns["key"] = attrs.Key
@@ -488,7 +506,10 @@ func (h *JobTemplateVariableHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// Delete variable
-	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) error {
+	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository, runs func() error) error {
+		if err := runs(); err != nil {
+			return err
+		}
 		return repo.Delete(variableID)
 	}); err != nil {
 		if errors.Is(err, errVariableAnswered) {

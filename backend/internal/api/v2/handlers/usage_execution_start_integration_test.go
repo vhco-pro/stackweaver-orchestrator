@@ -6,7 +6,10 @@ package handlers
 
 import (
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -95,5 +98,55 @@ func TestUsageExecution_StartOpensOneRecord(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A launcher may spell a job's ID another way than the API does. The record carries the one spelling
+// every settlement looks for.
+func TestUsageExecution_AnotherSpellingOfTheJobID(t *testing.T) {
+	cfg := startRouteCases[0]
+	for name, end := range map[string]func(*testing.T, *claimRouteFixture, string){
+		"cancel": func(t *testing.T, f *claimRouteFixture, id string) {
+			if ok, err := f.handler.ansibleJobRepo.CancelIfActive(uuid.MustParse(id), time.Now()); err != nil || !ok {
+				t.Fatalf("cancel = %t, %v", ok, err)
+			}
+		},
+		"startup report": func(t *testing.T, f *claimRouteFixture, id string) {
+			if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+strings.ToUpper(id)+"/complete", f.startupFailure(cfg)); rec.Code != http.StatusOK {
+				t.Fatalf("startup report = HTTP %d: %s", rec.Code, rec.Body)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupClaimRouteFixture(t)
+			id, _ := f.seedStart(t, cfg)
+			if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+strings.ToUpper(id)+"/start", f.expected(cfg)); rec.Code != http.StatusOK {
+				t.Fatalf("start = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			end(t, f, id)
+			rows := usageExecutionsFor(t, f.db, f.orgA)
+			if len(rows) != 1 || rows[0].WorkID != id || rows[0].EndedAt == nil {
+				t.Fatalf("want one closed record for %s, got %+v", id, rows)
+			}
+		})
+	}
+}
+
+// A launcher that reports an offer as failed without ever having started it did no work.
+func TestUsageExecution_FailedOfferIsNoExecution(t *testing.T) {
+	for _, cfg := range startRouteCases {
+		t.Run(cfg.name, func(t *testing.T) {
+			f := setupClaimRouteFixture(t)
+			id, table := f.seedStart(t, cfg)
+			if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", f.startupFailure(cfg)); rec.Code != http.StatusOK {
+				t.Fatalf("startup report = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if status := f.unplacedRow(t, table, id).Status; status != "failed" && status != "errored" {
+				t.Fatalf("the offer ended as %q, want it failed", status)
+			}
+			if rows := usageExecutionsFor(t, f.db, f.orgA); len(rows) != 0 {
+				t.Fatalf("an offer that never started left usage records: %+v", rows)
+			}
+		})
 	}
 }

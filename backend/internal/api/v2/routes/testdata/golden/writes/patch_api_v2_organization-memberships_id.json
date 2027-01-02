@@ -64,7 +64,12 @@
           }
         },
         "teams": {
-          "data": []
+          "data": [
+            {
+              "id": "\u003cuuid\u003e",
+              "type": "teams"
+            }
+          ]
         },
         "user": {
           "data": {

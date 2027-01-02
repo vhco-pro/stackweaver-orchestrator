@@ -144,11 +144,12 @@ func requeuedImagePull(report *models.ImagePull) any {
 }
 
 // updateRunnerAfterClaim counts reservations as well as active work across all engines.
-// The runner lock makes the subsequent count observe earlier committed outcomes.
+// The runner lock makes the subsequent count observe earlier committed outcomes. It is the one an update
+// of the row takes, not a full one: each concurrent claim's new rows refer to the runner and hold its key.
 // Its conditional update preserves an offline or errored launcher's state.
 func updateRunnerAfterClaim(tx *gorm.DB, runnerID uuid.UUID) error {
 	var runner models.Runner
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&runner, "id = ?", runnerID).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").First(&runner, "id = ?", runnerID).Error; err != nil {
 		return err
 	}
 	var count int64

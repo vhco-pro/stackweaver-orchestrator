@@ -220,7 +220,8 @@ func (h *TeamMemberHandlerV2) AddOrganizationMemberships(c *gin.Context) {
 
 	logger.Debugf("TeamMember AddOrganizationMemberships - Team ID: %s, Memberships: %d", teamIDStr, len(req.Data))
 
-	// Process each organization membership
+	// Check the whole batch first, so a stale entry adds nobody.
+	membershipIDs := make([]uuid.UUID, 0, len(req.Data))
 	for _, membershipRef := range req.Data {
 		if membershipRef.Type != "organization-memberships" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid type, expected 'organization-memberships'")
@@ -233,27 +234,41 @@ func (h *TeamMemberHandlerV2) AddOrganizationMemberships(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Invalid organization membership ID: %s", membershipRef.ID))
 			return
 		}
-
-		err = h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, membershipID, "")
-		switch {
-		case errors.Is(err, repository.ErrTeamNotFound):
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		member, err := h.orgRepo.GetMemberByID(membershipID)
+		if err == nil && member.OrganizationID != team.OrganizationID {
+			err = repository.ErrMembershipInOtherOrganization
+		}
+		if h.writeAddError(c, team, membershipID, err) {
 			return
-		case errors.Is(err, repository.ErrMembershipInOtherOrganization):
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization membership must belong to the same organization as the team")
-			return
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s. This may indicate the membership was deleted or recreated with a different ID.", membershipRef.ID))
-			return
-		case err != nil:
-			logger.Errorf("Adding organization membership %s to team %s: %v", membershipID, team.ID, err)
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
+		}
+		membershipIDs = append(membershipIDs, membershipID)
+	}
+	for _, membershipID := range membershipIDs {
+		if h.writeAddError(c, team, membershipID, h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, membershipID, "")) {
 			return
 		}
 	}
 
 	// TFE returns 204 No Content on success
 	c.Status(http.StatusNoContent)
+}
+
+// writeAddError answers a failed add of one organization membership and returns true.
+func (h *TeamMemberHandlerV2) writeAddError(c *gin.Context, team *models.Team, membershipID uuid.UUID, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, repository.ErrTeamNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+	case errors.Is(err, repository.ErrMembershipInOtherOrganization):
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization membership must belong to the same organization as the team")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s. This may indicate the membership was deleted or recreated with a different ID.", membershipID))
+	default:
+		logger.Errorf("Adding organization membership %s to team %s: %v", membershipID, team.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
+	}
+	return true
 }
 
 // RemoveOrganizationMemberships handles DELETE /api/v2/teams/:id/relationships/organization-memberships
@@ -366,33 +381,45 @@ func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 		return
 	}
 
+	// Check the whole batch first, so a stale entry adds nobody.
+	members := make([]*models.OrganizationMember, 0, len(req.Data))
 	for _, userRef := range req.Data {
 		if userRef.Type != "users" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid type, expected 'users'")
 			return
 		}
 		member, err := h.orgRepo.GetMemberByEmail(team.OrganizationID, userRef.ID)
-		if err == nil {
-			err = h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, member.ID, userRef.ID)
+		if h.writeAddUserError(c, team, userRef.ID, err) {
+			return
 		}
-		switch {
-		case errors.Is(err, repository.ErrTeamNotFound):
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
-			return
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("%q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
-			return
-		case errors.Is(err, repository.ErrInviteEmailMoved):
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address %q no longer belongs to the account it matched. Try again.", userRef.ID))
-			return
-		case err != nil:
-			logger.Errorf("Adding address to team %s: %v", team.ID, err)
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
+		members = append(members, member)
+	}
+	for i, member := range members {
+		email := req.Data[i].ID
+		if h.writeAddUserError(c, team, email, h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, member.ID, email)) {
 			return
 		}
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// writeAddUserError answers a failed add of one address and returns true.
+func (h *TeamMemberHandlerV2) writeAddUserError(c *gin.Context, team *models.Team, email string, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, repository.ErrTeamNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("%q is not a member of this organization - add them to the organization before adding them to a team", email))
+	case errors.Is(err, repository.ErrInviteEmailMoved):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address %q no longer belongs to the account it matched. Try again.", email))
+	default:
+		logger.Errorf("Adding address to team %s: %v", team.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
+	}
+	return true
 }
 
 // RemoveUsers handles DELETE /api/v2/teams/:id/relationships/users

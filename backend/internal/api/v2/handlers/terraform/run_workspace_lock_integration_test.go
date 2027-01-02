@@ -721,3 +721,36 @@ func TestEndedApply_IsExplainedUntilAnAdminForcesIt(t *testing.T) {
 		}
 	}
 }
+
+// A delete that lands between the lock and its answer leaves no workspace to describe.
+func TestWorkspaceLock_DeletedBeforeTheAnswer(t *testing.T) {
+	f := setupRunLockFixture(t)
+	const hook = "test:delete-after-lock"
+	deleted := false
+	if err := f.db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if deleted || tx.Statement.Table != "workspaces" {
+			return
+		}
+		if _, inTransaction := tx.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+			return
+		}
+		result := tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE workspaces SET deleted_at = now() WHERE id = ? AND locked", f.workspace)
+		if result.Error != nil {
+			t.Error(result.Error)
+		}
+		deleted = result.RowsAffected > 0
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Query().Remove(hook); err != nil {
+			t.Error(err)
+		}
+	})
+	if rec := f.do(t, f.admin, http.MethodPost, "/workspaces/"+f.workspace+"/actions/lock", `{}`); rec.Code != http.StatusNotFound {
+		t.Errorf("lock of a workspace deleted meanwhile: %d %s, want 404", rec.Code, rec.Body.String())
+	}
+	if !deleted {
+		t.Error("the workspace was not deleted during the request")
+	}
+}

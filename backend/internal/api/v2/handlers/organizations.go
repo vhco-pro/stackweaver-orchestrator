@@ -348,6 +348,7 @@ type OrganizationPermissions struct {
 // (sessions are Zitadel's), typed as *int so the members stay present as JSON null.
 type OrganizationResponseAttributes struct {
 	Name                                              string  `json:"name"`
+	Description                                       string  `json:"description"`
 	ExternalID                                        string  `json:"external-id"`
 	CreatedAt                                         string  `json:"created-at"`
 	UpdatedAt                                         string  `json:"updated-at"`
@@ -409,6 +410,7 @@ func buildTFEOrganizationResponse(org *models.Organization) jsonapi.Resource[Org
 		Type: "organizations",
 		Attributes: OrganizationResponseAttributes{
 			Name:                                  org.Name,
+			Description:                           org.Description,
 			ExternalID:                            org.ID.String(),
 			CreatedAt:                             jsonapi.FormatTime(org.CreatedAt),
 			UpdatedAt:                             jsonapi.FormatTime(org.UpdatedAt),
@@ -492,8 +494,10 @@ func (h *OrganizationHandlerV2) applyOrgDefaultSettings(org *models.Organization
 
 	// TFE requires an agent pool when the default execution mode is agent (the provider raises
 	// "Default execution mode must be set to 'agent' when default_agent_pool_id is set" for the
-	// inverse); reject the incoherent state rather than store a default that cannot dispatch.
-	if org.DefaultExecutionMode == "agent" && org.DefaultAgentPoolID == nil {
+	// inverse); reject the incoherent state rather than store a default that cannot dispatch. Deleting
+	// the default pool leaves agent mode without one, which must not refuse a save of other settings.
+	touched := mode != nil || rels != nil && rels.DefaultAgentPool != nil
+	if touched && org.DefaultExecutionMode == "agent" && org.DefaultAgentPoolID == nil {
 		return "default-agent-pool is required when default-execution-mode is agent", false
 	}
 

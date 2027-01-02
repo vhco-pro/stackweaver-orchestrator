@@ -19,6 +19,7 @@
         "limit": "",
         "name": "golden-write-gated #\u003cunix-time\u003e",
         "permissions": {
+          "can-approve": false,
           "can-cancel": false,
           "can-relaunch": true
         },

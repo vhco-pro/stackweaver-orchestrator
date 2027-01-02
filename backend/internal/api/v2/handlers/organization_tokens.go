@@ -110,10 +110,23 @@ func mayManageTokens(c *gin.Context, orgID uuid.UUID) bool {
 	return false
 }
 
-// mayMintUntil refuses a token that would outlive the organization key asking for it: a key that
+// refuseExpired refuses an expiry that has already passed. Such a token never works, and minting it
+// would replace the working one. It writes the refusal and returns true.
+func refuseExpired(c *gin.Context, attribute string, expiresAt *time.Time) bool {
+	if expiresAt == nil || expiresAt.After(time.Now()) {
+		return false
+	}
+	jsonAPIError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", attribute+" must be in the future")
+	return true
+}
+
+// mayMintUntil refuses a token that has already expired, and one that would outlive the organization key asking for it: a key that
 // expires mints only tokens that expire no later than it does. Sessions, user tokens and keys
 // without an expiry are not limited. It writes the refusal and returns false.
 func mayMintUntil(c *gin.Context, expiresAt *time.Time) bool {
+	if refuseExpired(c, "expired-at", expiresAt) {
+		return false
+	}
 	raw, _ := c.Get("api_key")
 	key, ok := raw.(*models.APIKey)
 	if !ok || key.Kind != models.APIKeyKindOrg || key.ExpiresAt == nil {
@@ -161,12 +174,19 @@ func (h *OrganizationTokenHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Body is optional; a bare POST (no body) mints a non-expiring token.
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "expired-at")
+	if !ok {
+		return
+	}
 	var req orgTokenCreateRequest
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {
 			jsonAPIError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return
 		}
+	}
+	if unknown.Refuse(c) {
+		return
 	}
 	if !mayMintUntil(c, req.Data.Attributes.ExpiredAt) {
 		return

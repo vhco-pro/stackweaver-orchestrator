@@ -123,7 +123,7 @@ func (r *Reconciler) closeAbandoned(db *gorm.DB) error {
 	}
 	err := db.Raw(`
 		UPDATE usage_executions AS u
-		SET ended_at = now(), closed_by = 'reconciler'
+		SET ended_at = clock_timestamp(), closed_by = 'reconciler'
 		WHERE u.ended_at IS NULL AND CASE
 			WHEN u.kind IN ('plan', 'apply') THEN NOT EXISTS (
 				SELECT FROM runs r WHERE r.id = u.work_id AND r.attempt = u.attempt

@@ -5,6 +5,7 @@ package ansible
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // SetCredentialRepo wires the credential repository used by the template
@@ -148,6 +150,22 @@ func (r *CredentialIdentifierRequest) PrimaryType() (string, bool) {
 	return r.Data.Type, true
 }
 
+// changeCredentials makes one change of the template's credential set through change, under the lock
+// an update that replaces the set holds. The credentials are part of what the template runs with, so
+// it takes what naming the template's inventory takes. A refusal is answered here and returned as
+// errUpdateAnswered. A link that is to be attached and is there, or to be detached and is not, changes
+// nothing and asks nothing.
+func (h *PlaybookHandler) changeCredentials(c *gin.Context, userID, templateID, credentialID uuid.UUID, attached bool, change func(*repository.AnsibleJobTemplateRepository) error) error {
+	_, err := h.templateRepo.UpdateLocked(c.Request.Context(), templateID, func(tx *gorm.DB, locked *models.AnsibleJobTemplate) (map[string]any, error) {
+		held := slices.ContainsFunc(locked.Credentials, func(cred models.AnsibleCredential) bool { return cred.ID == credentialID })
+		if held != attached && !namedInventoryAccepted(c, tx, h.rbacService.On(tx), userID, locked.Project.OrganizationID, locked.ProjectID, locked.InventoryID, "") {
+			return nil, errUpdateAnswered
+		}
+		return nil, change(repository.NewAnsibleJobTemplateRepository(tx))
+	})
+	return err
+}
+
 // AttachTemplateCredential attaches a credential to the template's set,
 // enforcing the AWX multi-credential rule (one per type; multiple vaults with
 // distinct vault IDs).
@@ -192,7 +210,12 @@ func (h *PlaybookHandler) AttachTemplateCredential(c *gin.Context) {
 		return
 	}
 	// Under the template's lock, so the one-per-type check never reads a set an update is replacing.
-	if err := h.templateRepo.AttachCredentialLocked(c.Request.Context(), template.ID, cred); err != nil {
+	if err := h.changeCredentials(c, user.ID, template.ID, credID, true, func(repo *repository.AnsibleJobTemplateRepository) error {
+		return repo.AttachCredentialLocked(c.Request.Context(), template.ID, cred)
+	}); err != nil {
+		if errors.Is(err, errUpdateAnswered) {
+			return
+		}
 		var conflict *repository.CredentialSetConflictError
 		if errors.As(err, &conflict) && conflict.Variable != "" {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
@@ -216,7 +239,17 @@ func (h *PlaybookHandler) DetachTemplateCredential(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential ID")
 		return
 	}
-	if err := h.templateRepo.DetachCredentialLocked(c.Request.Context(), template.ID, credID); err != nil {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	if err := h.changeCredentials(c, user.ID, template.ID, credID, false, func(repo *repository.AnsibleJobTemplateRepository) error {
+		return repo.DetachCredentialLocked(c.Request.Context(), template.ID, credID)
+	}); err != nil {
+		if errors.Is(err, errUpdateAnswered) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to detach credential")
 		return
 	}

@@ -10,11 +10,13 @@
 package ansible
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/stretchr/testify/require"
 )
 
 func (f *requestContractFixture) storedChannel(t *testing.T) models.AnsibleNotificationTemplate {
@@ -24,6 +26,31 @@ func (f *requestContractFixture) storedChannel(t *testing.T) models.AnsibleNotif
 		t.Fatalf("reading the notification template: %v", err)
 	}
 	return row
+}
+
+func TestNotificationTemplateNameLength(t *testing.T) {
+	f := setupRequestContract(t)
+	create := "/organizations/" + f.orgName + "/ansible/notification-templates"
+	update := "/ansible/notification-templates/" + f.channelID
+	name := strings.Repeat("é", 255)
+	body := func(attrs string) string {
+		return `{"data":{"type":"ansible-notification-templates","attributes":{` + attrs + `}}}`
+	}
+	code, _, reply := f.call(t, http.MethodPatch, update, body(fmt.Sprintf(`"name":%q`, name)))
+	require.Equal(t, http.StatusOK, code, "%s", reply)
+
+	for _, request := range []struct{ method, path, attrs string }{
+		{http.MethodPost, create, fmt.Sprintf(`"name":%q,"notification-type":"webhook","config":{"url":"https://example.test/"}`, strings.Repeat("a", 256))},
+		{http.MethodPatch, update, fmt.Sprintf(`"name":%q`, name+"é")},
+	} {
+		t.Run(request.method, func(t *testing.T) {
+			code, _, reply := f.call(t, request.method, request.path, body(request.attrs))
+			require.Equal(t, http.StatusUnprocessableEntity, code, "%s", reply)
+			require.Contains(t, string(reply), "/data/attributes/name")
+			require.Contains(t, string(reply), "name must be at most 255 characters")
+		})
+	}
+	require.Equal(t, name, f.storedChannel(t).Name)
 }
 
 // AC-07: a rename that omits description keeps it.

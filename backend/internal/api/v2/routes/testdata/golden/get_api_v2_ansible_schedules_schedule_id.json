@@ -91,6 +91,7 @@
               "id": "\u003cuuid\u003e",
               "kind": "job",
               "scheduled-for": "\u003ctimestamp\u003e",
+              "started-at": "\u003ctimestamp\u003e",
               "status": "failed"
             }
           ],
@@ -165,6 +166,7 @@
               "id": "\u003cid\u003e",
               "kind": "playbook-sync",
               "scheduled-for": "\u003ctimestamp\u003e",
+              "started-at": "\u003ctimestamp\u003e",
               "status": "failed"
             }
           ],
@@ -234,6 +236,7 @@
               "id": "\u003cuuid\u003e",
               "kind": "workflow",
               "scheduled-for": "\u003ctimestamp\u003e",
+              "started-at": "\u003ctimestamp\u003e",
               "status": "failed"
             },
             {
@@ -242,6 +245,7 @@
               "id": "\u003cuuid\u003e",
               "kind": "workflow",
               "scheduled-for": null,
+              "started-at": "\u003ctimestamp\u003e",
               "status": "successful"
             },
             {
@@ -251,6 +255,7 @@
               "kind": "skipped",
               "reason": "previous_occurrence_queued",
               "scheduled-for": "\u003ctimestamp\u003e",
+              "started-at": null,
               "status": "skipped"
             }
           ],

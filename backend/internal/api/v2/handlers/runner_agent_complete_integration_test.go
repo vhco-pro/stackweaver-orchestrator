@@ -796,6 +796,25 @@ func TestRunnerCompletion_CanceledFinalReportPreservesCancellation(t *testing.T)
 	}
 }
 
+// Two failed starts on one launcher each start their claim and then recount the launcher's work. The
+// first to recount does not wait for the other, whose own recount would wait for it.
+func TestStartupFailure_RecountDoesNotWaitForAnotherClaim(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	other := f.db.Begin()
+	defer other.Rollback()
+	if err := other.Create(&models.RunnerJobExecution{RunnerID: f.runnerA1.ID, JobType: models.JobTypeAnsibleJob, JobID: uuid.New(), Status: models.JobExecutionStatusRunning}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL lock_timeout = '200ms'").Error; err != nil {
+			return err
+		}
+		return updateRunnerAfterClaim(tx, f.runnerA1.ID)
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestRunnerCompletion_ConcurrentDifferentClaimsReleaseRunnerCapacity(t *testing.T) {
 	f := setupClaimRouteFixture(t)
 	if err := f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("max_concurrent_jobs", 2).Error; err != nil {

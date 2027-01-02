@@ -736,6 +736,16 @@ func createTriggeredRun(ctx context.Context, tx *gorm.DB, src *models.Run, trigg
 		if err != nil {
 			return nil, err
 		}
+		// The settings may have changed while this waited for the lock: a run never applies by itself
+		// once that is turned off.
+		target, err = workspaces.GetByID(trigger.WorkspaceID)
+		progress.Report(ctx)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil //nolint:nilnil // The target workspace is gone: there is no run to create.
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading the target workspace again: %w", err)
+		}
 		// A trigger runs the latest version only if that version can be applied (#1297).
 		latest, err := versions.GetLatestByWorkspaceID(target.ID)
 		progress.Report(ctx)
