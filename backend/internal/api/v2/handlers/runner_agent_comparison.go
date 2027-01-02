@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
@@ -89,15 +91,35 @@ func (h *RunnerAgentHandler) bindCompletion(c *gin.Context, id string, req *JobC
 			return readComparisonCompletion(c, req, jobToken)
 		}
 	}
-	if err := c.ShouldBindJSON(req); err != nil {
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "the completion exceeds the size limit")
-			return false
+	return readCompletion(c, req)
+}
+
+// readCompletion reads the whole body, so nothing is stored from a report that goes on after its end,
+// is over the limit or never arrived in full.
+func readCompletion(c *gin.Context, req *JobCompleteRequest) bool {
+	decoder := json.NewDecoder(c.Request.Body)
+	err := decoder.Decode(req)
+	if err == nil {
+		if _, err = decoder.Token(); errors.Is(err, io.EOF) {
+			err = binding.Validator.ValidateStruct(req)
+		} else if err == nil {
+			err = errors.New("the completion goes on after its end")
 		}
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	}
+	if err == nil {
+		return true
+	}
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		jsonapi.WriteCodedError(c, http.StatusRequestEntityTooLarge, runnercontract.ErrorCodeRequestBodyTooLarge, "Request Entity Too Large", "the completion exceeds the size limit")
 		return false
 	}
-	return true
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		c.Header("Retry-After", "5")
+		jsonapi.WriteCodedError(c, http.StatusServiceUnavailable, runnercontract.ErrorCodeReportTooSlow, "Service Unavailable", "The report arrived too slowly.")
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	return false
 }
 
 func readComparisonCompletion(c *gin.Context, req *JobCompleteRequest, jobToken bool) bool {
