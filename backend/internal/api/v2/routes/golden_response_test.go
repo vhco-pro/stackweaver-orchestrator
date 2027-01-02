@@ -1171,6 +1171,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager,
 	seedInventoryCredential(t, db)
 	seedCredentialType(t, db)
 	seedPlanAndAssessment(t, db)
+	seedGoldenJobEvent(t, db)
 	seedVCSConnection(t, db)
 	seedGoldenUsage(t, db)
 
@@ -1230,6 +1231,23 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager,
 		families: resolveFamilies(db),
 		named:    resolveNamedParams(db),
 		prefixed: resolvePrefixParams(t, db),
+	}
+}
+
+func seedGoldenJobEvent(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	jobID, ok := firstID(db, "ansible_jobs")
+	if !ok {
+		t.Fatal("no seeded job for the event recording")
+	}
+	event := models.AnsibleJobEvent{
+		JobID: uuid.MustParse(jobID), Counter: 1, Event: "runner_on_ok",
+		Host: "example", Task: "Print status", Play: "Check hosts", Role: "status",
+		EventData: models.JobExtraVars{"stdout": "ok"},
+		Stdout:    "ok", Stderr: "", Timestamp: time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC),
+	}
+	if err := db.Create(&event).Error; err != nil {
+		t.Fatalf("seeding a job event: %v", err)
 	}
 }
 
@@ -1556,6 +1574,14 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 	if id, ok := firstID(db, "organizations"); ok {
 		p["organization_id"] = id
 	}
+	var assessed struct {
+		ID   string
+		Name string
+	}
+	if err := db.Raw(`SELECT w.id, w.name FROM workspaces w JOIN runs r ON r.workspace_id = w.id WHERE r.message = ?`, goldenAssessmentRunMessage).Scan(&assessed).Error; err == nil && assessed.ID != "" {
+		p["recording_assessed_workspace_id"] = assessed.ID
+		p["recording_assessed_workspace_name"] = assessed.Name
+	}
 	if name, ok := firstCol(db, "organizations", "name"); ok {
 		p["name"] = name // only reached when the family lookup misses
 		p["org_name"] = name
@@ -1814,6 +1840,24 @@ func (h *goldenHarness) capture(t *testing.T, router http.Handler, method, route
 		got.Variants = append(got.Variants, alternate.Body)
 		got.NullTypes = append(got.NullTypes, alternate.NullTypes...)
 	}
+	var assessmentParams map[string]string
+	query := "include=current_assessment_result"
+	switch key {
+	case goldenWorkspaceList:
+		query += "&search[name]=:recording_assessed_workspace_name"
+	case "GET /api/v2/workspaces/:id":
+		assessmentParams = map[string]string{"id": "recording_assessed_workspace_id"}
+	case "GET /api/v2/organizations/:name/workspaces/:workspace_name":
+		assessmentParams = map[string]string{"workspace_name": "recording_assessed_workspace_name"}
+	default:
+		return got
+	}
+	alternate := h.captureWithQuery(t, router, method, routePath, assessmentParams, query)
+	if alternate.Status != http.StatusOK {
+		t.Fatalf("recording %s with assessment results: HTTP %d", routePath, alternate.Status)
+	}
+	got.Variants = append(got.Variants, alternate.Body)
+	got.NullTypes = append(got.NullTypes, alternate.NullTypes...)
 	return got
 }
 

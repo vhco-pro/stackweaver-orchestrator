@@ -285,7 +285,7 @@ func authorizeJobPrincipal(c *gin.Context, p apikey.JobPrincipal, kind models.Jo
 const cancelMarker = logarchive.CancelMarker
 
 // jobCancelMarker is the last event of an Ansible job canceled while it ran.
-const jobCancelMarker = "Stackweaver: the job was canceled."
+const jobCancelMarker = logarchive.JobCancelMarker
 
 // finishedRunStatuses are the statuses after which an OpenTofu run has no job left to execute.
 var finishedRunStatuses = models.FinalRunStatuses()

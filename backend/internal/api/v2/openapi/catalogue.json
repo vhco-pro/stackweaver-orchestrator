@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "8508d2b9d264592832a1f98fcb840e9fc165b8a5be6bdd9a61f7f7adebf9db02",
+  "fingerprint": "d8bfd2fa6407a0bb61f6648b74d11deae994d0594629d07e221f1e5214aa8a7f",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -1475,7 +1475,7 @@
       "key": "get-api-v2-ansible-jobs-id-events",
       "method": "GET",
       "path": "/api/v2/ansible/jobs/{id}/events",
-      "summary": "GET /api/v2/ansible/jobs/:id/events",
+      "summary": "An Ansible job's events in order, with each task's output.",
       "inputs": [
         {
           "name": "id",
@@ -1538,7 +1538,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-ansible-jobs-id-events-40dd40"
+          "$ref": "#/schemas/ansible-job-events-collection"
         }
       },
       "pagination": [
@@ -1548,7 +1548,27 @@
       "credentials": [
         "api-token"
       ],
-      "effect": "read"
+      "effect": "read",
+      "mcp": {
+        "allowed": true,
+        "scope": "tenant",
+        "projection": [
+          "id",
+          "type",
+          "attributes.counter",
+          "attributes.event-type",
+          "attributes.host",
+          "attributes.task",
+          "attributes.play",
+          "attributes.role",
+          "attributes.task-output",
+          "attributes.changed",
+          "attributes.failed",
+          "attributes.skipped",
+          "attributes.timestamp",
+          "relationships.job.data"
+        ]
+      }
     },
     {
       "key": "get-api-v2-ansible-jobs-id-output",
@@ -1565,9 +1585,9 @@
       ],
       "response": {
         "status": 200,
-        "media-type": "application/json",
+        "media-type": "text/plain",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-ansible-jobs-id-output-02cdaf"
+          "type": "string"
         }
       },
       "pagination": [],
@@ -1836,7 +1856,7 @@
       "key": "get-api-v2-assessment-results-id",
       "method": "GET",
       "path": "/api/v2/assessment-results/{id}",
-      "summary": "GET /api/v2/assessment-results/:id",
+      "summary": "One drift check result: whether the workspace drifted, whether the check succeeded, and its run.",
       "inputs": [
         {
           "name": "id",
@@ -1856,7 +1876,20 @@
       "credentials": [
         "api-token"
       ],
-      "effect": "read"
+      "effect": "read",
+      "mcp": {
+        "allowed": true,
+        "scope": "tenant",
+        "projection": [
+          "id",
+          "type",
+          "attributes.drifted",
+          "attributes.succeeded",
+          "attributes.error-msg",
+          "attributes.created-at",
+          "relationships.run.data"
+        ]
+      }
     },
     {
       "key": "get-api-v2-dashboard-operations",
@@ -4393,7 +4426,7 @@
       "key": "get-api-v2-organizations-name-workspaces",
       "method": "GET",
       "path": "/api/v2/organizations/{name}/workspaces",
-      "summary": "The OpenTofu workspaces of an organization, a page at a time, optionally filtered by tags.",
+      "summary": "The OpenTofu workspaces of an organization, a page at a time, optionally filtered by tags. Add `include=current_assessment_result` for drift.",
       "inputs": [
         {
           "name": "name",
@@ -4552,6 +4585,12 @@
           "attributes.latest-change-at",
           "relationships.project.data",
           "relationships.organization.data",
+          "attributes.last-assessment-result-at",
+          "relationships.current-assessment-result.data",
+          "attributes.drifted",
+          "attributes.succeeded",
+          "attributes.error-msg",
+          "relationships.run.data",
           "relationships.current-run.data"
         ]
       }
@@ -4560,7 +4599,7 @@
       "key": "get-api-v2-organizations-name-workspaces-workspace_name",
       "method": "GET",
       "path": "/api/v2/organizations/{name}/workspaces/{workspace_name}",
-      "summary": "One workspace of an organization, by its name.",
+      "summary": "One workspace of an organization, by its name. Add `include=current_assessment_result` for drift.",
       "inputs": [
         {
           "name": "name",
@@ -4613,7 +4652,13 @@
           "attributes.updated-at",
           "attributes.latest-change-at",
           "relationships.project.data",
-          "relationships.organization.data"
+          "relationships.organization.data",
+          "attributes.last-assessment-result-at",
+          "relationships.current-assessment-result.data",
+          "attributes.drifted",
+          "attributes.succeeded",
+          "attributes.error-msg",
+          "relationships.run.data"
         ]
       }
     },
@@ -4640,7 +4685,7 @@
       "key": "get-api-v2-plans-id-changes",
       "method": "GET",
       "path": "/api/v2/plans/{id}/changes",
-      "summary": "GET /api/v2/plans/:id/changes",
+      "summary": "A run's planned changes without values: each resource's address, type and actions, each output's actions, and the add, change and destroy counts. The plan ID is the run ID.",
       "inputs": [
         {
           "name": "id",
@@ -4676,7 +4721,21 @@
       "credentials": [
         "api-token"
       ],
-      "effect": "read"
+      "effect": "read",
+      "mcp": {
+        "allowed": true,
+        "scope": "tenant",
+        "projection": [
+          "id",
+          "type",
+          "attributes.resource-changes",
+          "attributes.output-changes",
+          "attributes.add-count",
+          "attributes.change-count",
+          "attributes.destroy-count",
+          "attributes.output-change-count"
+        ]
+      }
     },
     {
       "key": "get-api-v2-platform-settings",
@@ -5404,7 +5463,7 @@
       "key": "get-api-v2-runs-id-logs-apply",
       "method": "GET",
       "path": "/api/v2/runs/{id}/logs/apply",
-      "summary": "GET /api/v2/runs/:id/logs/apply",
+      "summary": "A run's apply log as the API serves it to this token.",
       "inputs": [
         {
           "name": "id",
@@ -5440,13 +5499,18 @@
       "credentials": [
         "api-token"
       ],
-      "effect": "read"
+      "effect": "read",
+      "mcp": {
+        "allowed": true,
+        "scope": "tenant",
+        "projection": []
+      }
     },
     {
       "key": "get-api-v2-runs-id-logs-plan",
       "method": "GET",
       "path": "/api/v2/runs/{id}/logs/plan",
-      "summary": "GET /api/v2/runs/:id/logs/plan",
+      "summary": "A run's plan log as the API serves it to this token.",
       "inputs": [
         {
           "name": "id",
@@ -5482,7 +5546,12 @@
       "credentials": [
         "api-token"
       ],
-      "effect": "read"
+      "effect": "read",
+      "mcp": {
+        "allowed": true,
+        "scope": "tenant",
+        "projection": []
+      }
     },
     {
       "key": "get-api-v2-runs-id-placement",
@@ -6248,7 +6317,7 @@
       "key": "get-api-v2-workspaces-id",
       "method": "GET",
       "path": "/api/v2/workspaces/{id}",
-      "summary": "One workspace, by its ID.",
+      "summary": "One workspace, by its ID. Add `include=current_assessment_result` for drift.",
       "inputs": [
         {
           "name": "id",
@@ -6295,7 +6364,13 @@
           "attributes.updated-at",
           "attributes.latest-change-at",
           "relationships.project.data",
-          "relationships.organization.data"
+          "relationships.organization.data",
+          "attributes.last-assessment-result-at",
+          "relationships.current-assessment-result.data",
+          "attributes.drifted",
+          "attributes.succeeded",
+          "attributes.error-msg",
+          "relationships.run.data"
         ]
       }
     },
@@ -12026,6 +12101,137 @@
         }
       }
     },
+    "ansible-job-events-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "changed": {
+                    "type": "boolean"
+                  },
+                  "counter": {
+                    "type": "integer"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "event-data": {
+                    "type": "object",
+                    "properties": {
+                      "stdout": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "event-type": {
+                    "type": "string"
+                  },
+                  "failed": {
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "play": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  },
+                  "skipped": {
+                    "type": "boolean"
+                  },
+                  "stderr": {
+                    "type": "string"
+                  },
+                  "stdout": {
+                    "type": "string"
+                  },
+                  "task": {
+                    "type": "string"
+                  },
+                  "task-output": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "ansible-job-templates-collection": {
       "type": "object",
       "properties": {
@@ -16430,53 +16636,6 @@
           }
         }
       }
-    },
-    "get-api-v2-ansible-jobs-id-events-40dd40": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "get-api-v2-ansible-jobs-id-output-02cdaf": {
-      "nullable": true
     },
     "get-api-v2-ansible-playbooks-id-source-status-meta": {
       "type": "object",
@@ -28476,6 +28635,13 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "drifted": {
+                    "type": "boolean"
+                  },
+                  "error-msg": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "has-changes": {
                     "type": "boolean"
                   },
@@ -28491,6 +28657,9 @@
                   "status": {
                     "type": "string"
                   },
+                  "succeeded": {
+                    "type": "boolean"
+                  },
                   "updated-at": {
                     "type": "string",
                     "format": "date-time"
@@ -28500,9 +28669,33 @@
               "id": {
                 "type": "string"
               },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "string"
+                  }
+                }
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "workspace": {
                     "type": "object",
                     "properties": {
@@ -28663,6 +28856,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "last-assessment-result-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
                 "latest-change-at": {
                   "type": "string",
                   "format": "date-time"
@@ -28792,8 +28989,15 @@
                   "type": "string",
                   "format": "date-time"
                 },
+                "vcs-account-name": {
+                  "type": "string"
+                },
                 "vcs-branch": {
                   "type": "string"
+                },
+                "vcs-connection-id": {
+                  "type": "string",
+                  "format": "uuid"
                 },
                 "vcs-repo": {
                   "type": "object",
@@ -28833,6 +29037,12 @@
                       "type": "string"
                     }
                   }
+                },
+                "vcs-repository-current": {
+                  "type": "string"
+                },
+                "vcs-status": {
+                  "type": "string"
                 },
                 "working-directory": {
                   "type": "string"
@@ -28981,6 +29191,68 @@
             },
             "type": {
               "type": "string"
+            }
+          }
+        },
+        "included": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "drifted": {
+                    "type": "boolean"
+                  },
+                  "error-msg": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "succeeded": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "string"
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
             }
           }
         }

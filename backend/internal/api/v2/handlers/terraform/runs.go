@@ -1854,10 +1854,8 @@ func (h *RunHandlerV2) readApply(c *gin.Context) (jsonapi.Resource[ApplyAttribut
 	}, true
 }
 
-// sliceLogBytes applies a TFE-style byte offset/limit window to a full log buffer
-// read from object storage (the Redis path slices server-side via GETRANGE, so it does
-// not need this). offset and limit are byte positions; limit <= 0 means "to the end";
-// an offset at or beyond the end yields an empty slice ("no new bytes yet").
+// sliceLogBytes applies a TFE-style byte window to in-memory diagnostics.
+// A nonpositive limit reads to the end. An offset at or past the end returns an empty slice.
 func sliceLogBytes(logs []byte, offset, limit int) []byte {
 	if offset <= 0 && limit <= 0 {
 		return logs
@@ -1898,10 +1896,9 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 	var stored []byte
 	var err error
 	if preferStorage && h.storageClient != nil {
-		stored, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, runID, phase)
+		stored, err = logbuffer.ReadStorageLogRange(c.Request.Context(), h.storageClient, runID, phase, offset, limit)
 		if err == nil {
-			logs := sliceLogBytes(stored, offset, limit)
-			return bytes.NewReader(logs), int64(len(logs)), true
+			return bytes.NewReader(stored), int64(len(stored)), true
 		}
 	}
 
@@ -1929,15 +1926,15 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 	}
 
 	if !preferStorage {
-		stored, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, runID, phase)
+		stored, err = logbuffer.ReadStorageLogRange(c.Request.Context(), h.storageClient, runID, phase, offset, limit)
 	}
 	if errors.Is(err, storage.ErrNotFound) && logarchive.PhaseEnded(run, phase) {
 		// The phase stopped without a completion report. While an attempt runs, the output of the one
 		// before it is left out: it ends with ETX, at which a reader stops.
-		stored, err = h.storageClient.Get(c.Request.Context(), models.RunPartialLogKey(runID, phase))
+		stored, err = storage.GetRange(c.Request.Context(), h.storageClient, models.RunPartialLogKey(runID, phase), offset, limit)
 	}
 	if errors.Is(err, storage.ErrNotFound) && fallback != nil {
-		stored, err = fallback, nil
+		stored, err = sliceLogBytes(fallback, offset, limit), nil
 	}
 	if errors.Is(err, storage.ErrNotFound) {
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
@@ -1950,8 +1947,7 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Run logs are temporarily unavailable")
 		return nil, 0, false
 	}
-	logs := sliceLogBytes(stored, offset, limit)
-	return bytes.NewReader(logs), int64(len(logs)), true
+	return bytes.NewReader(stored), int64(len(stored)), true
 }
 
 // GetLogs returns the logs for a run (TFE-compatible)
@@ -2064,13 +2060,12 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, string(run.Operation))
+			logs, err = logbuffer.ReadStorageLogRange(c.Request.Context(), h.storageClient, run.ID, string(run.Operation), offset, limit)
 			if err != nil {
 				// Return 200 OK with empty body when logs don't exist
 				c.Data(http.StatusOK, "text/plain", []byte(""))
 				return
 			}
-			logs = sliceLogBytes(logs, offset, limit)
 		} else {
 			// No storage client available, return 200 OK with empty body
 			c.Data(http.StatusOK, "text/plain", []byte(""))
@@ -2141,12 +2136,11 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, "plan")
+			logs, err = logbuffer.ReadStorageLogRange(c.Request.Context(), h.storageClient, run.ID, "plan", offset, limit)
 			if err != nil {
 				c.Data(http.StatusOK, "text/plain", []byte(""))
 				return
 			}
-			logs = sliceLogBytes(logs, offset, limit)
 		} else {
 			c.Data(http.StatusOK, "text/plain", []byte(""))
 			return
@@ -2223,12 +2217,11 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 	default:
 		// Unknown execution mode, try to get logs from storage anyway
 		if h.storageClient != nil {
-			logs, err = logbuffer.ReadStorageLog(c.Request.Context(), h.storageClient, run.ID, "apply")
+			logs, err = logbuffer.ReadStorageLogRange(c.Request.Context(), h.storageClient, run.ID, "apply", offset, limit)
 			if err != nil {
 				c.Data(http.StatusOK, "text/plain", []byte(""))
 				return
 			}
-			logs = sliceLogBytes(logs, offset, limit)
 		} else {
 			c.Data(http.StatusOK, "text/plain", []byte(""))
 			return
