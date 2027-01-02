@@ -96,6 +96,7 @@ func TestUploadState_ARefusedObjectLeavesNoTrace(t *testing.T) {
 		return got
 	}
 	upload := jobDataCall{method: http.MethodPost, path: "/api/v2/runner/jobs/" + run.ID + "/state", body: f.stateUpload()}
+	savedPlans := savedPlansAtCurrentGeneration(t, f.db, run.WorkspaceID)
 	before := read()
 	store.refuse = true
 	if code, _, body := f.doJobData(t, r, "job", upload); code < 500 {
@@ -104,8 +105,11 @@ func TestUploadState_ARefusedObjectLeavesNoTrace(t *testing.T) {
 	if after := read(); after.rowVersion != before.rowVersion || after.disposals != before.disposals || after.versions != before.versions || !slices.Equal(after.objects, before.objects) {
 		t.Errorf("after the refused upload the workspace has %+v, want it as before: %+v", after, before)
 	}
+	sweepAndCheckSavedPlans(t, f.db, savedPlans, models.RunStatusPlannedAndSaved, "")
 	store.refuse = false
 	if code, _, body := f.doJobData(t, r, "job", upload); code != http.StatusOK {
-		t.Errorf("the same upload sent again: %d %s, want 200", code, body)
+		t.Fatalf("the same upload sent again: %d %s, want 200", code, body)
 	}
+	sweepAndCheckSavedPlans(t, f.db, savedPlans, models.RunStatusDiscarded, repository.StalePlanDetail)
+	f.checkSavedPlanDiscardRead(t, run.WorkspaceID, savedPlans)
 }

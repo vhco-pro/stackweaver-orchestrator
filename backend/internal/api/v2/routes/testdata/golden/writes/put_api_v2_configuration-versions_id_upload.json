@@ -11,6 +11,7 @@
       "attributes": {
         "auto-queue-runs": false,
         "created-at": "\u003ctimestamp\u003e",
+        "provisional": false,
         "source": "tfe-api",
         "speculative": false,
         "status": "uploaded",

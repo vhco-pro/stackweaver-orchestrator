@@ -19,12 +19,13 @@ import (
 // runListOperations maps the operations filter[operation] names to TFE's run operations. TFE's
 // names are underscored; the run resource reports Stackweaver's hyphenated ones, and a client that
 // filters by what it read is accepted too. A run created with allow-empty-apply is an empty_apply.
-// TFE operations Stackweaver never runs (refresh_only, save_plan, action_only) match no run.
+// TFE operations Stackweaver never runs (refresh_only, action_only) match no run.
 var runListOperations = map[string]repository.RunListOperation{
 	"plan_only":      repository.RunListOperationPlanOnly,
 	"plan_and_apply": repository.RunListOperationPlanAndApply,
 	"destroy":        repository.RunListOperationDestroy,
 	"empty_apply":    repository.RunListOperationEmptyApply,
+	"save_plan":      repository.RunListOperationSavePlan,
 	"plan-only":      repository.RunListOperationPlanOnly,
 	"plan-and-apply": repository.RunListOperationPlanAndApply,
 }
@@ -35,6 +36,7 @@ var defaultRunListOperations = []repository.RunListOperation{
 	repository.RunListOperationPlanAndApply,
 	repository.RunListOperationDestroy,
 	repository.RunListOperationEmptyApply,
+	repository.RunListOperationSavePlan,
 }
 
 // discardableRunStatusGroup is TFE's discardable status group (planned, planned_and_saved,
@@ -43,6 +45,7 @@ var defaultRunListOperations = []repository.RunListOperation{
 // not discardableRunStatuses, which also lets a pending run be discarded.
 var discardableRunStatusGroup = []models.RunStatus{
 	models.RunStatusPlanned,
+	models.RunStatusPlannedAndSaved,
 	models.RunStatusPostPlanRunning,
 	models.RunStatusPostPlanCompleted,
 }

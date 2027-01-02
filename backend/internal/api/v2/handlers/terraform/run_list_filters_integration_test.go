@@ -38,13 +38,14 @@ func TestRunListFilters(t *testing.T) {
 		withCV     bool
 		source     string
 		emptyApply bool
+		savePlan   bool
 		minute     int
 	}
 	seed := func(s spec) string {
 		t.Helper()
 		r := &models.Run{
 			WorkspaceID: f.workspace, Operation: s.op, Status: s.status, Source: s.source,
-			AllowEmptyApply: s.emptyApply, CreatedAt: base.Add(time.Duration(s.minute) * time.Minute),
+			AllowEmptyApply: s.emptyApply, SavePlan: s.savePlan, CreatedAt: base.Add(time.Duration(s.minute) * time.Minute),
 		}
 		if s.withCV {
 			r.ConfigurationVersionID = &cv.ID
@@ -61,6 +62,7 @@ func TestRunListFilters(t *testing.T) {
 	destroy := seed(spec{op: models.RunOperationDestroy, status: models.RunStatusErrored, minute: 3})
 	emptyApply := seed(spec{op: models.RunOperationPlanAndApply, status: models.RunStatusApplied, withCV: true, source: models.RunSourceAPI, emptyApply: true, minute: 4})
 	pending := seed(spec{op: models.RunOperationPlanAndApply, status: models.RunStatusPending, source: models.RunSourceAPI, minute: 5})
+	saved := seed(spec{op: models.RunOperationPlanAndApply, status: models.RunStatusPlannedAndSaved, source: models.RunSourceUI, savePlan: true, minute: 6})
 
 	list := func(t *testing.T, query url.Values) ([]string, int) {
 		t.Helper()
@@ -98,19 +100,20 @@ func TestRunListFilters(t *testing.T) {
 		query url.Values
 		want  []string
 	}{
-		{"plan-only runs are left out by default", url.Values{}, []string{pending, emptyApply, destroy, planned, applied}},
-		{"every operation lists every run", url.Values{"filter[operation]": {"plan_only,plan_and_apply,destroy,empty_apply"}}, []string{pending, emptyApply, destroy, planned, applied, planOnly}},
+		{"plan-only runs are left out by default", url.Values{}, []string{saved, pending, emptyApply, destroy, planned, applied}},
+		{"every operation lists every run", url.Values{"filter[operation]": {"plan_only,plan_and_apply,destroy,empty_apply,save_plan"}}, []string{saved, pending, emptyApply, destroy, planned, applied, planOnly}},
 		{"the operation names the API reports are accepted", url.Values{"filter[operation]": {"plan-only"}}, []string{planOnly}},
 		{"empty_apply lists the runs created with allow-empty-apply", url.Values{"filter[operation]": {"empty_apply"}}, []string{emptyApply}},
-		{"plan_and_apply leaves empty applies out", url.Values{"filter[operation]": {"plan_and_apply"}}, []string{pending, planned, applied}},
+		{"plan_and_apply lists ordinary runs", url.Values{"filter[operation]": {"plan_and_apply"}}, []string{pending, planned, applied}},
+		{"save_plan lists saved plans", url.Values{"filter[operation]": {"save_plan"}}, []string{saved}},
 		{"an operation Stackweaver never runs matches nothing", url.Values{"filter[operation]": {"refresh_only"}}, nil},
 		{"status", url.Values{"filter[status]": {"applied,errored"}}, []string{emptyApply, destroy, applied}},
 		{"status group final", url.Values{"filter[status_group]": {"final"}}, []string{emptyApply, destroy, applied}},
-		{"status group non_final", url.Values{"filter[status_group]": {"non_final"}}, []string{pending, planned}},
-		{"status group discardable leaves a pending run out", url.Values{"filter[status_group]": {"discardable"}}, []string{planned}},
+		{"status group non_final", url.Values{"filter[status_group]": {"non_final"}}, []string{saved, pending, planned}},
+		{"status group discardable leaves a pending run out", url.Values{"filter[status_group]": {"discardable"}}, []string{saved, planned}},
 		{"source tfe-configuration-version", url.Values{"filter[source]": {"tfe-configuration-version"}, "filter[operation]": {"plan_only,plan_and_apply"}}, []string{applied, planOnly}},
 		{"source tfe-api, stored or derived", url.Values{"filter[source]": {"tfe-api"}}, []string{pending, emptyApply, destroy}},
-		{"source tfe-ui, whoever reads it", url.Values{"filter[source]": {"tfe-ui"}}, []string{planned}},
+		{"source tfe-ui, whoever reads it", url.Values{"filter[source]": {"tfe-ui"}}, []string{saved, planned}},
 		{"search commit", url.Values{"search[commit]": {"feedbeef"}, "filter[operation]": {"plan_only,plan_and_apply"}}, []string{applied, planOnly}},
 		{"search user", url.Values{"search[user]": {"octo"}}, []string{emptyApply, applied}},
 		{"search basic by run id", url.Values{"search[basic]": {destroy}}, []string{destroy}},

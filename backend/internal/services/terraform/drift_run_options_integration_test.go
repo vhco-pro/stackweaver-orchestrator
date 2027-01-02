@@ -46,9 +46,17 @@ func TestDriftCheck_DoesNotReuseRunOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cv := models.ConfigurationVersion{WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded}
-	if err := db.Create(&cv).Error; err != nil {
-		t.Fatal(err)
+	now := time.Now()
+	cv := models.ConfigurationVersion{
+		WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded, CreatedAt: now.Add(-time.Minute),
+	}
+	provisional := models.ConfigurationVersion{
+		WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded, Provisional: true, CreatedAt: now,
+	}
+	for _, row := range []*models.ConfigurationVersion{&cv, &provisional} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	runs := repository.NewRunRepository(db)
 	earlier := models.Run{
@@ -62,7 +70,6 @@ func TestDriftCheck_DoesNotReuseRunOptions(t *testing.T) {
 	if err := db.Model(&org).UpdateColumn("storage_quota", 1024).Error; err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
 	if err := db.Create(&models.OrganizationStorageSnapshot{
 		OrganizationID: org.ID, TotalBytes: 1024, MeasuredAt: &now,
 	}).Error; err != nil {
@@ -75,6 +82,9 @@ func TestDriftCheck_DoesNotReuseRunOptions(t *testing.T) {
 	var next models.Run
 	if err := db.Take(&next, "workspace_id = ? AND assessment = true", ws.ID).Error; err != nil {
 		t.Fatal(err)
+	}
+	if next.ConfigurationVersionID == nil || *next.ConfigurationVersionID != cv.ID {
+		t.Fatalf("assessment configuration = %v, want %s", next.ConfigurationVersionID, cv.ID)
 	}
 	keys, err := runs.RunVariableKeys(next.ID)
 	if err != nil {

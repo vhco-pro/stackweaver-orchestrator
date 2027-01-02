@@ -21,17 +21,59 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	tfe "github.com/hashicorp/go-tfe"
+	tfejsonapi "github.com/hashicorp/jsonapi"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/stretchr/testify/require"
 )
+
+func TestConfigurationVersionReadReportsProvisional(t *testing.T) {
+	f := setupRunCreateScope(t)
+	cvRepo := repository.NewConfigurationVersionRepository(f.db)
+	version := models.ConfigurationVersion{
+		WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Provisional: true,
+	}
+	require.NoError(t, cvRepo.Create(&version))
+	h := NewConfigurationVersionHandlerV2(
+		cvRepo, repository.NewWorkspaceRepository(f.db), f.handler.authService, nil, f.handler.rbacService,
+	)
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", f.ownerID) })
+	router.GET("/api/v2/configuration-versions/:id", h.Get)
+	router.GET("/api/v2/workspaces/:id/configuration-versions", h.ListByWorkspace)
+	read := func(path string) *bytes.Buffer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body
+	}
+
+	var got tfe.ConfigurationVersion
+	require.NoError(t, tfejsonapi.UnmarshalPayload(read("/api/v2/configuration-versions/"+version.ID), &got))
+	require.True(t, got.Provisional, "the version read lost its provisional flag")
+
+	versions, err := tfejsonapi.UnmarshalManyPayload(read("/api/v2/workspaces/"+f.workspace+"/configuration-versions"), reflect.TypeFor[*tfe.ConfigurationVersion]())
+	require.NoError(t, err)
+	for _, row := range versions {
+		listed := row.(*tfe.ConfigurationVersion)
+		if listed.ID == version.ID {
+			require.True(t, listed.Provisional, "the workspace version list lost the provisional flag")
+			return
+		}
+	}
+	t.Fatalf("the workspace version list omitted %s", version.ID)
+}
 
 func TestConfigurationVersionCreate_RequiresRunPermissions(t *testing.T) {
 	f := setupRunCreateScope(t)

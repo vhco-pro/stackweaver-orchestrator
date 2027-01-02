@@ -398,9 +398,16 @@ func TestRunTriggerRunWaitsForALockedTargetAndTheCurrentRun(t *testing.T) {
 		}
 	}
 	completed := time.Now()
+	current := models.ConfigurationVersion{
+		WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs",
+		CreatedAt: completed.Add(-time.Minute),
+	}
 	head := &models.Run{WorkspaceID: target.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanAndApply}
 	for _, row := range []any{
-		&models.ConfigurationVersion{WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs"},
+		&current,
+		&models.ConfigurationVersion{
+			WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Provisional: true, CreatedAt: completed,
+		},
 		&models.RunTrigger{WorkspaceID: target.ID, SourceableID: source.ID},
 		head,
 		&models.Run{WorkspaceID: source.ID, Status: models.RunStatusApplied, Operation: models.RunOperationPlanAndApply, CompletedAt: &completed},
@@ -425,6 +432,9 @@ func TestRunTriggerRunWaitsForALockedTargetAndTheCurrentRun(t *testing.T) {
 	var run models.Run
 	if err := db.First(&run, "workspace_id = ? AND id <> ?", target.ID, head.ID).Error; err != nil {
 		t.Fatalf("the triggered run: %v", err)
+	}
+	if run.ConfigurationVersionID == nil || *run.ConfigurationVersionID != current.ID {
+		t.Fatalf("triggered run's configuration = %v, want %s", run.ConfigurationVersionID, current.ID)
 	}
 	reserve := func() []repository.Reserved {
 		t.Helper()

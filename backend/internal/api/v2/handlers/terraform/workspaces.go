@@ -937,7 +937,7 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 	}
 	if !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
 		ctx := c.Request.Context()
-		readable, err := h.rbacService.CheckWorkspacePermission(ctx, user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+		readable, err := h.workspaceReadAllowed(c, user.ID, workspace)
 		var plan bool
 		if err == nil && !readable {
 			plan, err = h.rbacService.CheckRunPermission(ctx, user.ID, workspace.ID, workspace.ProjectID, "plan")
@@ -954,10 +954,8 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 			}
 			return jsonapi.Document{Data: data}, nil, nil
 		}
-		if ok, err := h.processWorkspaceState(c, workspace, false, retryProjection); !ok {
-			return jsonapi.Document{}, nil, err
-		}
-		return h.workspaceResponseWithTags(c, workspace), nil, nil
+		doc, _, err := h.readWorkspaceResource(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c), retryProjection)
+		return doc, nil, err
 	}
 	allowed, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil {
@@ -1062,6 +1060,54 @@ func (h *WorkspaceHandlerV2) addCurrentRun(c *gin.Context, relationships *Worksp
 // relationship + included resources when ?include=effective-tag-bindings was requested (how the tfe
 // provider resource + data.tfe_workspace read a workspace's effective tags).
 func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace *models.Workspace) jsonapi.Document {
+	return h.workspaceResponseDocument(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c))
+}
+
+func (h *WorkspaceHandlerV2) workspaceReadAllowed(c *gin.Context, userID uuid.UUID, workspace *models.Workspace) (bool, error) {
+	return h.rbacService.CheckWorkspacePermission(c.Request.Context(), userID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+}
+
+// readWorkspaceResource reports false when it has no document: the error is returned for the caller to
+// retry or answer, and is nil when the refusal is already written.
+func (h *WorkspaceHandlerV2) readWorkspaceResource(c *gin.Context, workspace *models.Workspace, includeTags, includeAssessment, retryProjection bool) (jsonapi.Document, bool, error) {
+	if ok, err := h.processWorkspaceState(c, workspace, false, retryProjection); !ok {
+		return jsonapi.Document{}, false, err
+	}
+	return h.workspaceResponseDocument(c, workspace, includeTags, includeAssessment), true, nil
+}
+
+// includedWorkspace omits a workspace the run reader may not read. The run keeps its linkage.
+func (h *WorkspaceHandlerV2) includedWorkspace(c *gin.Context, workspaceID string) (any, bool) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return nil, false
+	}
+	workspace, err := h.workspaceRepo.GetByID(workspaceID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, true
+	}
+	if err != nil {
+		apierror.Internal(c, "Reading the run's workspace", err)
+		return nil, false
+	}
+	readable, err := h.workspaceReadAllowed(c, user.ID, workspace)
+	if err != nil {
+		apierror.Internal(c, "Checking workspace read permission", err)
+		return nil, false
+	}
+	if !readable {
+		return nil, true
+	}
+	doc, ok, err := h.readWorkspaceResource(c, workspace, false, false, false)
+	if err != nil {
+		apierror.Internal(c, "Reading the run's workspace", err)
+		return nil, false
+	}
+	return doc.Data, ok
+}
+
+func (h *WorkspaceHandlerV2) workspaceResponseDocument(c *gin.Context, workspace *models.Workspace, includeTags, includeAssessment bool) jsonapi.Document {
 	data := h.workspaceResponse(c, workspace)
 	resp := jsonapi.Document{Data: data}
 	h.addCurrentRun(c, data.Relationships, workspace.ID)
@@ -1070,11 +1116,11 @@ func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace
 	if assessments, err := h.runRepo.LatestAssessmentsByWorkspaceIDs([]string{workspace.ID}); err == nil {
 		current := assessments[workspace.ID]
 		decorateAssessment(data, current)
-		if current != nil && assessmentIncludeRequested(c) {
+		if current != nil && includeAssessment {
 			included = append(included, assessmentResource(current))
 		}
 	}
-	if wsEffectiveTagBindingsRequested(c) {
+	if includeTags {
 		tags := repository.NewTagBindingRepository(h.db).WithContext(c.Request.Context())
 		project, projectErr := tags.ListByProject(workspace.ProjectID)
 		own, ownErr := tags.ListByWorkspaceInProject(workspace)

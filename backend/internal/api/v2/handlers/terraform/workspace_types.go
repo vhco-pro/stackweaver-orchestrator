@@ -299,6 +299,7 @@ type RunStatusTimestamps struct {
 	PlanQueueableAt      string `json:"plan-queueable-at,omitempty"`
 	PlanningAt           string `json:"planning-at,omitempty"`
 	PlannedAt            string `json:"planned-at,omitempty"`
+	PlannedAndSavedAt    string `json:"planned-and-saved-at,omitempty"`
 	PlannedAndFinishedAt string `json:"planned-and-finished-at,omitempty"`
 	ApplyingAt           string `json:"applying-at,omitempty"`
 	AppliedAt            string `json:"applied-at,omitempty"`
@@ -338,6 +339,7 @@ type RunAttributes struct {
 	Operation         string              `json:"operation"`
 	IsDestroy         bool                `json:"is-destroy"`
 	PlanOnly          bool                `json:"plan-only"`
+	SavePlan          bool                `json:"save-plan"`
 	Message           string              `json:"message"`
 	AutoApply         bool                `json:"auto-apply"`
 	AllowEmptyApply   bool                `json:"allow-empty-apply"`
@@ -466,6 +468,7 @@ type ConfigurationVersionAttributes struct {
 	Source        string                            `json:"source"`
 	AutoQueueRuns bool                              `json:"auto-queue-runs"`
 	Speculative   bool                              `json:"speculative"`
+	Provisional   bool                              `json:"provisional"`
 	CreatedAt     string                            `json:"created-at"`
 	UpdatedAt     string                            `json:"updated-at,omitempty"`
 	// The submodules and Git LFS pointers of the capture that filled the version (#1628, D7). TFE has

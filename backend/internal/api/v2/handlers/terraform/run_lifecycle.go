@@ -36,14 +36,17 @@ var discardableRunStatuses = []models.RunStatus{
 	models.RunStatusPending,
 	models.RunStatusPrePlanCompleted,
 	models.RunStatusPlanned,
+	models.RunStatusPlannedAndSaved,
 	models.RunStatusPostPlanRunning,
 	models.RunStatusPostPlanCompleted,
 }
 
 // confirmableRunStatuses are the statuses a plan-and-apply or destroy run waits for its
-// confirmation in: `planned`, or `post_plan_completed` when a post-plan task stage exists.
+// confirmation in: `planned`, `planned_and_saved` for a saved plan, or `post_plan_completed` when a
+// post-plan task stage exists.
 var confirmableRunStatuses = []models.RunStatus{
 	models.RunStatusPlanned,
+	models.RunStatusPlannedAndSaved,
 	models.RunStatusPostPlanCompleted,
 }
 
@@ -76,6 +79,9 @@ func runStatusTimestamps(run *models.Run) RunStatusTimestamps {
 	}
 	if run.PlanCompletedAt != nil {
 		ts.PlannedAt = jsonapi.FormatTime(*run.PlanCompletedAt)
+	}
+	if run.PlannedAndSavedAt != nil {
+		ts.PlannedAndSavedAt = jsonapi.FormatTime(*run.PlannedAndSavedAt)
 	}
 	if run.ApplyStartedAt != nil && runHasApplyPhase(run.Operation) {
 		ts.ApplyingAt = jsonapi.FormatTime(*run.ApplyStartedAt)

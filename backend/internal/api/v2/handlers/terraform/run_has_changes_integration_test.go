@@ -14,6 +14,7 @@
 package terraform
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -27,8 +28,69 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestRunHasChanges_WaitingSavedPlan(t *testing.T) {
+	f := setupRunAuthzFixture(t)
+	h := f.handler
+	w := NewWorkspaceHandlerV2(h.workspaceRepo, repository.NewProjectRepository(f.db), h.orgRepo, nil,
+		repository.NewTeamRepository(f.db), nil, h.runRepo, h.authService, nil, h.rbacService, nil, f.db)
+	f.router.GET("/organizations/:name/workspaces", w.ListByOrganization)
+	require.NoError(t, f.db.Model(&models.Run{}).Where("id = ?", f.runID).Updates(map[string]any{
+		"status": models.RunStatusPlannedAndSaved, "save_plan": true, "plan_output": changingPlan(),
+	}).Error)
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"run", "/runs/" + f.runID},
+		{"workspace runs", "/workspaces/" + f.workspaceID + "/runs"},
+		{"organization runs", "/organizations/" + f.orgName + "/runs"},
+		{"workspace list", "/organizations/" + f.orgName + "/workspaces"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := stageRead(f, tc.path)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var doc struct {
+				Data     json.RawMessage
+				Included []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+			var resources []json.RawMessage
+			switch tc.name {
+			case "run":
+				resources = []json.RawMessage{doc.Data}
+			case "workspace list":
+				resources = doc.Included
+			default:
+				require.NoError(t, json.Unmarshal(doc.Data, &resources))
+			}
+			for _, raw := range resources {
+				var run struct {
+					ID         string
+					Attributes struct {
+						Status     models.RunStatus
+						HasChanges bool `json:"has-changes"`
+					}
+				}
+				require.NoError(t, json.Unmarshal(raw, &run))
+				if run.ID == f.runID {
+					require.NotEqual(t, "workspace list", tc.name, "the unconfirmed saved plan is listed as the current run")
+					require.Equal(t, models.RunStatusPlannedAndSaved, run.Attributes.Status)
+					require.True(t, run.Attributes.HasChanges, "waiting saved plan has-changes")
+					return
+				}
+			}
+			// An unconfirmed saved plan is never the workspace's current run.
+			if tc.name != "workspace list" {
+				t.Fatalf("run %s missing from %s", f.runID, rec.Body)
+			}
+		})
+	}
+}
 
 func TestRunList_ChangeIndicatorReadFailureReturnsAnError(t *testing.T) {
 	f := setupRunCreateScope(t)

@@ -39,6 +39,7 @@
         "refresh": true,
         "refresh-only": false,
         "replace-addrs": null,
+        "save-plan": false,
         "source": "tfe-api",
         "status": "applying",
         "status-detail": "",

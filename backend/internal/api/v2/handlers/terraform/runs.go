@@ -46,6 +46,7 @@ import (
 type RunHandlerV2 struct {
 	runRepo           *repository.RunRepository
 	workspaceRepo     *repository.WorkspaceRepository
+	workspaceReader   *WorkspaceHandlerV2
 	orgRepo           *repository.OrganizationRepository
 	authService       *auth.Service
 	storageClient     storage.Client
@@ -68,6 +69,11 @@ type RunHandlerV2 struct {
 	orgResolver middleware.OrgResolver
 	// preparations reads the preparation a run's configuration version has; nil reads none.
 	preparations *repository.PreparationRepository
+}
+
+// SetWorkspaceReader shares the workspace read with the run's workspace include.
+func (h *RunHandlerV2) SetWorkspaceReader(reader *WorkspaceHandlerV2) {
+	h.workspaceReader = reader
 }
 
 func NewRunHandlerV2(
@@ -122,7 +128,7 @@ type runListMeta struct {
 }
 
 // runCreateOptionalAttributes are the optional create attributes the run list meta advertises.
-var runCreateOptionalAttributes = []string{"allow-empty-apply", "target-addrs", "replace-addrs", "refresh", "refresh-only", "variables"}
+var runCreateOptionalAttributes = []string{"allow-empty-apply", "target-addrs", "replace-addrs", "refresh", "refresh-only", "variables", "save-plan"}
 
 // runsType is the JSON:API resource type a run-create document must carry.
 const runsType = "runs"
@@ -135,6 +141,7 @@ type RunCreateAttributes struct {
 	Message      string        `json:"message,omitempty"`
 	AutoApply    *bool         `json:"auto-apply,omitempty"`
 	PlanOnly     *bool         `json:"plan-only,omitempty"`
+	SavePlan     *bool         `json:"save-plan,omitempty"`
 	TargetAddrs  []string      `json:"target-addrs,omitempty"`
 	ReplaceAddrs []string      `json:"replace-addrs,omitempty"`
 	RefreshOnly  *bool         `json:"refresh-only,omitempty"`
@@ -149,6 +156,28 @@ type RunCreateAttributes struct {
 type RunVariable struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+}
+
+// savePlanRefusal says why a request with save-plan true cannot make a saved plan run of this
+// workspace, or returns "". A saved plan waits for a person, so it takes no option that plans only or
+// applies by itself, and it is made from an uploaded configuration.
+func (attrs *RunCreateAttributes) savePlanRefusal(workspace *models.Workspace) string {
+	for _, option := range []struct {
+		set  *bool
+		name string
+	}{
+		{attrs.PlanOnly, "plan-only"},
+		{attrs.AutoApply, "auto-apply"},
+		{attrs.AllowEmptyApply, "allow-empty-apply"},
+	} {
+		if option.set != nil && *option.set {
+			return "save-plan cannot be used with " + option.name + "."
+		}
+	}
+	if workspace.VCSRepository != "" {
+		return "save-plan cannot be used in a workspace with a repository. A saved plan is made from an uploaded configuration."
+	}
+	return ""
 }
 
 // validateRunOptions normalizes addresses, refusing invalid options without quoting any input.
@@ -648,6 +677,7 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		Operation:       string(run.Operation),
 		IsDestroy:       run.Operation == models.RunOperationDestroy,
 		PlanOnly:        speculative,
+		SavePlan:        run.SavePlan,
 		Message:         run.Message,
 		AutoApply:       run.AutoApply,
 		AllowEmptyApply: run.AllowEmptyApply,
@@ -751,6 +781,7 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 // discarded. Before the plan finishes there is no plan to answer from.
 var runStatusesAfterPlan = map[models.RunStatus]bool{
 	models.RunStatusPlanned:            true,
+	models.RunStatusPlannedAndSaved:    true,
 	models.RunStatusPlannedAndFinished: true,
 	models.RunStatusPostPlanRunning:    true,
 	models.RunStatusPostPlanCompleted:  true,
@@ -884,6 +915,13 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
+	savePlan := attrs.SavePlan != nil && *attrs.SavePlan
+	if savePlan {
+		if detail := attrs.savePlanRefusal(workspace); detail != "" {
+			writeSavePlanRefusal(c, detail)
+			return
+		}
+	}
 	var sealedVariables []models.RunVariable
 	for _, v := range attrs.Variables {
 		sealed, err := repository.SealRunVariable(h.cryptoSvc, v.Key, v.Value)
@@ -942,6 +980,14 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 				return
 			}
 			apierror.Internal(c, "Failed to check the configuration version", err)
+			return
+		}
+		if savePlan && cv.Speculative {
+			writeSavePlanRefusal(c, "save-plan cannot be used with a speculative configuration version, which is never applied.")
+			return
+		}
+		if cv.Provisional && !savePlan {
+			writeSavePlanRefusal(c, "The configuration version is provisional. Until its saved plan is applied, only a run with save-plan can use it.")
 			return
 		}
 		speculative = cv.Speculative
@@ -1019,6 +1065,9 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	if configVersionID == nil && !vcsBacked {
 		currentCV, cvErr := h.configVersionRepo.GetCurrentByWorkspaceID(workspaceID)
 		switch {
+		case errors.Is(cvErr, gorm.ErrRecordNotFound) && savePlan:
+			writeSavePlanRefusal(c, "save-plan needs a configuration version to plan. "+noUsableConfigurationVersionDetail)
+			return
 		case errors.Is(cvErr, gorm.ErrRecordNotFound):
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", noUsableConfigurationVersionDetail)
 			return
@@ -1056,7 +1105,8 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	}
 
 	// A caller with only Plan can queue a confirmable run. Save no automatic apply intent.
-	autoApply := canApply && runAutoApply(attrs, workspace.AutoApply)
+	// A saved plan is applied only by a confirmation, whatever the workspace's setting.
+	autoApply := canApply && !savePlan && runAutoApply(attrs, workspace.AutoApply)
 	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, autoApply)
 
 	// TFE-compatible: every run plans first. A plan-and-apply or destroy run then waits at `planned`
@@ -1072,6 +1122,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		AutoApplyAfterPlan:     applyable, // the "has an apply phase" marker; see above
 		AutoApply:              autoApply, // go-tfe `auto-apply`, defaulting to the workspace's
 		AutoApplyExplicit:      canApply && attrs.AutoApply != nil && *attrs.AutoApply,
+		SavePlan:               savePlan,
 		AllowEmptyApply:        canApply && attrs.AllowEmptyApply != nil && *attrs.AllowEmptyApply,
 		Source:                 runCreateSource(c),
 		TargetAddrs:            attrs.TargetAddrs,
@@ -1129,6 +1180,21 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	res := h.runResource(c, run, nil)
 	res.Attributes.Variables = runVariableKeyList(keys)
 	jsonapi.WriteDocument(c, http.StatusCreated, res)
+}
+
+// writeSavePlanRefusal answers 422 for a request whose save-plan value cannot be carried out.
+func writeSavePlanRefusal(c *gin.Context, detail string) {
+	jsonapi.WriteAttributeError(c, "Unprocessable Entity", "save-plan", detail)
+}
+
+// writeRunBlocked answers 409 and names the run that must end first, which the run page links.
+func writeRunBlocked(c *gin.Context, blocker *repository.WorkspaceRunBlocker) {
+	jsonapi.WriteErrorWithMeta(c, http.StatusConflict, jsonapi.TitleConflict, blocker.Error(),
+		runBlockedMeta{BlockingRunID: blocker.RunID})
+}
+
+type runBlockedMeta struct {
+	BlockingRunID string `json:"blocking-run-id"`
 }
 
 // authorizeRun loads a run by ID and enforces the caller's run permission at the
@@ -1271,21 +1337,21 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 	}
 	stageRepo := h.taskStageRepo.WithContext(c.Request.Context())
 	var stageIDs []string
-	var doc jsonapi.Document
-	if slices.Contains(splitList(c.Query("include")), "task_stages") {
+	var included []any
+	includes := splitList(c.Query("include"))
+	if slices.Contains(includes, "task_stages") {
 		stages, err := stageRepo.ListByRun(run.ID)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
 		}
 		stageIDs = make([]string, 0, len(stages))
-		included := make([]jsonapi.Resource[TaskStageAttributes], 0, len(stages))
+		included = make([]any, 0, len(stages))
 		canOverride := len(stages) > 0 && h.callerCanOverride(c, run)
 		for i := range stages {
 			stageIDs = append(stageIDs, stages[i].ID)
 			included = append(included, formatTaskStage(&stages[i], canOverride))
 		}
-		doc.Included = included
 	} else {
 		idsByRun, err := stageRepo.IDsByRuns([]string{run.ID})
 		if err != nil {
@@ -1310,7 +1376,35 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 			res.Attributes.Status = statusAwaitingDecision
 		}
 	}
-	doc.Data = res
+	if slices.Contains(includes, "workspace") && h.workspaceReader != nil {
+		workspace, ok := h.workspaceReader.includedWorkspace(c, run.WorkspaceID)
+		if !ok {
+			return
+		}
+		if workspace != nil {
+			included = append(included, workspace)
+		}
+	}
+	if slices.Contains(includes, "plan") {
+		plan, ok := h.readPlan(c)
+		if !ok {
+			return
+		}
+		included = append(included, plan.Data)
+		c.Header("Cache-Control", "private, no-store")
+	}
+	if slices.Contains(includes, "apply") {
+		apply, ok := h.readApply(c)
+		if !ok {
+			return
+		}
+		included = append(included, apply)
+		c.Header("Cache-Control", "private, no-store")
+	}
+	doc := jsonapi.Document{Data: res}
+	if included != nil {
+		doc.Included = included
+	}
 	jsonapi.WriteDoc(c, http.StatusOK, doc)
 }
 
@@ -1470,9 +1564,19 @@ func summarizePlan(output models.PlanOutput) planSummary {
 // GetPlan returns the plan output for a run (TFE-compatible)
 // GET /api/v2/runs/:id/plan
 func (h *RunHandlerV2) GetPlan(c *gin.Context) {
+	doc, ok := h.readPlan(c)
+	if ok {
+		if doc.Meta != nil {
+			c.Header("Cache-Control", "private, no-store")
+		}
+		jsonapi.WriteDoc(c, http.StatusOK, doc)
+	}
+}
+
+func (h *RunHandlerV2) readPlan(c *gin.Context) (jsonapi.Document, bool) {
 	run, planReadable, ok := h.authorizeRunPhase(c)
 	if !ok {
-		return
+		return jsonapi.Document{}, false
 	}
 
 	summary := summarizePlan(run.PlanOutput)
@@ -1482,7 +1586,7 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 		var err error
 		if hasChanges, err = h.runRepo.WithContext(c.Request.Context()).LivePlanIndicatesChanges(run.ID); err != nil {
 			apierror.Internal(c, "Reading whether the plan has changes", err)
-			return
+			return jsonapi.Document{}, false
 		}
 	}
 
@@ -1544,7 +1648,7 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 	attributes.LogReadURL = buildLogReadURL(c, scheme, host, run.ID, "plan")
 
 	// TFE Plans API requires relationships.state-versions and links (self, json-output).
-	document := jsonapi.Resource[PlanAttributes]{
+	resource := jsonapi.Resource[PlanAttributes]{
 		ID:            run.ID,
 		Type:          "plans",
 		Attributes:    attributes,
@@ -1554,15 +1658,14 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 			JSONOutput: fmt.Sprintf("%s://%s/api/v2/plans/%s/json-output", scheme, host, run.ID),
 		},
 	}
+	document := jsonapi.Document{Data: resource}
 	if structureOnly {
-		c.Header("Cache-Control", "private, no-store")
-		jsonapi.WriteDocumentMeta(c, http.StatusOK, document, map[string]any{
+		document.Meta = map[string]any{
 			"capabilities": map[string]bool{"stackweaver-protected-plan-v1": true},
 			"permissions":  map[string]bool{"can-read-full-plan": canReadFullPlan},
-		})
-		return
+		}
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, document)
+	return document, true
 }
 
 // runHasApplyPhase reports whether a run operation produces an apply phase, and
@@ -1585,17 +1688,24 @@ func runHasApplyPhase(op models.RunOperation) bool {
 // Per TFE API docs: https://developer.hashicorp.com/terraform/enterprise/api-docs/applies
 // Apply ID = Run ID, for every run
 func (h *RunHandlerV2) GetApply(c *gin.Context) {
+	resource, ok := h.readApply(c)
+	if ok {
+		jsonapi.WriteDocument(c, http.StatusOK, resource)
+	}
+}
+
+func (h *RunHandlerV2) readApply(c *gin.Context) (jsonapi.Resource[ApplyAttributes], bool) {
 	// Apply ID = Run ID (same pattern as Plan ID = Run ID)
 	stored, _, ok := h.authorizeRunPhase(c)
 	if !ok {
-		return
+		return jsonapi.Resource[ApplyAttributes]{}, false
 	}
 	// A run on a speculative configuration version is plan-only whatever its stored operation,
 	// so its apply is unreachable like any plan-only run's.
 	op, err := h.runRepo.WithContext(c.Request.Context()).LifecycleOperation(stored)
 	if err != nil {
-		apierror.Internal(c, "Failed to read the run's configuration version", err)
-		return
+		apierror.Internal(c, "Reading the run's configuration version", err)
+		return jsonapi.Resource[ApplyAttributes]{}, false
 	}
 	lifecycleRun := *stored
 	lifecycleRun.Operation = op
@@ -1735,13 +1845,13 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	attributes.LogReadURL = buildLogReadURL(c, scheme, host, run.ID, "apply")
 
 	// TFE Applies API: relationships.state-versions and a self link.
-	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[ApplyAttributes]{
+	return jsonapi.Resource[ApplyAttributes]{
 		ID:            run.ID, // Apply ID = Run ID
 		Type:          "applies",
 		Attributes:    attributes,
 		Relationships: PhaseRelationships{StateVersions: jsonapi.ManyRelationship{Data: []jsonapi.ResourceID{}}},
 		Links:         jsonapi.SelfLink{Self: fmt.Sprintf("%s://%s/api/v2/applies/%s", scheme, host, run.ID)},
-	})
+	}, true
 }
 
 // sliceLogBytes applies a TFE-style byte offset/limit window to a full log buffer
@@ -2173,7 +2283,7 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 			ok, err := h.runRepo.WithContext(c.Request.Context()).RequeueLostApply(planRun.ID)
 			var blocker *repository.WorkspaceRunBlocker
 			if errors.As(err, &blocker) {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", blocker.Error())
+				writeRunBlocked(c, blocker)
 				return
 			}
 			if errors.Is(err, repository.ErrStateGenerationMoved) {
@@ -2238,6 +2348,11 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 			fields,
 		)
 		if err != nil {
+			var blocker *repository.WorkspaceRunBlocker
+			if errors.As(err, &blocker) {
+				writeRunBlocked(c, blocker)
+				return
+			}
 			if apierror.StateMutationConflict(c, err) {
 				return
 			}

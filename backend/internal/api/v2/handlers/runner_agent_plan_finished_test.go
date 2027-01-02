@@ -36,7 +36,7 @@ func TestPlanFinishedStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := planFinishedStatus(tc.op, tc.hasChanges, tc.postPlan, tc.autoApply); got != tc.want {
+			if got := planFinishedStatus(tc.op, tc.hasChanges, tc.postPlan, tc.autoApply, false); got != tc.want {
 				t.Errorf("planFinishedStatus(%s, changes=%v, postPlan=%v, autoApply=%v) = %s, want %s",
 					tc.op, tc.hasChanges, tc.postPlan, tc.autoApply, got, tc.want)
 			}

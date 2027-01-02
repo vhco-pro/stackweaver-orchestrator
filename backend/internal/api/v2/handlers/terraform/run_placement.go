@@ -50,7 +50,9 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 	}
 	waiting := run.RunnerID == nil && (run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted || run.Status == models.RunStatusApplying)
 	doc.Attributes = placement.WithQueue(h.runRepo.HostedQueueAt, doc.Attributes, run.AgentPoolID, run.CreatedAt, waiting)
-	if (waiting || run.Status == models.RunStatusPending) && run.Workspace.Locked {
+	// The lock does not hold a saved plan that nobody has confirmed.
+	unconfirmed := run.SavePlan && run.SavedPlanConfirmedAt == nil
+	if (waiting || run.Status == models.RunStatusPending) && run.Workspace.Locked && !unconfirmed {
 		op, err := h.runRepo.LifecycleOperation(run)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read what the run does")

@@ -711,11 +711,20 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		run.RunnerID, run.QueuedAt = nil, &now
 	}
 	columns := []string{"status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_json_digest", "error_message", "dispatched_at", "runner_id", "queued_at"}
+	if run.Status == models.RunStatusPlannedAndSaved {
+		run.PlannedAndSavedAt = &now
+		columns = append(columns, "planned_and_saved_at")
+	}
 	if !keepPlan {
 		columns = append(columns, "plan_output")
 	}
 	if err := h.db.Model(&run).Omit(clause.Associations).Select(columns).Updates(&run).Error; err != nil {
 		return err
+	}
+	if run.SavePlan && run.Status == models.RunStatusApplied {
+		if err := repository.NewConfigurationVersionRepository(h.db).PromoteAppliedSavedPlan(run.ID); err != nil {
+			return err
+		}
 	}
 	if err := h.recordCompletedImagePull(&run, run.Placement, req.ImagePull); err != nil {
 		return err
@@ -872,7 +881,7 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		return err
 	}
 	autoApply := false
-	if (run.AutoApplyAfterPlan || run.AutoApply) && (op == models.RunOperationPlanAndApply || op == models.RunOperationDestroy) {
+	if !run.SavePlan && (run.AutoApplyAfterPlan || run.AutoApply) && (op == models.RunOperationPlanAndApply || op == models.RunOperationDestroy) {
 		// The run's own auto-apply decides: every way of creating a run stores it, the caller's
 		// value or else the workspace's, so an explicit false holds on a VCS workspace that
 		// auto-applies, as it does in TFE.
@@ -881,8 +890,8 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 	// A run with allow-empty-apply applies a plan the executor read back and found empty, and such
 	// an empty apply always auto-applies, as TFE's do (#1076).
 	hasChanges := run.PlanOutput.IndicatesChanges()
-	emptyApply := op != models.RunOperationPlanOnly && run.AppliesEmptyPlan()
-	if run.AllowEmptyApply && op != models.RunOperationPlanOnly && !hasChanges && !emptyApply {
+	emptyApply := !run.SavePlan && op != models.RunOperationPlanOnly && run.AppliesEmptyPlan()
+	if !run.SavePlan && run.AllowEmptyApply && op != models.RunOperationPlanOnly && !hasChanges && !emptyApply {
 		// The executor could not read the plan back, so it is not known to be empty and may hold
 		// changes: the run neither applies nor ends as if the plan were empty, and says why.
 		run.PlanCompletedAt, run.CompletedAt = &now, &now
@@ -918,9 +927,29 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		return err
 	}
 	run.PlanCompletedAt = &now
-	run.Status = planFinishedStatus(op, hasChanges || emptyApply, hasStage, autoApply)
+	run.Status = planFinishedStatus(op, hasChanges || emptyApply, hasStage, autoApply, run.SavePlan)
 	run.PlanExpiresAt = nil
-	if hasChanges && op != models.RunOperationPlanOnly && workspace.PlanExpiryHours > 0 && (run.Status == models.RunStatusPlanned || run.Status == models.RunStatusPostPlanRunning) {
+	if run.Status == models.RunStatusPlannedAndSaved {
+		// The saved plan's claim holds no state lock. Publication can move its input
+		// after the artifact was finalized and before this completion report.
+		artifact, found, err := runs.RunnerPlanArtifact(ctx, run.ID, run.Attempt)
+		if err != nil {
+			return fmt.Errorf("reading the saved plan artifact: %w", err)
+		}
+		if found {
+			err := runs.VerifyRunnerPlanInput(ctx, &artifact.Input)
+			if errors.Is(err, repository.ErrStateGenerationMoved) {
+				run.Status, run.CompletedAt = models.RunStatusDiscarded, &now
+				run.StatusDetail = repository.StalePlanDetail
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("checking the saved plan input: %w", err)
+			}
+		}
+	}
+	waiting := run.Status == models.RunStatusPlanned || run.Status == models.RunStatusPlannedAndSaved || run.Status == models.RunStatusPostPlanRunning
+	if hasChanges && op != models.RunOperationPlanOnly && workspace.PlanExpiryHours > 0 && waiting {
 		expires := now.Add(time.Duration(workspace.PlanExpiryHours) * time.Hour)
 		run.PlanExpiresAt = &expires
 	}

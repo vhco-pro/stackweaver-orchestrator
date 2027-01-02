@@ -22,9 +22,24 @@ import (
 
 func TestRunIncludeTaskStages(t *testing.T) {
 	f := setupRunAuthzFixture(t)
+	t.Run("no stages", func(t *testing.T) {
+		rec := stageRead(f, "/runs/"+f.runID+"?include=task_stages")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET run = %d: %s", rec.Code, rec.Body)
+		}
+		var doc struct {
+			Included json.RawMessage
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if string(doc.Included) != "[]" {
+			t.Errorf("included = %q, want []", doc.Included)
+		}
+	})
 	post := seedStage(t, f, f.runID, models.TaskStagePostPlan)
 	pre := seedStage(t, f, f.runID, models.TaskStagePrePlan)
-	for _, include := range []string{"task_stages", "workspace,task_stages,plan", "nonsense"} {
+	for _, include := range []string{"task_stages", "task_stages,nonsense", "nonsense"} {
 		t.Run(include, func(t *testing.T) {
 			rec := stageRead(f, "/runs/"+f.runID+"?include="+include)
 			if rec.Code != http.StatusOK {

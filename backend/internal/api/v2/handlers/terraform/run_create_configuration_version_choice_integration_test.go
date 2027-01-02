@@ -87,6 +87,10 @@ func TestRunCreateConfigurationVersion_ImplicitUsesNewestUsable(t *testing.T) {
 	f.seedConfigurationVersion(t, models.ConfigurationVersionStatusUploaded, true, 2)
 	f.seedConfigurationVersion(t, models.ConfigurationVersionStatusPending, false, 3)
 	f.seedConfigurationVersion(t, models.ConfigurationVersionStatusErrored, false, 4)
+	provisional := f.seedConfigurationVersion(t, models.ConfigurationVersionStatusUploaded, false, 5)
+	if err := f.db.Model(provisional).Update("provisional", true).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	rec := f.postRunDocument(t, map[string]any{"message": "implicit configuration version"}, "")
 	if rec.Code != http.StatusCreated {

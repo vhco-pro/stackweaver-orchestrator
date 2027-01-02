@@ -25,6 +25,10 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "provisional": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "speculative": {
                   "type": "boolean",
                   "nullable": true
@@ -47,6 +51,7 @@
       "attributes": {
         "auto-queue-runs": false,
         "created-at": "\u003ctimestamp\u003e",
+        "provisional": false,
         "source": "tfe-api",
         "speculative": true,
         "status": "pending",

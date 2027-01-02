@@ -41,6 +41,8 @@ type Error struct {
 	Detail *string `json:"detail,omitempty"`
 	// Source names the part of the request the error is about, for a client that shows it there.
 	Source *ErrorSource `json:"source,omitempty"`
+	// Meta carries what a client acts on beside the text, such as the run that blocks an action.
+	Meta any `json:"meta,omitempty"`
 }
 
 // ErrorSource is a JSON:API error's source: a JSON pointer to the member of the request document.
@@ -73,6 +75,14 @@ func WriteErrorMeta(c *gin.Context, code int, title, detail string, meta any) {
 		Errors: []Error{{Status: strconv.Itoa(code), Title: title, Detail: &detail}},
 		Meta:   meta,
 	})
+}
+
+// WriteErrorWithMeta sends a single error that carries its own metadata, which belongs to the error and
+// not to the document as with WriteErrorMeta.
+func WriteErrorWithMeta(c *gin.Context, code int, title, detail string, meta any) {
+	c.JSON(code, ErrorDocument{Errors: []Error{{
+		Status: strconv.Itoa(code), Title: title, Detail: &detail, Meta: meta,
+	}}})
 }
 
 // WriteAttributeError sends a single 422 error about an attribute of the request document, which its

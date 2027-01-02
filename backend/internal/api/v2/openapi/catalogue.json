@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "1d35106cf2f5f93fd9c3ee185d0c31792a4775ac66cc5d71727fa2c84e2b5cf8",
+  "fingerprint": "8508d2b9d264592832a1f98fcb840e9fc165b8a5be6bdd9a61f7f7adebf9db02",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -5311,7 +5311,7 @@
           "in": "query",
           "type": "string",
           "required": false,
-          "description": "A comma-separated list. Use task_stages to include the stages named in the run's task-stages relationship."
+          "description": "A comma-separated list of task_stages, plan, workspace and apply. Each included resource uses its standalone read permissions. Responses that include a plan or apply are private and cannot be cached."
         }
       ],
       "response": {
@@ -6768,7 +6768,7 @@
           "in": "query",
           "type": "string",
           "required": false,
-          "description": "A comma-separated list of run operations: plan_only, plan_and_apply, destroy or empty_apply, a run created with allow-empty-apply. Without it, the list leaves plan-only runs out."
+          "description": "A comma-separated list of run operations: plan_only, plan_and_apply, destroy, save_plan or empty_apply, a run created with allow-empty-apply. Without it, the list leaves plan-only runs out."
         },
         {
           "name": "filter[source]",
@@ -6788,7 +6788,7 @@
           "in": "query",
           "type": "string",
           "required": false,
-          "description": "One status group: non_final, final or discardable (planned, post_plan_running or post_plan_completed)."
+          "description": "One status group: non_final, final or discardable (planned, planned_and_saved, post_plan_running or post_plan_completed)."
         },
         {
           "name": "page",
@@ -17120,6 +17120,9 @@
                       "type": "string"
                     }
                   },
+                  "save-plan": {
+                    "type": "boolean"
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -22584,6 +22587,9 @@
                       "type": "string"
                     }
                   },
+                  "save-plan": {
+                    "type": "boolean"
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -22617,6 +22623,10 @@
                         "format": "date-time"
                       },
                       "planned-and-finished-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "planned-and-saved-at": {
                         "type": "string",
                         "format": "date-time"
                       },
@@ -22881,6 +22891,9 @@
                     "type": "string"
                   }
                 },
+                "save-plan": {
+                  "type": "boolean"
+                },
                 "source": {
                   "type": "string"
                 },
@@ -22910,6 +22923,10 @@
                       "format": "date-time"
                     },
                     "plan-queueable-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "planned-and-saved-at": {
                       "type": "string",
                       "format": "date-time"
                     },

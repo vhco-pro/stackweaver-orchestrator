@@ -58,6 +58,7 @@ func TestStateRecoveryStockOpenTofuSwitchesQualifiedPublicationProfile(t *testin
 }
 
 func TestStateRecoveryPushChangedContentAtBaseSerial(t *testing.T) {
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
 	testStateRecovery(t, false, true, false, false, true)
 }
 
@@ -258,6 +259,7 @@ terraform {
 	call(operator, http.MethodGet, discovery, "", http.StatusConflict)
 	call(authz.Token, http.MethodGet, discovery, "", http.StatusConflict)
 	if sameSerial {
+		plans := seedWaitingSavedPlans(t, f.db, f.workspace.ID)
 		call(authz.Token, http.MethodPost, path+"/actions/lock", "{}", http.StatusOK)
 		sum := md5.Sum([]byte(candidate)) //nolint:gosec // see the import
 		body := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"serial":1,"md5":"%x","state":%q}}}`,
@@ -271,6 +273,8 @@ terraform {
 		if err != nil || string(raw) != candidate {
 			t.Fatalf("reading authorized state: %v", err)
 		}
+		checkPlansDiscardedAfterStateChange(t, f.db, plans)
+		checkSavedPlanDiscardRead(t, f, plans)
 		return
 	}
 	if err := cli("init", "-input=false", "-no-color"); err == nil || !strings.Contains(err.Error(), "pending state recovery") {

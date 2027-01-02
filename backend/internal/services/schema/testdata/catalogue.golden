@@ -1,5 +1,5 @@
-version: 78
-inputs: 6f6bc5840dc6cba7139c990e8e7e11d86281b2b9200908071aad60e9097463fa
+version: 79
+inputs: e8dcf19413be2bf967a8de2a8580bb6466d33f0316abf0befe0e215ce7724d41
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -717,6 +717,7 @@ column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
 column configuration_versions.preparation_settings jsonb nullable=YES
+column configuration_versions.provisional boolean nullable=NO default false
 column configuration_versions.size_bytes bigint nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
@@ -1292,11 +1293,14 @@ column runs.plan_completed_at timestamp with time zone nullable=YES
 column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.planned_and_saved_at timestamp with time zone nullable=YES
 column runs.queued_at timestamp with time zone nullable=YES
 column runs.refresh_only boolean nullable=NO default false
 column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.save_plan boolean nullable=NO default false
+column runs.saved_plan_confirmed_at timestamp with time zone nullable=YES
 column runs.skip_refresh boolean nullable=NO default false
 column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES
@@ -3497,6 +3501,7 @@ column configuration_versions.fetch_ref character varying(255) nullable=YES
 column configuration_versions.id character varying(20) nullable=NO
 column configuration_versions.pr_number bigint nullable=YES default 0
 column configuration_versions.preparation_settings jsonb nullable=YES
+column configuration_versions.provisional boolean nullable=NO default false
 column configuration_versions.size_bytes bigint nullable=YES
 column configuration_versions.source character varying(50) nullable=YES default 'tfe-api'::character varying
 column configuration_versions.source_branch character varying(255) nullable=YES
@@ -4072,11 +4077,14 @@ column runs.plan_completed_at timestamp with time zone nullable=YES
 column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.planned_and_saved_at timestamp with time zone nullable=YES
 column runs.queued_at timestamp with time zone nullable=YES
 column runs.refresh_only boolean nullable=NO default false
 column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.save_plan boolean nullable=NO default false
+column runs.saved_plan_confirmed_at timestamp with time zone nullable=YES
 column runs.skip_refresh boolean nullable=NO default false
 column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES

@@ -58,6 +58,7 @@ type CreateConfigurationVersionRequestV2 struct {
 		Attributes struct {
 			AutoQueueRuns *bool `json:"auto-queue-runs,omitempty"`
 			Speculative   *bool `json:"speculative,omitempty"`
+			Provisional   *bool `json:"provisional,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -122,6 +123,7 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 		Source:        configSource, // TFE-compatible: "tfe-api", "tfe-ui", "tfe-cli", "tfe-vcs" (indicates how config version was created)
 		AutoQueueRuns: autoQueueRuns,
 		Speculative:   speculative,
+		Provisional:   req.Data.Attributes.Provisional != nil && *req.Data.Attributes.Provisional,
 	}
 
 	if err := h.configVersionRepo.Create(configVersion); err != nil {
@@ -150,6 +152,7 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 		Source:        configVersion.Source,
 		AutoQueueRuns: configVersion.AutoQueueRuns,
 		Speculative:   configVersion.Speculative,
+		Provisional:   configVersion.Provisional,
 		CreatedAt:     jsonapi.FormatTime(configVersion.CreatedAt),
 	}, workspace.ID, uploadURL))
 }
@@ -233,6 +236,7 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 		Source:        configVersion.Source,
 		AutoQueueRuns: configVersion.AutoQueueRuns,
 		Speculative:   configVersion.Speculative,
+		Provisional:   configVersion.Provisional,
 		CreatedAt:     jsonapi.FormatTime(configVersion.CreatedAt),
 		UpdatedAt:     jsonapi.FormatTime(configVersion.UpdatedAt),
 		Members:       capturemanifest.Of(configVersion.CaptureManifest),
@@ -350,6 +354,7 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 		Source:        configVersion.Source,
 		AutoQueueRuns: configVersion.AutoQueueRuns,
 		Speculative:   configVersion.Speculative,
+		Provisional:   configVersion.Provisional,
 		CreatedAt:     jsonapi.FormatTime(configVersion.CreatedAt),
 		UpdatedAt:     jsonapi.FormatTime(configVersion.UpdatedAt),
 	}, configVersion.WorkspaceID, uploadURL))
@@ -382,6 +387,7 @@ func (h *ConfigurationVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 			Source:        cv.Source,
 			AutoQueueRuns: cv.AutoQueueRuns,
 			Speculative:   cv.Speculative,
+			Provisional:   cv.Provisional,
 			CreatedAt:     jsonapi.FormatTime(cv.CreatedAt),
 			UpdatedAt:     jsonapi.FormatTime(cv.UpdatedAt),
 			Members:       capturemanifest.Of(cv.CaptureManifest),
