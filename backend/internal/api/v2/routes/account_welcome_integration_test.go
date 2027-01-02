@@ -755,7 +755,7 @@ func TestGoldenAccountWelcomeWrites(t *testing.T) {
 	h := setupGoldenHarness(t)
 	for _, wc := range accountWelcomeWrites {
 		t.Run(wc.route, func(t *testing.T) {
-			recordDatabaseWriteFixture(t, h, wc)
+			recordDatabaseWriteFixture(t, h, wc, nil)
 		})
 	}
 }

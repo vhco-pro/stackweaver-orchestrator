@@ -122,6 +122,7 @@
     "schema_source": "example"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "message": "Azure DevOps push event processed: No workspace, playbook or inventory tracks the changed files"
   }

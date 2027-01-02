@@ -6,6 +6,7 @@
     "binary": true
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "sha256": "ba0810c81bbb6135dfdce7c75381bf879abee7600b9277c848398c5ba75055a9",
     "size_bytes": 28

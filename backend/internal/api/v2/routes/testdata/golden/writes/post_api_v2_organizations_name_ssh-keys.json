@@ -46,6 +46,7 @@
     "bound_type": "handlers.SSHKeyRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

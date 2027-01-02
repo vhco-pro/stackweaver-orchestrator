@@ -20,5 +20,6 @@
     "schema_source": "type",
     "bound_type": "runnercontract.DrainRequest"
   },
-  "status": 202
+  "status": 202,
+  "credential": "other"
 }

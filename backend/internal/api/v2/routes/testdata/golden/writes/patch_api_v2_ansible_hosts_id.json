@@ -68,6 +68,7 @@
     "bound_type": "ansible.UpdateHostRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

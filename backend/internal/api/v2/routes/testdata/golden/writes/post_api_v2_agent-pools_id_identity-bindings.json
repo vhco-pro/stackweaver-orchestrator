@@ -69,6 +69,7 @@
     "bound_type": "handlers.identityBindingRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

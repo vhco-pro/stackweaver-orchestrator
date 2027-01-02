@@ -26,6 +26,7 @@
     "bound_type": "struct { AuthRequestID string \"json:\\\"authRequestId\\\"\"; SessionID string \"json:\\\"sessionId\\\"\"; SessionToken string \"json:\\\"sessionToken\\\"\" }"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "callbackUrl": "\u003csecret\u003e",
     "details": {

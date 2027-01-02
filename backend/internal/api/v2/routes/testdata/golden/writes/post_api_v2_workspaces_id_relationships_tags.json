@@ -43,5 +43,6 @@
     "schema_source": "type",
     "bound_type": "terraform.WorkspaceTagsRequest"
   },
-  "status": 204
+  "status": 204,
+  "credential": "api-token"
 }

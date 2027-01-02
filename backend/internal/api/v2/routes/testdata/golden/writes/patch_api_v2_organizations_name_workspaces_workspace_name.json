@@ -275,6 +275,7 @@
     "bound_type": "terraform.UpdateWorkspaceRequestV2"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

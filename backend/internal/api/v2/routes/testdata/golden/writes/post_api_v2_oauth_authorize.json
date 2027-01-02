@@ -34,6 +34,7 @@
     "bound_type": "handlers.mintCodeRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "code": "\u003csecret\u003e",
     "state": "9c1f6a52-terraform-login"

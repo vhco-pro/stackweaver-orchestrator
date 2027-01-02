@@ -44,6 +44,7 @@
     "bound_type": "struct { Data struct { Type string \"json:\\\"type\\\"\"; Attributes struct { Name string \"json:\\\"name\\\"\"; Namespace string \"json:\\\"namespace\\\"\"; RegistryName string \"json:\\\"registry-name\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

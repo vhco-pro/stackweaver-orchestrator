@@ -59,6 +59,7 @@
     "bound_type": "terraform.CreateVariableRequestV2"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

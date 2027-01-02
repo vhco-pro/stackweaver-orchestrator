@@ -170,6 +170,7 @@
     "bound_type": "ansible.CreateInventoryRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

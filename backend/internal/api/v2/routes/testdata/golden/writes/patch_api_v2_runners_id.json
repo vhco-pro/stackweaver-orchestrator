@@ -48,6 +48,7 @@
     "bound_type": "struct { Data struct { ID string \"json:\\\"id,omitempty\\\" doc:\\\"On PATCH, a nonempty ID must identify the resource selected by the URL.\\\"\"; Attributes struct { Description *string \"json:\\\"description\\\"\"; Labels []string \"json:\\\"labels\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

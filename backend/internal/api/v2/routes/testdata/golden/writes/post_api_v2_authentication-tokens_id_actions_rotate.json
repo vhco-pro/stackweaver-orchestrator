@@ -34,6 +34,7 @@
     "bound_type": "handlers.agentTokenRotateRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

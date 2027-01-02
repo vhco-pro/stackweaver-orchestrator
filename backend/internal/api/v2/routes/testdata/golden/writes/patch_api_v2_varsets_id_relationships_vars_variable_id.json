@@ -71,6 +71,7 @@
     "bound_type": "handlers.UpdateVariableSetVariableRequestV2"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

@@ -66,6 +66,7 @@
     "bound_type": "handlers.UpdateAccountRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

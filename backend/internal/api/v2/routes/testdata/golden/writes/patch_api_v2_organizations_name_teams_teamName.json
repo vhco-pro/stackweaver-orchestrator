@@ -70,6 +70,7 @@
     "bound_type": "handlers.UpdateTeamRequestV2"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

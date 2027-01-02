@@ -40,6 +40,7 @@
     "bound_type": "struct { Data struct { Type string \"json:\\\"type\\\"\"; Attributes struct { Namespace string \"json:\\\"namespace\\\"\"; ASCIIArmor string \"json:\\\"ascii-armor\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

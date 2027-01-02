@@ -52,6 +52,7 @@
     "bound_type": "handlers.tagBindingsRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": [
       {

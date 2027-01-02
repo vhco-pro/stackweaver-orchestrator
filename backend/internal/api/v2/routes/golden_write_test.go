@@ -787,6 +787,7 @@ func (r *writeRecorder) run(t *testing.T, wc writeCase) (fx writeFixture, body [
 	if !wc.accepts(rec.Code) {
 		return fx, rec.Body.Bytes(), false
 	}
+	fx.Credential = credentialOf(req, w.token)
 	idn := w.identityNormaliser()
 	if fx.Request, err = describeRequest(req, sent, bound, wc.requestSecrets, idn); err != nil {
 		t.Errorf("%s: %v", wc.route, err)

@@ -87,6 +87,7 @@
     "bound_type": "ansible.CreateEdgeRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

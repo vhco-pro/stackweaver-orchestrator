@@ -18,6 +18,7 @@
     "bound_type": "struct { Comment string \"json:\\\"comment\\\"\" }"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

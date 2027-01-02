@@ -145,6 +145,7 @@
     "bound_type": "handlers.UpdateProjectRequestV2"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

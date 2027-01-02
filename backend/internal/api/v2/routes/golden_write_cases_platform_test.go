@@ -807,7 +807,7 @@ func TestGoldenOrganizationSettingsWrites(t *testing.T) {
 					t.Setenv("CACHE_JANITOR", "off")
 					options = append(options, v2routes.WithStorage(storagetest.NewMemory()))
 				}
-				recordDatabaseWriteFixture(t, setupGoldenHarness(t, options...), wc)
+				recordDatabaseWriteFixture(t, setupGoldenHarness(t, options...), wc, nil)
 			})
 		}
 	}

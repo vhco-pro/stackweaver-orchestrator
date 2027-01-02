@@ -68,6 +68,7 @@
     "bound_type": "runnercontract.HeartbeatRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "active_claims": [],
     "capabilities": [

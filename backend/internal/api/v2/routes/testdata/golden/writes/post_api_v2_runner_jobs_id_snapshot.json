@@ -6,6 +6,7 @@
     "binary": true
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "stored"
   }

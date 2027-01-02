@@ -20,6 +20,9 @@ type Exclusion struct {
 var Exclusions = []Exclusion{
 	{Pattern: "/api/v2/runner/", Reason: "launcher control plane; launchers call it with their own credentials"},
 	{Pattern: "/api/v2/settings/sessions", Reason: "browser session management; a browser session, not an API token, owns it"},
+	{Pattern: "/api/v2/settings/2fa", Reason: "account security a person completes in the browser"},
+	{Pattern: "/api/v2/settings/2fa/", Reason: "account security a person completes in the browser"},
+	{Pattern: "/api/v2/settings/password", Reason: "account security a person completes in the browser"},
 	{Pattern: "/api/v2/runs/:id/logs/plan/:token", Reason: "log-token variant of the run log read, which is in the catalogue"},
 	{Pattern: "/api/v2/runs/:id/logs/apply/:token", Reason: "log-token variant of the run log read, which is in the catalogue"},
 }

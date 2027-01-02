@@ -41,6 +41,7 @@
     "bound_type": "terraform.taskPlanRequest[struct { FullPlanAccess *bool \"json:\\\"full-plan-access\\\"\" }]"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

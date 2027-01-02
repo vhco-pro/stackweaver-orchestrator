@@ -157,6 +157,7 @@
     "bound_type": "runnercontract.JobOutputRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "received"
   }

@@ -79,6 +79,7 @@
     "bound_type": "handlers.CreateOrganizationMembershipRequestV2"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

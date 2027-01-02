@@ -157,6 +157,7 @@
     "bound_type": "handlers.UpdateAgentPoolRequestV2"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

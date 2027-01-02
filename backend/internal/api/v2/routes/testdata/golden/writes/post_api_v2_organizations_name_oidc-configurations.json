@@ -51,6 +51,7 @@
     "bound_type": "handlers.CreateGCPOIDCConfigRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

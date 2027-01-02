@@ -50,6 +50,7 @@
     "bound_type": "handlers.CreateTokenRequestV2"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

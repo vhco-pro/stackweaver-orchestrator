@@ -239,10 +239,10 @@ func TestOrganizationInvitationCreation(t *testing.T) {
 // token. The invitation does not contact the identity provider or object storage.
 func TestGoldenOrganizationInvitationWrite(t *testing.T) {
 	t.Setenv("STORAGE_BACKEND", "disabled")
-	recordDatabaseWriteFixture(t, setupGoldenHarness(t), organizationInvitationWrite)
+	recordDatabaseWriteFixture(t, setupGoldenHarness(t), organizationInvitationWrite, nil)
 }
 
-func recordDatabaseWriteFixture(t *testing.T, h *goldenHarness, wc writeCase) {
+func recordDatabaseWriteFixture(t *testing.T, h *goldenHarness, wc writeCase, identity *identityNormaliser) {
 	t.Helper()
 	binds := observeBinds(t)
 	responses := observeResponseTypes(t)
@@ -268,12 +268,13 @@ func recordDatabaseWriteFixture(t *testing.T, h *goldenHarness, wc writeCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := describeResponse(rec.Body.Bytes(), nil, nil, nil)
+	response, err := describeResponse(rec.Body.Bytes(), nil, nil, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
 	saveOrCompare(t, writeFixture{
 		Method: method, Path: path, Status: rec.Code, Request: request, Response: response,
+		Credential:        credentialOf(req, w.token),
 		ResponseNullTypes: responseNullTypes(t, response, value),
 	})
 }
@@ -522,7 +523,7 @@ func TestGoldenAccountInvitationWrites(t *testing.T) {
 	h := setupGoldenHarness(t)
 	for _, wc := range accountInvitationWrites {
 		t.Run(wc.route, func(t *testing.T) {
-			recordDatabaseWriteFixture(t, h, wc)
+			recordDatabaseWriteFixture(t, h, wc, nil)
 		})
 	}
 }

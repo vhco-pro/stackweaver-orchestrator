@@ -22,6 +22,7 @@
     "bound_type": "struct { RunnerID string \"json:\\\"runner_id\\\"\"; State string \"json:\\\"state\\\"\" }"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "ok",
     "version": 1

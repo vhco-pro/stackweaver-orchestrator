@@ -10,6 +10,7 @@
     }
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "loggedOut": true
   }

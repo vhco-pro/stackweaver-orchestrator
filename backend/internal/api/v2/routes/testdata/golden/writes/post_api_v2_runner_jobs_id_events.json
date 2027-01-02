@@ -34,6 +34,7 @@
     "bound_type": "runnercontract.JobEventRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "received"
   }

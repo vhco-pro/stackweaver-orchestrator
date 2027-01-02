@@ -53000,10 +53000,19 @@
             "description": "Server Error"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/admin/audit-events/actions/verify",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-admin-audit-events-actions-verify",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/audit-protection": {
@@ -53229,10 +53238,19 @@
             "description": "A settings value is invalid or the request supplied an unsupported attribute."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/admin/organizations/:name",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-admin-organizations-name",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/organizations/{name}/hosted-capacity": {
@@ -53522,10 +53540,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/admin/terraform-versions",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-admin-terraform-versions",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/terraform-versions/{id}": {
@@ -53557,10 +53584,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/admin/terraform-versions/:id",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-admin-terraform-versions-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-admin-terraform-versions-id",
@@ -53702,10 +53738,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/admin/terraform-versions/:id",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-admin-terraform-versions-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/usage-organizations": {
@@ -53861,10 +53906,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/admin/users/:id/actions/grant_admin",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-admin-users-id-actions-grant_admin",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/users/{id}/actions/revoke_admin": {
@@ -53903,10 +53957,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/admin/users/:id/actions/revoke_admin",
         "tags": [
           "admin"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-admin-users-id-actions-revoke_admin",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/welcome-results": {
@@ -53968,10 +54031,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/agent-pools/:id",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-agent-pools-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-agent-pools-id",
@@ -54100,10 +54172,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/agent-pools/:id",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-agent-pools-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/agent-pools/{id}/agents": {
@@ -54237,10 +54318,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/agent-pools/:id/authentication-tokens",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-agent-pools-id-authentication-tokens",
+          "pagination": []
+        }
       }
     },
     "/api/v2/agent-pools/{id}/identity-bindings": {
@@ -54367,10 +54457,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/agent-pools/:id/identity-bindings",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-agent-pools-id-identity-bindings",
+          "pagination": []
+        }
       }
     },
     "/api/v2/agent-pools/{id}/jit-token": {
@@ -54526,10 +54625,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/agent-pools/:id/pull-secrets",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-agent-pools-id-pull-secrets",
+          "pagination": []
+        }
       }
     },
     "/api/v2/agent-pools/{id}/queue-depth": {
@@ -54685,10 +54793,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/credential-types/:id",
         "tags": [
           "ansible/credential-types"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-credential-types-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-credential-types-id",
@@ -54862,10 +54979,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/credential-types/:id",
         "tags": [
           "ansible/credential-types"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-credential-types-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/credentials/{id}": {
@@ -54897,10 +55023,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/credentials/:id",
         "tags": [
           "ansible/credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-credentials-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-credentials-id",
@@ -55086,10 +55221,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/credentials/:id",
         "tags": [
           "ansible/credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-credentials-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/groups/{id}": {
@@ -55146,10 +55290,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/groups/:id",
         "tags": [
           "ansible/groups"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-groups-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
@@ -55355,10 +55508,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/groups/:id",
         "tags": [
           "ansible/groups"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-groups-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/hosts/{id}": {
@@ -55415,10 +55577,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/hosts/:id",
         "tags": [
           "ansible/hosts"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-hosts-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "Use `variables` to read or write host variables with their Ansible markers. The read-only `variables-display` attribute maps each name to display text. It shows tagged strings literally and uses `Vault-encrypted` for vault values, including inside lists and objects. Numbers retain their precision. The API ignores `variables-display` in writes.",
@@ -55615,10 +55786,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/hosts/:id",
         "tags": [
           "ansible/hosts"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-hosts-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/hosts/{id}/groups/{group_id}": {
@@ -55683,10 +55863,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/hosts/:id/groups/:group_id",
         "tags": [
           "ansible/hosts"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-hosts-id-groups-group_id",
+          "pagination": []
+        }
       },
       "post": {
         "description": "Takes no request body.",
@@ -55773,10 +55962,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/hosts/:id/groups/:group_id",
         "tags": [
           "ansible/hosts"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-hosts-id-groups-group_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}": {
@@ -55840,10 +56038,19 @@
             "description": "Server Error"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/inventories/:id",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-inventories-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials. The vcs-repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
@@ -56087,10 +56294,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/inventories/:id",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-inventories-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/actions/run-command": {
@@ -56247,10 +56463,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventories/:id/actions/run-command",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventories-id-actions-run-command",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/actions/sync": {
@@ -56313,10 +56538,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventories/:id/actions/sync",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventories-id-actions-sync",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/effective-settings": {
@@ -56568,10 +56802,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventories/:id/groups",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventories-id-groups",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/hosts": {
@@ -56780,10 +57023,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventories/:id/hosts",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventories-id-hosts",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/ini": {
@@ -57060,10 +57312,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventories/:id/sources",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventories-id-sources",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventories/{id}/syncs": {
@@ -57155,10 +57416,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/inventory-sources/:source_id",
         "tags": [
           "ansible/inventory-sources"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-inventory-sources-source_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-inventory-sources-source_id",
@@ -57264,10 +57534,19 @@
             "description": "Bad Request"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/inventory-sources/:source_id",
         "tags": [
           "ansible/inventory-sources"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-inventory-sources-source_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventory-sources/{source_id}/actions/sync": {
@@ -57330,10 +57609,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/inventory-sources/:source_id/actions/sync",
         "tags": [
           "ansible/inventory-sources"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-inventory-sources-source_id-actions-sync",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/inventory-sources/{source_id}/effective-settings": {
@@ -57481,10 +57769,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/job-templates/:id",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-job-templates-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-job-templates-id",
@@ -57669,10 +57966,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/job-templates/:id",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-job-templates-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/job-templates/{id}/access": {
@@ -58034,10 +58340,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/job-templates/:id/credentials",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-job-templates-id-credentials",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/job-templates/{id}/credentials/{credential_id}": {
@@ -58077,10 +58392,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/job-templates/:id/credentials/:credential_id",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-job-templates-id-credentials-credential_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/job-templates/{id}/effective-settings": {
@@ -58307,10 +58631,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/job-templates/:id/launch",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-job-templates-id-launch",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/job-templates/{id}/notifications": {
@@ -58488,10 +58821,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/job-templates/:id/vars",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-job-templates-id-vars",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/job-templates/{id}/vars/{variable_id}": {
@@ -58531,10 +58873,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/job-templates/:id/vars/:variable_id",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-job-templates-id-vars-variable_id",
+          "pagination": []
+        }
       },
       "patch": {
         "operationId": "patch-api-v2-ansible-job-templates-id-vars-variable_id",
@@ -58646,10 +58997,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/job-templates/:id/vars/:variable_id",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-job-templates-id-vars-variable_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/jobs/{id}": {
@@ -58717,10 +59077,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/jobs/:id",
         "tags": [
           "ansible/jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-jobs-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-jobs-id",
@@ -58797,10 +59166,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/jobs/:id/actions/cancel",
         "tags": [
           "ansible/jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-jobs-id-actions-cancel",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
@@ -58875,10 +59253,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/jobs/:id/actions/relaunch",
         "tags": [
           "ansible/jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-jobs-id-actions-relaunch",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/jobs/{id}/collections": {
@@ -59099,10 +59486,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/notification-templates/:id",
         "tags": [
           "ansible/notification-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-notification-templates-id",
+          "pagination": []
+        }
       },
       "patch": {
         "operationId": "patch-api-v2-ansible-notification-templates-id",
@@ -59237,10 +59633,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/notification-templates/:id",
         "tags": [
           "ansible/notification-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-notification-templates-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/notification-templates/{id}/test": {
@@ -59272,10 +59677,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/notification-templates/:id/test",
         "tags": [
           "ansible/notification-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-notification-templates-id-test",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/playbooks/{id}": {
@@ -59315,10 +59729,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/playbooks/:id",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-playbooks-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "The vcs-repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
@@ -59439,10 +59862,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/playbooks/:id",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-playbooks-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/playbooks/{id}/actions/sync": {
@@ -59505,10 +59937,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/playbooks/:id/actions/sync",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-playbooks-id-actions-sync",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/playbooks/{id}/snapshot-file": {
@@ -59669,10 +60110,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/schedules/:schedule_id",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-schedules-schedule_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-schedules-schedule_id",
@@ -59801,10 +60251,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/schedules/:schedule_id",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-schedules-schedule_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/disable": {
@@ -59843,10 +60302,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/schedules/:schedule_id/actions/disable",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-schedules-schedule_id-actions-disable",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/enable": {
@@ -59885,10 +60353,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/schedules/:schedule_id/actions/enable",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-schedules-schedule_id-actions-enable",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/run-now": {
@@ -59951,10 +60428,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/schedules/:schedule_id/actions/run-now",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-schedules-schedule_id-actions-run-now",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/schedules/{schedule_id}/upcoming-runs": {
@@ -60034,10 +60520,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/workflow-edges/:id",
         "tags": [
           "ansible/workflow-edges"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-workflow-edges-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflow-jobs/{id}": {
@@ -60164,10 +60659,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflow-jobs/:id/actions/cancel",
         "tags": [
           "ansible/workflow-jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflow-jobs-id-actions-cancel",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflow-jobs/{id}/actions/relaunch": {
@@ -60278,10 +60782,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflow-jobs/:id/actions/relaunch",
         "tags": [
           "ansible/workflow-jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflow-jobs-id-actions-relaunch",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflow-node-jobs/{id}/approve": {
@@ -60313,10 +60826,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflow-node-jobs/:id/approve",
         "tags": [
           "ansible/workflow-node-jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflow-node-jobs-id-approve",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflow-node-jobs/{id}/deny": {
@@ -60348,10 +60870,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflow-node-jobs/:id/deny",
         "tags": [
           "ansible/workflow-node-jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflow-node-jobs-id-deny",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflow-nodes/{id}": {
@@ -60383,10 +60914,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/workflow-nodes/:id",
         "tags": [
           "ansible/workflow-nodes"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-workflow-nodes-id",
+          "pagination": []
+        }
       },
       "patch": {
         "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
@@ -60508,10 +61048,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/workflow-nodes/:id",
         "tags": [
           "ansible/workflow-nodes"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-workflow-nodes-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflows/{id}": {
@@ -60543,10 +61092,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ansible/workflows/:id",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ansible-workflows-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ansible-workflows-id",
@@ -60694,10 +61252,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ansible/workflows/:id",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ansible-workflows-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflows/{id}/edges": {
@@ -60806,10 +61373,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflows/:id/edges",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflows-id-edges",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflows/{id}/jobs": {
@@ -60984,10 +61560,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflows/:id/launch",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflows-id-launch",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ansible/workflows/{id}/nodes": {
@@ -61132,10 +61717,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/ansible/workflows/:id/nodes",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-ansible-workflows-id-nodes",
+          "pagination": []
+        }
       }
     },
     "/api/v2/applies/{id}": {
@@ -61238,10 +61832,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/authentication-tokens/:id",
         "tags": [
           "authentication-tokens"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-authentication-tokens-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-authentication-tokens-id",
@@ -61326,10 +61929,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/authentication-tokens/:id/actions/rotate",
         "tags": [
           "authentication-tokens"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-authentication-tokens-id-actions-rotate",
+          "pagination": []
+        }
       }
     },
     "/api/v2/configuration-versions/{id}": {
@@ -61418,9 +62030,10 @@
             }
           },
           {
+            "description": "The one-time token of the configuration version. It is part of the address in the version's upload-url attribute, which the create returns: send the archive to that address as it is. Without the token the answer is 401.",
             "in": "query",
             "name": "token",
-            "required": false,
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -61596,10 +62209,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-organizations/:id/actions/purge",
         "tags": [
           "deleted-organizations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-organizations-id-actions-purge",
+          "pagination": []
+        }
       }
     },
     "/api/v2/deleted-organizations/{id}/actions/restore": {
@@ -61658,10 +62280,19 @@
             "description": "The recovery window ended, a parent is deleted, or a name is in use."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-organizations/:id/actions/restore",
         "tags": [
           "deleted-organizations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-organizations-id-actions-restore",
+          "pagination": []
+        }
       }
     },
     "/api/v2/deleted-projects/{id}/actions/purge": {
@@ -61703,10 +62334,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-projects/:id/actions/purge",
         "tags": [
           "deleted-projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-projects-id-actions-purge",
+          "pagination": []
+        }
       }
     },
     "/api/v2/deleted-projects/{id}/actions/restore": {
@@ -61794,10 +62434,19 @@
             "description": "A supplied name or project ID is invalid for this restore."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-projects/:id/actions/restore",
         "tags": [
           "deleted-projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-projects-id-actions-restore",
+          "pagination": []
+        }
       }
     },
     "/api/v2/deleted-workspaces/{id}/actions/purge": {
@@ -61839,10 +62488,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-workspaces/:id/actions/purge",
         "tags": [
           "deleted-workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-workspaces-id-actions-purge",
+          "pagination": []
+        }
       }
     },
     "/api/v2/deleted-workspaces/{id}/actions/restore": {
@@ -61930,10 +62588,19 @@
             "description": "A supplied name or project ID is invalid for this restore."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/deleted-workspaces/:id/actions/restore",
         "tags": [
           "deleted-workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-deleted-workspaces-id-actions-restore",
+          "pagination": []
+        }
       }
     },
     "/api/v2/git-credentials/{id}": {
@@ -61965,10 +62632,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/git-credentials/:id",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-git-credentials-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-git-credentials-id",
@@ -62113,10 +62789,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/git-credentials/:id",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-git-credentials-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/git-credentials/{id}/relationships/projects": {
@@ -62166,10 +62851,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/git-credentials/:id/relationships/projects",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-git-credentials-id-relationships-projects",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-git-credentials-id-relationships-projects",
@@ -62217,10 +62911,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/git-credentials/:id/relationships/projects",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-git-credentials-id-relationships-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/git-credentials/{id}/relationships/workspaces": {
@@ -62270,10 +62973,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/git-credentials/:id/relationships/workspaces",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-git-credentials-id-relationships-workspaces",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-git-credentials-id-relationships-workspaces",
@@ -62321,10 +63033,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/git-credentials/:id/relationships/workspaces",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-git-credentials-id-relationships-workspaces",
+          "pagination": []
+        }
       }
     },
     "/api/v2/github-app/installation/{id}": {
@@ -62473,10 +63194,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/identity-bindings/:id",
         "tags": [
           "identity-bindings"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-identity-bindings-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-identity-bindings-id",
@@ -62619,10 +63349,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/identity-bindings/:id",
         "tags": [
           "identity-bindings"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-identity-bindings-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/kept-states/{id}": {
@@ -62654,10 +63393,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/kept-states/:id",
         "tags": [
           "kept-states"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-kept-states-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-kept-states-id",
@@ -62759,10 +63507,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/notification-configurations/:id",
         "tags": [
           "notification-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-notification-configurations-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-notification-configurations-id",
@@ -62886,10 +63643,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/notification-configurations/:id",
         "tags": [
           "notification-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-notification-configurations-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/notification-configurations/{id}/actions/verify": {
@@ -62976,10 +63742,19 @@
             "description": "Server Error"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/notification-configurations/:id/actions/verify",
         "tags": [
           "notification-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-notification-configurations-id-actions-verify",
+          "pagination": []
+        }
       }
     },
     "/api/v2/oauth/authorize": {
@@ -63131,10 +63906,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/oidc-configurations/:id",
         "tags": [
           "oidc-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-oidc-configurations-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-oidc-configurations-id",
@@ -63290,10 +64074,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/oidc-configurations/:id",
         "tags": [
           "oidc-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-oidc-configurations-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organization-memberships/{id}": {
@@ -63325,10 +64118,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organization-memberships/:id",
         "tags": [
           "organization-memberships"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organization-memberships-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organization-memberships-id",
@@ -63410,10 +64212,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organization-memberships/:id",
         "tags": [
           "organization-memberships"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organization-memberships-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations": {
@@ -63534,10 +64345,19 @@
             "description": "Bad Request"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations",
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}": {
@@ -63559,10 +64379,19 @@
             "description": "Success. No content."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name",
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name",
@@ -63700,10 +64529,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name",
         "tags": [
           "organizations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/agent-pools": {
@@ -63845,10 +64683,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/agent-pools",
         "tags": [
           "agent-pools"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-agent-pools",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/analytics": {
@@ -64008,10 +64855,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-ansible-config",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-ansible-config",
@@ -64131,10 +64987,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PUT /api/v2/organizations/:name/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "put-api-v2-organizations-name-ansible-config",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible-config/effective": {
@@ -64448,10 +65313,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/credential-types",
         "tags": [
           "ansible/credential-types"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-credential-types",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/credentials": {
@@ -64670,10 +65544,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/credentials",
         "tags": [
           "ansible/credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-credentials",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/inventories": {
@@ -64901,10 +65784,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/inventories",
         "tags": [
           "ansible/inventories"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-inventories",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/job-templates": {
@@ -65114,10 +66006,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/job-templates",
         "tags": [
           "ansible/job-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-job-templates",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/jobs": {
@@ -65374,10 +66275,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/jobs",
         "tags": [
           "ansible/jobs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-jobs",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/jobs/queue": {
@@ -65510,10 +66420,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/notification-attachments",
         "tags": [
           "ansible/notification-attachments"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-notification-attachments",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/notification-attachments/{attachment_id}": {
@@ -65553,10 +66472,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/ansible/notification-attachments/:attachment_id",
         "tags": [
           "ansible/notification-attachments"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-ansible-notification-attachments-attachment_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/notification-templates": {
@@ -65710,10 +66638,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/notification-templates",
         "tags": [
           "ansible/notification-templates"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-notification-templates",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/playbooks": {
@@ -65847,10 +66784,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/playbooks",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-playbooks",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/playbooks/actions/bulk-import": {
@@ -65922,10 +66868,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/playbooks/actions/bulk-import",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-playbooks-actions-bulk-import",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/playbooks/actions/find-or-create": {
@@ -65989,10 +66944,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/playbooks/actions/find-or-create",
         "tags": [
           "ansible/playbooks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-playbooks-actions-find-or-create",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/schedules": {
@@ -66182,10 +67146,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/schedules",
         "tags": [
           "ansible/schedules"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-schedules",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/schedules/preview": {
@@ -66564,10 +67537,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ansible/workflows",
         "tags": [
           "ansible/workflows"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ansible-workflows",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/audit-events/actions/verify": {
@@ -66673,10 +67655,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/authentication-token",
         "tags": [
           "authentication-token"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-authentication-token",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-authentication-token",
@@ -66775,10 +67766,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/authentication-token",
         "tags": [
           "authentication-token"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-authentication-token",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/change-requests": {
@@ -67064,10 +68064,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/explorer/bulk-actions",
         "tags": [
           "explorer"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-explorer-bulk-actions",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/git-credentials": {
@@ -67213,10 +68222,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/git-credentials",
         "tags": [
           "git-credentials"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-git-credentials",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/hosted-capacity": {
@@ -67469,10 +68487,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/oidc-configurations",
         "tags": [
           "oidc-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-oidc-configurations",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/organization-memberships": {
@@ -67621,10 +68648,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/organization-memberships",
         "tags": [
           "organization-memberships"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-organization-memberships",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/projects": {
@@ -67844,10 +68880,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/projects",
         "tags": [
           "projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/projects/{project_name}": {
@@ -67911,10 +68956,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/projects/:project_name",
         "tags": [
           "projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-projects-project_name",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-projects-project_name",
@@ -68079,10 +69133,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/projects/:project_name",
         "tags": [
           "projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-projects-project_name",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry-providers": {
@@ -68242,10 +69305,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/registry-providers",
         "tags": [
           "registry-providers"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-registry-providers",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry-providers/{registry_name}/{namespace}/{provider_name}": {
@@ -68301,10 +69373,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name",
         "tags": [
           "registry-providers"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name",
@@ -68505,10 +69586,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version",
         "tags": [
           "registry-providers"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry-providers/{registry_name}/{namespace}/{provider_name}/versions/{version}/platforms": {
@@ -68684,10 +69774,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/registry/modules",
         "tags": [
           "registry"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-registry-modules",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-registry-modules",
@@ -68869,10 +69968,19 @@
             }
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/registry/modules",
         "tags": [
           "registry"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-registry-modules",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry/modules/{module_name}/{provider}": {
@@ -68920,10 +70028,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/registry/modules/:module_name/:provider",
         "tags": [
           "registry"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-registry-modules-module_name-provider",
+          "pagination": []
+        }
       },
       "get": {
         "description": "The vcs_repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
@@ -69075,10 +70192,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/registry/modules/:module_name/:provider",
         "tags": [
           "registry"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-registry-modules-module_name-provider",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry/modules/{module_name}/{provider}/versions": {
@@ -69311,10 +70437,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/registry/modules/:module_name/:provider/versions/:version",
         "tags": [
           "registry"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-registry-modules-module_name-provider-versions-version",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/registry/storage": {
@@ -69460,10 +70595,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/run-images",
         "tags": [
           "run-images"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-run-images",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/runners": {
@@ -69845,10 +70989,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/ssh-keys",
         "tags": [
           "ssh-keys"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-ssh-keys",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/storage": {
@@ -69962,10 +71115,19 @@
             "description": "Object storage could not be listed while eligible sizes were missing. The previous snapshot is unchanged."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/storage/actions/measure",
         "tags": [
           "storage"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-storage-actions-measure",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/tasks": {
@@ -70091,10 +71253,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/tasks",
         "tags": [
           "tasks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-tasks",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/teams": {
@@ -70250,10 +71421,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/teams",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-teams",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/teams/{teamName}": {
@@ -70293,10 +71473,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/teams/:teamName",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-teams-teamName",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-teams-teamName",
@@ -70435,10 +71624,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/teams/:teamName",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-teams-teamName",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/usage": {
@@ -70625,10 +71823,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/varsets",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-varsets",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/varsets/{id}": {
@@ -70668,10 +71875,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/varsets/:id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-varsets-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-varsets-id",
@@ -70817,10 +72033,19 @@
             "description": "The workspace or project attachments differ from the expected IDs. Reload the variable set before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/varsets/:id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-varsets-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/varsets/{id}/relationships/projects": {
@@ -70877,10 +72102,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/varsets/:id/relationships/projects",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-varsets-id-relationships-projects",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-organizations-name-varsets-id-relationships-projects",
@@ -70935,10 +72169,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/varsets/:id/relationships/projects",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-varsets-id-relationships-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/varsets/{id}/relationships/vars": {
@@ -71054,10 +72297,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/varsets/:id/relationships/vars",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-varsets-id-relationships-vars",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/varsets/{id}/relationships/vars/{variable_id}": {
@@ -71105,10 +72357,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-varsets-id-relationships-vars-variable_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-organizations-name-varsets-id-relationships-vars-variable_id",
@@ -71297,10 +72558,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/varsets/{id}/relationships/workspaces": {
@@ -71357,10 +72627,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/varsets/:id/relationships/workspaces",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-varsets-id-relationships-workspaces",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-organizations-name-varsets-id-relationships-workspaces",
@@ -71415,10 +72694,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/varsets/:id/relationships/workspaces",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-varsets-id-relationships-workspaces",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/vcs-connections": {
@@ -71537,10 +72825,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/vcs-connections",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-vcs-connections",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/vcs-connections/actions/scan-host-keys": {
@@ -71626,10 +72923,19 @@
             }
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/vcs-connections/actions/scan-host-keys",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/vcs-connections/azure-devops/install": {
@@ -72409,10 +73715,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/workspaces",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-workspaces",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/workspaces/{workspace_name}": {
@@ -72460,10 +73775,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/organizations/:name/workspaces/:workspace_name",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-organizations-name-workspaces-workspace_name",
+          "pagination": []
+        }
       },
       "get": {
         "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
@@ -72675,10 +73999,19 @@
             "description": "The repository settings are invalid or the workspace cannot move to the destination. Each move blocker has a code and a detail."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/organizations/:name/workspaces/:workspace_name",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-organizations-name-workspaces-workspace_name",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/workspaces/{workspace_name}/actions/safe-delete": {
@@ -72750,10 +74083,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete",
+          "pagination": []
+        }
       }
     },
     "/api/v2/ping": {
@@ -73103,10 +74445,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/projects/:id",
         "tags": [
           "projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-projects-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-projects-id",
@@ -73303,10 +74654,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/projects/:id",
         "tags": [
           "projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-projects-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/ansible-config": {
@@ -73338,10 +74698,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/projects/:id/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-projects-id-ansible-config",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-projects-id-ansible-config",
@@ -73461,10 +74830,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PUT /api/v2/projects/:id/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "put-api-v2-projects-id-ansible-config",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/ansible/job-templates": {
@@ -73885,10 +75263,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/projects/:id/notification-configurations",
         "tags": [
           "notification-configurations"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-projects-id-notification-configurations",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/relationships/tag-bindings": {
@@ -73978,10 +75365,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/projects/:id/relationships/tag-bindings",
         "tags": [
           "tag-bindings"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-projects-id-relationships-tag-bindings",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-projects-id-relationships-tag-bindings",
@@ -74031,10 +75427,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/projects/:id/relationships/tag-bindings",
         "tags": [
           "tag-bindings"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-projects-id-relationships-tag-bindings",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/relationships/team-access": {
@@ -74169,10 +75574,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/projects/:id/relationships/team-access",
         "tags": [
           "team-access"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-projects-id-relationships-team-access",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/relationships/team-access/{access_id}": {
@@ -74212,10 +75626,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/projects/:id/relationships/team-access/:access_id",
         "tags": [
           "team-access"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-projects-id-relationships-team-access-access_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-projects-id-relationships-team-access-access_id",
@@ -74339,10 +75762,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/projects/:id/relationships/team-access/:access_id",
         "tags": [
           "team-access"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-projects-id-relationships-team-access-access_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/tag-bindings": {
@@ -74446,10 +75878,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/projects/:id/tag-bindings",
         "tags": [
           "tag-bindings"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-projects-id-tag-bindings",
+          "pagination": []
+        }
       }
     },
     "/api/v2/projects/{id}/varsets": {
@@ -74569,10 +76010,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/pull-secrets/:id",
         "tags": [
           "pull-secrets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-pull-secrets-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-pull-secrets-id",
@@ -74688,10 +76138,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/pull-secrets/:id",
         "tags": [
           "pull-secrets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-pull-secrets-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/registry-providers/{id}": {
@@ -74723,10 +76182,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/registry-providers/:id",
         "tags": [
           "registry-providers"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-registry-providers-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-registry-providers-id",
@@ -74796,10 +76264,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/run-images/:id",
         "tags": [
           "run-images"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-run-images-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-run-images-id",
@@ -74916,10 +76393,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/run-images/:id",
         "tags": [
           "run-images"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-run-images-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/run-triggers/{id}": {
@@ -74951,10 +76437,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/run-triggers/:id",
         "tags": [
           "run-triggers"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-run-triggers-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-run-triggers-id",
@@ -76690,10 +78185,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/runners/:id",
         "tags": [
           "runners"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-runners-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-runners-id",
@@ -76813,10 +78317,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/runners/:id",
         "tags": [
           "runners"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-runners-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runners/{id}/actions/drain": {
@@ -76855,10 +78368,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runners/:id/actions/drain",
         "tags": [
           "runners"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runners-id-actions-drain",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs": {
@@ -76951,10 +78473,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}": {
@@ -77043,10 +78574,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs/:id/actions/apply",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs-id-actions-apply",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}/actions/cancel": {
@@ -77078,10 +78618,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs/:id/actions/cancel",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs-id-actions-cancel",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}/actions/discard": {
@@ -77113,10 +78662,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs/:id/actions/discard",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs-id-actions-discard",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}/actions/force-cancel": {
@@ -77148,10 +78706,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs/:id/actions/force-cancel",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs-id-actions-force-cancel",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}/actions/force-execute": {
@@ -77183,10 +78750,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/runs/:id/actions/force-execute",
         "tags": [
           "runs"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-runs-id-actions-force-execute",
+          "pagination": []
+        }
       }
     },
     "/api/v2/runs/{id}/diagnostics/{phase}": {
@@ -78257,10 +79833,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/ssh-keys/:id",
         "tags": [
           "ssh-keys"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-ssh-keys-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-ssh-keys-id",
@@ -78404,10 +79989,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/ssh-keys/:id",
         "tags": [
           "ssh-keys"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-ssh-keys-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/state-version-outputs/{id}": {
@@ -78480,10 +80074,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/state-versions/:id",
         "tags": [
           "state-versions"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-state-versions-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-state-versions-id",
@@ -78976,10 +80579,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/task-stages/:id/actions/override",
         "tags": [
           "task-stages"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-task-stages-id-actions-override",
+          "pagination": []
+        }
       }
     },
     "/api/v2/tasks/{id}": {
@@ -79011,10 +80623,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/tasks/:id",
         "tags": [
           "tasks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-tasks-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-tasks-id",
@@ -79149,10 +80770,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/tasks/:id",
         "tags": [
           "tasks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-tasks-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/tasks/{id}/plan-data": {
@@ -79271,10 +80901,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/tasks/:id/plan-data",
         "tags": [
           "tasks"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-tasks-id-plan-data",
+          "pagination": []
+        }
       }
     },
     "/api/v2/team-projects": {
@@ -79404,10 +81043,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/team-projects",
         "tags": [
           "team-projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-team-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/team-projects/{id}": {
@@ -79439,10 +81087,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/team-projects/:id",
         "tags": [
           "team-projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-team-projects-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-team-projects-id",
@@ -79559,10 +81216,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/team-projects/:id",
         "tags": [
           "team-projects"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-team-projects-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/team-workspaces": {
@@ -79682,10 +81348,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/team-workspaces",
         "tags": [
           "team-workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-team-workspaces",
+          "pagination": []
+        }
       }
     },
     "/api/v2/team-workspaces/{id}": {
@@ -79717,10 +81392,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/team-workspaces/:id",
         "tags": [
           "team-workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-team-workspaces-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-team-workspaces-id",
@@ -79837,10 +81521,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/team-workspaces/:id",
         "tags": [
           "team-workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-team-workspaces-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/teams/{id}": {
@@ -79872,10 +81565,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/teams/:id",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-teams-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-teams-id",
@@ -80029,10 +81731,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/teams/:id",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-teams-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/teams/{id}/authentication-token": {
@@ -80064,10 +81775,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/teams/:id/authentication-token",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-teams-id-authentication-token",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-teams-id-authentication-token",
@@ -80150,10 +81870,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/teams/:id/authentication-token",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-teams-id-authentication-token",
+          "pagination": []
+        }
       }
     },
     "/api/v2/teams/{id}/notification-configurations": {
@@ -80256,10 +81985,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/teams/:id/notification-configurations",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-teams-id-notification-configurations",
+          "pagination": []
+        }
       }
     },
     "/api/v2/teams/{id}/relationships/organization-memberships": {
@@ -80309,10 +82047,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/teams/:id/relationships/organization-memberships",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-teams-id-relationships-organization-memberships",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-teams-id-relationships-organization-memberships",
@@ -80398,10 +82145,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/teams/:id/relationships/organization-memberships",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-teams-id-relationships-organization-memberships",
+          "pagination": []
+        }
       }
     },
     "/api/v2/teams/{id}/relationships/users": {
@@ -80451,10 +82207,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/teams/:id/relationships/users",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-teams-id-relationships-users",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-teams-id-relationships-users",
@@ -80502,10 +82267,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/teams/:id/relationships/users",
         "tags": [
           "teams"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-teams-id-relationships-users",
+          "pagination": []
+        }
       }
     },
     "/api/v2/terraform-versions": {
@@ -80742,10 +82516,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/varsets/:id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-varsets-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-varsets-id",
@@ -80875,10 +82658,19 @@
             "description": "The workspace or project attachments differ from the expected IDs. Reload the variable set before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/varsets/:id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-varsets-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/varsets/{id}/relationships/projects": {
@@ -80927,10 +82719,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/varsets/:id/relationships/projects",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-varsets-id-relationships-projects",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-varsets-id-relationships-projects",
@@ -80977,10 +82778,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/varsets/:id/relationships/projects",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-varsets-id-relationships-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/varsets/{id}/relationships/vars": {
@@ -81080,10 +82890,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/varsets/:id/relationships/vars",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-varsets-id-relationships-vars",
+          "pagination": []
+        }
       }
     },
     "/api/v2/varsets/{id}/relationships/vars/{variable_id}": {
@@ -81123,10 +82942,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/varsets/:id/relationships/vars/:variable_id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-varsets-id-relationships-vars-variable_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-varsets-id-relationships-vars-variable_id",
@@ -81299,10 +83127,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/varsets/:id/relationships/vars/:variable_id",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-varsets-id-relationships-vars-variable_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/varsets/{id}/relationships/workspaces": {
@@ -81351,10 +83188,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/varsets/:id/relationships/workspaces",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-varsets-id-relationships-workspaces",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-varsets-id-relationships-workspaces",
@@ -81401,10 +83247,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/varsets/:id/relationships/workspaces",
         "tags": [
           "varsets"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-varsets-id-relationships-workspaces",
+          "pagination": []
+        }
       }
     },
     "/api/v2/vcs-connections/azure-devops/callback": {
@@ -81565,10 +83420,19 @@
             "description": "Server Error"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/vcs-connections/:id",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-vcs-connections-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "Generic Git adds url, auth-method, username, public-key, pending-public-key, verified-at, known-hosts and ca-certificate.",
@@ -81726,10 +83590,19 @@
             }
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/vcs-connections/:id",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-vcs-connections-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/vcs-connections/{id}/actions/activate-key": {
@@ -81825,10 +83698,19 @@
             }
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/vcs-connections/:id/actions/activate-key",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-vcs-connections-id-actions-activate-key",
+          "pagination": []
+        }
       }
     },
     "/api/v2/vcs-connections/{id}/actions/test": {
@@ -81914,10 +83796,19 @@
             }
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/vcs-connections/:id/actions/test",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-vcs-connections-id-actions-test",
+          "pagination": []
+        }
       }
     },
     "/api/v2/vcs-connections/{id}/branches": {
@@ -82268,10 +84159,19 @@
             "description": "An allowed project does not exist in this organization."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/vcs-connections/:id/relationships/allowed-projects",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-vcs-connections-id-relationships-allowed-projects",
+          "pagination": []
+        }
       },
       "post": {
         "operationId": "post-api-v2-vcs-connections-id-relationships-allowed-projects",
@@ -82329,10 +84229,19 @@
             "description": "An allowed project does not exist in this organization."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/vcs-connections/:id/relationships/allowed-projects",
         "tags": [
           "vcs-connections"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-vcs-connections-id-relationships-allowed-projects",
+          "pagination": []
+        }
       }
     },
     "/api/v2/vcs-connections/{id}/repositories": {
@@ -82784,10 +84693,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/change-requests/:id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-change-requests-id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-change-requests-id",
@@ -82862,10 +84780,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/change-requests/:id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-change-requests-id",
+          "pagination": []
+        }
       },
       "post": {
         "description": "Takes no request body.",
@@ -82902,10 +84829,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/change-requests/:id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-change-requests-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}": {
@@ -82937,10 +84873,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id",
+          "pagination": []
+        }
       },
       "get": {
         "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
@@ -83158,10 +85103,19 @@
             "description": "The repository settings are invalid or the workspace cannot move to the destination. Each move blocker has a code and a detail."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/actions/authorize-state-recovery": {
@@ -83242,10 +85196,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/actions/force-unlock",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-actions-force-unlock",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/actions/lock": {
@@ -83296,10 +85259,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/actions/lock",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-actions-lock",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/actions/safe-delete": {
@@ -83355,10 +85327,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/actions/safe-delete",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-actions-safe-delete",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/actions/settle-state-recovery": {
@@ -83439,10 +85420,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/actions/unlock",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-actions-unlock",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/actions/verify-runner-isolation": {
@@ -83689,10 +85679,19 @@
             "description": "Storage Quota Reached. The organization is at or above its storage quota."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/configuration-versions",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-configuration-versions",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/current-state-version": {
@@ -84183,10 +86182,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/notification-configurations",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-notification-configurations",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/platform-variables": {
@@ -84323,10 +86331,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/preparation",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-preparation",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/project-move": {
@@ -84491,10 +86508,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/relationships/ssh-key",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-relationships-ssh-key",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/relationships/tags": {
@@ -84545,10 +86571,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id/relationships/tags",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id-relationships-tags",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-id-relationships-tags",
@@ -84663,10 +86698,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/relationships/tags",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-relationships-tags",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/relationships/team-access": {
@@ -84801,10 +86845,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/relationships/team-access",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-relationships-team-access",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/relationships/team-access/{access_id}": {
@@ -84844,10 +86897,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id/relationships/team-access/:access_id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id-relationships-team-access-access_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-id-relationships-team-access-access_id",
@@ -84971,10 +87033,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/relationships/team-access/:access_id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-relationships-team-access-access_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/run-tasks/{task_id}/plan-access": {
@@ -85032,10 +87103,19 @@
             "description": "The workspace moved after this request authorized access. Reload the workspace before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id-run-tasks-task_id-plan-access",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-id-run-tasks-task_id-plan-access",
@@ -85161,10 +87241,19 @@
             "description": "The workspace moved after this request authorized access. Reload the workspace before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PUT /api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "put-api-v2-workspaces-id-run-tasks-task_id-plan-access",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/run-triggers": {
@@ -85295,10 +87384,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/run-triggers",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-run-triggers",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/runs": {
@@ -85608,10 +87706,19 @@
             "description": "The workspace lock, state lineage, serial, content or recovery authorization conflicts with the upload, or the installation's encryption key cannot open the stored state."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/state-versions",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-state-versions",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/state-versions/remove-resource": {
@@ -85678,10 +87785,19 @@
             "description": "The workspace has an unfinished state mutation, the installation's encryption key cannot open the stored state, or the state object is missing. Restore a missing object from the object storage backup."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/state-versions/remove-resource",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-state-versions-remove-resource",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/tag-bindings": {
@@ -85785,10 +87901,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/tag-bindings",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-tag-bindings",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/tasks": {
@@ -85951,10 +88076,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/tasks",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-tasks",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/tasks/{tid}": {
@@ -86004,10 +88138,19 @@
             "description": "The workspace moved after this request authorized access. Reload the workspace before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id/tasks/:tid",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id-tasks-tid",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-id-tasks-tid",
@@ -86144,10 +88287,19 @@
             "description": "Returns edit_conflict when an overlapping edit changed the task's stages or enforcement, or workspace-project-changed when the workspace moved. Reload the workspace before retrying."
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/tasks/:tid",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-tasks-tid",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/vars": {
@@ -86270,10 +88422,19 @@
             "description": "Conflict"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "POST /api/v2/workspaces/:id/vars",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "post-api-v2-workspaces-id-vars",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/vars/{variable_id}": {
@@ -86313,10 +88474,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "DELETE /api/v2/workspaces/:id/vars/:variable_id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "delete-api-v2-workspaces-id-vars-variable_id",
+          "pagination": []
+        }
       },
       "get": {
         "operationId": "get-api-v2-workspaces-id-vars-variable_id",
@@ -86454,10 +88624,19 @@
             "description": "Unprocessable Entity"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "PATCH /api/v2/workspaces/:id/vars/:variable_id",
         "tags": [
           "workspaces"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "patch-api-v2-workspaces-id-vars-variable_id",
+          "pagination": []
+        }
       }
     },
     "/api/v2/workspaces/{id}/varsets": {

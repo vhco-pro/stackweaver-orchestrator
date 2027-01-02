@@ -65,6 +65,7 @@
     "bound_type": "ansible.LaunchFromTemplateRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

@@ -21,6 +21,7 @@
     "bound_type": "struct { HostConfigKey string \"json:\\\"host_config_key\\\" binding:\\\"required\\\"\" }"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

@@ -55,6 +55,7 @@
     "bound_type": "handlers.UpdateGCPOIDCConfigRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

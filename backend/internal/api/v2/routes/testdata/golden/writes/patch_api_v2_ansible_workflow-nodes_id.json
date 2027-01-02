@@ -94,6 +94,7 @@
     "bound_type": "ansible.UpdateNodeRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

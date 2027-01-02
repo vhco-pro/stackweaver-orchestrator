@@ -54,6 +54,7 @@
     "bound_type": "struct { Data struct { Type string \"json:\\\"type\\\"\"; Relationships struct { Sourceable struct { Data struct { Type string \"json:\\\"type\\\"\"; ID string \"json:\\\"id\\\"\" } \"json:\\\"data\\\"\" } \"json:\\\"sourceable\\\"\" } \"json:\\\"relationships\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

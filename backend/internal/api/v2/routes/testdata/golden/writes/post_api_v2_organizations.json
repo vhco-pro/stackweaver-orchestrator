@@ -137,6 +137,7 @@
     "bound_type": "handlers.CreateOrganizationRequestV2"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

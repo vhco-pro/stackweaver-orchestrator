@@ -39,6 +39,7 @@
     "bound_type": "handlers.JITTokenRequest"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

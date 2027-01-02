@@ -67,6 +67,7 @@
     "bound_type": "handlers.CreateRegistryModuleRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

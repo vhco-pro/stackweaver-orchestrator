@@ -29,6 +29,7 @@
     "bound_type": "handlers.StartAccountWelcomeRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

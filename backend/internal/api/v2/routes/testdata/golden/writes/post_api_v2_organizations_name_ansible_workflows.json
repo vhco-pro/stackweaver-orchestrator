@@ -120,6 +120,7 @@
     "bound_type": "ansible.CreateWorkflowRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

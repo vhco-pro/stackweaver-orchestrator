@@ -67,6 +67,7 @@
     "bound_type": "ansible.updateNotificationTemplateRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

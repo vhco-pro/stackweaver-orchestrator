@@ -2979,7 +2979,16 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	for _, credential := range settings.MirrorURLCredentials(response.Mirror) {
 		entries = append(entries, repository.JobSecretEntry{Name: credential.Name, Value: credential.Value, Class: repository.JobSecret})
 	}
-	response.SensitiveValues = sensitiveValues(entries)
+	var planned []repository.JobSecretEntry
+	if applying && !guardedApply {
+		// The guarded apply gets them with its admission, as every other secret input.
+		if planned, err = h.planSecretEntries(c.Request.Context(), run.Workspace.Project.OrganizationID, run.ID); err != nil {
+			logger.Errorf("preparing the apply of run %s: %v", run.ID, err)
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+	}
+	response.SensitiveValues = sensitiveValues(slices.Concat(entries, planned))
 
 	// TFE-compatible: Include latest state so the self-hosted runner can restore it.
 	// Self-hosted runners use fresh temp dirs per job, so they need the current state

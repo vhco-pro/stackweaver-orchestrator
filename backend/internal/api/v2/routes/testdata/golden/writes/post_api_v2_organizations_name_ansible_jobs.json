@@ -201,6 +201,7 @@
     "bound_type": "ansible.LaunchJobRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

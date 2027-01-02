@@ -91,6 +91,7 @@
     "bound_type": "handlers.updateTerraformVersionRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {
