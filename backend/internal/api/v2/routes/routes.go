@@ -862,6 +862,7 @@ func SetupV2Routes(
 	v2.GET("/preparations/:id", runHandler.GetPreparation)
 	v2.GET("/preparations/:id/output", runHandler.GetPreparationOutput)
 	runHandler.SetTaskPlanAccessRepo(runTaskRepo)
+	runHandler.SetWorkspaceReader(workspaceHandler)
 	runHandler.SetGuardedApplies(cfg.mutationAuthority != nil)
 
 	// Terraform Runs (TFE-compatible)

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
@@ -51,6 +52,7 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 	router, keys := f.blobRouterWithMutationAuthority(t, store, &admissionTestAuthority{key: pub})
 	run := f.seedRun(t, f.runnerA1)
 	f.startSavedPlanApply(t, router, keys, run.ID)
+	savedPlans := savedPlansAtCurrentGeneration(t, f.db, run.WorkspaceID)
 	token := f.keys["apply-job"]
 	deadline := time.Now().Add(time.Hour)
 	expectedPlan := sha256.Sum256([]byte("exact plan"))
@@ -168,6 +170,7 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 	if err := f.db.Model(&models.StateVersion{}).Where("workspace_id = ?", run.WorkspaceID).Count(&visible).Error; err != nil || visible != 0 {
 		t.Fatalf("the pending reservation is already visible: versions=%d err=%v", visible, err)
 	}
+	sweepAndCheckSavedPlans(t, f.db, savedPlans, models.RunStatusPlannedAndSaved, "")
 	if changeGeneration {
 		if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).
 			UpdateColumn("state_generation", held.InputStateGeneration+1).Error; err != nil {
@@ -187,6 +190,8 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 		return
 	}
 	first, same := readReceipt(saved), readReceipt(post(raw, proof))
+	sweepAndCheckSavedPlans(t, f.db, savedPlans, models.RunStatusDiscarded, repository.StalePlanDetail)
+	f.checkSavedPlanDiscardRead(t, run.WorkspaceID, savedPlans)
 	if first.Version == 0 || first != same || store.writes.Load() != 1 {
 		t.Fatal("an exact report did not reuse its committed receipt and storage object")
 	}

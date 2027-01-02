@@ -1651,9 +1651,12 @@ func wakeKey(runner *models.Runner) string {
 
 // lockWorkspaceForRun takes the workspace state lock for a run's phase when the run writes state
 // (plan-and-apply and destroy, as the queue runner does), with the run as holder and its resolved
-// timeout as TTL. An apply holds the state without expiry besides (Run.HoldsState). It reports false when
-// another run holds the lock or a person locked the workspace.
+// timeout as TTL. A saved plan only locks during its apply. An apply holds the state without expiry
+// besides (Run.HoldsState). It reports false when another run holds the lock or a person locked the workspace.
 func (h *RunnerAgentHandler) lockWorkspaceForRun(run *models.Run) (bool, error) {
+	if run.SavePlan && run.ClaimedPhase == "plan" {
+		return true, nil
+	}
 	// A run on a speculative configuration version only plans, so it waits for no lock and takes none.
 	op, err := repository.NewRunRepository(h.db).LifecycleOperation(run)
 	if err != nil {
@@ -2022,16 +2025,19 @@ func (h *RunnerAgentHandler) recordPlacement(kind models.JobType, jobID string, 
 //   - a post_plan task stage runs first, whatever the plan holds; its continuation decides next;
 //   - a plan-only run, and a plan-and-apply or destroy run whose plan has no changes, end at
 //     planned_and_finished: there is nothing to apply, and the run is final;
-//   - a plan with changes applies at once under auto-apply, or rests at planned for confirmation.
+//   - a saved plan with changes waits for confirmation at planned_and_saved;
+//   - an ordinary plan with changes applies at once under auto-apply, or rests at planned.
 //
 // runtask.ContinueAfterStagePassed makes the same decision for a run resuming after its post_plan
 // stage, so the two cannot disagree on what a finished plan leads to.
-func planFinishedStatus(op models.RunOperation, hasChanges, hasPostPlanStage, autoApply bool) models.RunStatus {
+func planFinishedStatus(op models.RunOperation, hasChanges, hasPostPlanStage, autoApply, savePlan bool) models.RunStatus {
 	switch {
 	case hasPostPlanStage:
 		return models.RunStatusPostPlanRunning
 	case op == models.RunOperationPlanOnly || !hasChanges:
 		return models.RunStatusPlannedAndFinished
+	case savePlan:
+		return models.RunStatusPlannedAndSaved
 	case autoApply:
 		return models.RunStatusApplying
 	default:

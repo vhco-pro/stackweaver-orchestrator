@@ -14,7 +14,7 @@ import (
 
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
-
+	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
 )
 
@@ -160,6 +160,63 @@ func TestMigrationAddsRunEngineVersion(t *testing.T) {
 		if got != "" {
 			t.Errorf("run %s has engine version %q, want an empty decision", id, got)
 		}
+	}
+}
+
+func TestSavedPlanStorage(t *testing.T) {
+	db := throwaway(t)
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	w := seedWorld(t, db)
+	version := models.ConfigurationVersion{WorkspaceID: w.workspace, Status: models.ConfigurationVersionStatusUploaded}
+	if err := db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	run := models.Run{
+		WorkspaceID: w.workspace, ConfigurationVersionID: &version.ID,
+		Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPending,
+	}
+	if err := db.Create(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	if scalar[bool](t, db, "SELECT provisional FROM configuration_versions WHERE id = ?", version.ID) ||
+		scalar[bool](t, db, "SELECT save_plan FROM runs WHERE id = ?", run.ID) {
+		t.Fatal("ordinary configuration versions and runs must default to false")
+	}
+	version.Provisional = true
+	run.SavePlan = true
+	run.Status = models.RunStatusPlannedAndSaved
+	if err := db.Save(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	var reloadedVersion models.ConfigurationVersion
+	if err := db.Take(&reloadedVersion, "id = ?", version.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var reloadedRun models.Run
+	if err := db.Take(&reloadedRun, "id = ?", run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reloadedVersion.Provisional || !reloadedRun.SavePlan {
+		t.Fatal("saved plan and provisional flags did not round-trip")
+	}
+	if reloadedRun.Status != models.RunStatusPlannedAndSaved || !reloadedRun.Status.IsNonFinal() {
+		t.Fatalf("reloaded run has status %q, want a non-final saved plan", reloadedRun.Status)
+	}
+	savedAt := time.Now().UTC().Truncate(time.Microsecond)
+	run.PlannedAndSavedAt = &savedAt
+	if err := db.Save(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Take(&reloadedRun, "id = ?", run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := reloadedRun.PlannedAndSavedAt; got == nil || !got.Equal(savedAt) {
+		t.Errorf("reloaded planned_and_saved_at = %v, want %v", got, savedAt)
 	}
 }
 

@@ -6460,6 +6460,9 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "provisional": {
+                    "type": "boolean"
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -8730,6 +8733,7 @@
                   "type": "string",
                   "nullable": true
                 },
+                "meta": {},
                 "source": {
                   "type": "object",
                   "nullable": true,
@@ -10638,6 +10642,7 @@
                   "type": "string",
                   "nullable": true
                 },
+                "meta": {},
                 "source": {
                   "type": "object",
                   "nullable": true,
@@ -10955,6 +10960,9 @@
                   "lfs-pointer-count": {
                     "type": "integer",
                     "nullable": true
+                  },
+                  "provisional": {
+                    "type": "boolean"
                   },
                   "source": {
                     "type": "string"
@@ -11787,6 +11795,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "save-plan": {
+                      "type": "boolean"
                     },
                     "source": {
                       "type": "string"
@@ -25520,6 +25531,7 @@
                   "type": "string",
                   "nullable": true
                 },
+                "meta": {},
                 "source": {
                   "type": "object",
                   "nullable": true,
@@ -38832,6 +38844,10 @@
                       "type": "string"
                     }
                   },
+                  "save-plan": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
                   "target-addrs": {
                     "type": "array",
                     "items": {
@@ -40639,6 +40655,10 @@
                 "type": "object",
                 "properties": {
                   "auto-queue-runs": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "provisional": {
                     "type": "boolean",
                     "nullable": true
                   },
@@ -44923,6 +44943,9 @@
                         "type": "string"
                       }
                     },
+                    "save-plan": {
+                      "type": "boolean"
+                    },
                     "source": {
                       "type": "string"
                     },
@@ -44956,6 +44979,10 @@
                           "format": "date-time"
                         },
                         "planned-and-finished-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "planned-and-saved-at": {
                           "type": "string",
                           "format": "date-time"
                         },
@@ -45220,6 +45247,9 @@
                       "type": "string"
                     }
                   },
+                  "save-plan": {
+                    "type": "boolean"
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -45249,6 +45279,10 @@
                         "format": "date-time"
                       },
                       "plan-queueable-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "planned-and-saved-at": {
                         "type": "string",
                         "format": "date-time"
                       },
@@ -76740,7 +76774,7 @@
             }
           },
           {
-            "description": "A comma-separated list. Use task_stages to include the stages named in the run's task-stages relationship.",
+            "description": "A comma-separated list of task_stages, plan, workspace and apply. Each included resource uses its standalone read permissions. Responses that include a plan or apply are private and cannot be cached.",
             "in": "query",
             "name": "include",
             "required": false,
@@ -85083,7 +85117,7 @@
             }
           },
           {
-            "description": "A comma-separated list of run operations: plan_only, plan_and_apply, destroy or empty_apply, a run created with allow-empty-apply. Without it, the list leaves plan-only runs out.",
+            "description": "A comma-separated list of run operations: plan_only, plan_and_apply, destroy, save_plan or empty_apply, a run created with allow-empty-apply. Without it, the list leaves plan-only runs out.",
             "in": "query",
             "name": "filter[operation]",
             "required": false,
@@ -85109,7 +85143,7 @@
             }
           },
           {
-            "description": "One status group: non_final, final or discardable (planned, post_plan_running or post_plan_completed).",
+            "description": "One status group: non_final, final or discardable (planned, planned_and_saved, post_plan_running or post_plan_completed).",
             "in": "query",
             "name": "filter[status_group]",
             "required": false,

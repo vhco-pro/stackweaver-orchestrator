@@ -83,6 +83,10 @@
                     "type": "string"
                   }
                 },
+                "save-plan": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "target-addrs": {
                   "type": "array",
                   "items": {
@@ -193,6 +197,7 @@
         "refresh": true,
         "refresh-only": false,
         "replace-addrs": null,
+        "save-plan": false,
         "source": "tfe-api",
         "status": "pending",
         "status-detail": "",

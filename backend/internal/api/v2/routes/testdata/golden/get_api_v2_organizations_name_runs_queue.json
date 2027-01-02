@@ -49,6 +49,7 @@
             "refresh": true,
             "refresh-only": false,
             "replace-addrs": null,
+            "save-plan": false,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "pending",

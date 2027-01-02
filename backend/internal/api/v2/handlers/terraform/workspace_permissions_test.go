@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -156,6 +157,34 @@ func TestWorkspacePermissions_ReflectTheCaller(t *testing.T) {
 				assertFlags(t, caller, got, want)
 			}
 		})
+	}
+}
+
+func TestWorkspacePermissions_QueueApplyForReadOnlyKey(t *testing.T) {
+	f := setupForceUnlockFixture(t)
+	user := f.users["owner"]
+	router := gin.New()
+	router.GET("/api/v2/workspaces/:id", func(c *gin.Context) {
+		c.Set("user_id", user)
+		c.Set("token_kind", models.APIKeyKindOrg)
+		c.Set("token_org_id", f.org.ID)
+		c.Set("api_key", &models.APIKey{
+			Kind: models.APIKeyKindOrg, OrganizationID: &f.org.ID, UserID: &user,
+			Scopes: []string{"org:" + f.org.ID.String() + ":read"},
+		})
+		f.handler.GetByID(c)
+	})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v2/workspaces/"+f.workspaceID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("workspace read = %d: %s", rec.Code, rec.Body)
+	}
+	var doc struct{ Data workspaceDoc }
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got, present := doc.Data.Attributes.Permissions["can-queue-apply"]; !present || got {
+		t.Errorf("can-queue-apply = %t (present = %t), want false", got, present)
 	}
 }
 

@@ -3,9 +3,13 @@
 package terraform
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
+	tfe "github.com/hashicorp/go-tfe"
+	tfejsonapi "github.com/hashicorp/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -35,6 +39,7 @@ func TestRunActions(t *testing.T) {
 		{models.RunStatusPlanning, models.RunOperationPlanAndApply, true, false, false, false},
 		{models.RunStatusPlanned, models.RunOperationPlanAndApply, false, true, true, false},
 		{models.RunStatusPlanned, models.RunOperationDestroy, false, true, true, false},
+		{models.RunStatusPlannedAndSaved, models.RunOperationPlanAndApply, false, true, true, false},
 		{models.RunStatusPostPlanRunning, models.RunOperationPlanAndApply, true, false, true, false},
 		{models.RunStatusPostPlanCompleted, models.RunOperationPlanAndApply, false, true, true, false},
 		{models.RunStatusPreApplyRunning, models.RunOperationPlanAndApply, true, false, false, false},
@@ -54,6 +59,28 @@ func TestRunActions(t *testing.T) {
 			t.Errorf("%s %s: actions %+v, want cancelable=%v confirmable=%v discardable=%v force-cancelable=%v",
 				tc.op, tc.status, got, tc.cancel, tc.confirm, tc.discard, tc.keep)
 		}
+	}
+}
+
+func TestSavedPlanTimestampSurvivesDiscard(t *testing.T) {
+	run := &models.Run{
+		ID: "run-saved", WorkspaceID: "ws-saved", Operation: models.RunOperationPlanAndApply,
+		SavePlan: true, CreatedAt: tCreated, PlanCompletedAt: ptrTime(tPlanned), PlannedAndSavedAt: ptrTime(tApplying),
+		Status: models.RunStatusDiscarded, CompletedAt: ptrTime(tEnded),
+	}
+	var body bytes.Buffer
+	if err := json.NewEncoder(&body).Encode(map[string]any{"data": formatRunResponse(run, nil, nil, nil, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	var got tfe.Run
+	if err := tfejsonapi.UnmarshalPayload(&body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.SavePlan {
+		t.Fatal("the discarded run lost its saved-plan intent")
+	}
+	if got.StatusTimestamps == nil || !got.StatusTimestamps.PlannedAndSavedAt.Equal(tApplying) {
+		t.Fatalf("discarded saved plan timestamps = %+v, want planned-and-saved-at %v", got.StatusTimestamps, tApplying)
 	}
 }
 

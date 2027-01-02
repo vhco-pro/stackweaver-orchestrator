@@ -21,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -627,5 +628,39 @@ func TestRunCreate_RefusedInsertKeepsTheExistingRun(t *testing.T) {
 	var count int64
 	if err := f.db.Model(&models.Run{}).Where("workspace_id = ?", f.workspace).Count(&count).Error; err != nil || count != 1 {
 		t.Errorf("workspace run count = %d, %v, want one", count, err)
+	}
+}
+
+// A workspace lock does not hold an unconfirmed saved plan, so its placement does not name the lock; a
+// pending ordinary run's does.
+func TestRunPlacement_LockReasonLeavesOutSavedPlans(t *testing.T) {
+	f := setupRunLockFixture(t)
+	f.lockBy(t, f.admin)
+	for name, tc := range map[string]struct {
+		columns map[string]any
+		want    string
+	}{
+		"ordinary run":           {nil, placement.QueueReasonWorkspaceLocked},
+		"unconfirmed saved plan": {map[string]any{"save_plan": true}, ""},
+		"confirmed saved plan": {map[string]any{
+			"save_plan": true, "status": models.RunStatusApplying, "saved_plan_confirmed_at": time.Now(),
+		}, placement.QueueReasonWorkspaceLocked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := f.do(t, f.admin, http.MethodGet, "/runs/"+f.seedRun(t, tc.columns)+"/placement", "")
+			var doc struct {
+				Data struct {
+					Attributes struct {
+						QueueReason string `json:"queue-reason"`
+					}
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("placement = %d %s, %v", rec.Code, rec.Body, err)
+			}
+			if got := doc.Data.Attributes.QueueReason; (got == placement.QueueReasonWorkspaceLocked) != (tc.want != "") {
+				t.Errorf("queue reason = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
