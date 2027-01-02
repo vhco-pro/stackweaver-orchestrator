@@ -16,7 +16,42 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/michielvha/stackweaver/core/storage"
 )
+
+func TestAzureGetRange(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, want string
+		offset, limit      int
+	}{
+		{name: "first chunk", header: "bytes=0-2", want: "012", limit: 3},
+		{name: "later chunk", header: "bytes=4-6", want: "456", offset: 4, limit: 3},
+		{name: "through EOF", header: "bytes=8-", want: "89", offset: 8},
+		{name: "at EOF", header: "bytes=10-12", offset: 10, limit: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("X-Ms-Range"); got != tc.header {
+					t.Errorf("blob range = %q, want %q", got, tc.header)
+				}
+				r.Header.Set("Range", r.Header.Get("X-Ms-Range"))
+				w.Header().Set("ETag", `"log-version"`)
+				http.ServeContent(w, r, "run.log", time.Time{}, strings.NewReader("0123456789"))
+			}))
+			t.Cleanup(server.Close)
+			key := base64.StdEncoding.EncodeToString(make([]byte, 64))
+			client, err := newAzureClient(server.URL+"/testaccount", "testaccount", key, "container", azureOptions{transport: server.Client()})
+			if err != nil {
+				t.Fatalf("opening Azure storage: %v", err)
+			}
+			got, err := storage.GetRange(t.Context(), client, "run.log", tc.offset, tc.limit)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("getting the blob range: got %q with error %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestAzureHTTPClientHealthChecks(t *testing.T) {
 	client := azureHTTPClient(nil)

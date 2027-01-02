@@ -325,10 +325,13 @@ func mcpInputs(t *testing.T, f *scopedTokensFixture) map[string]apiclient.Inputs
 		ORDER BY i.id LIMIT 1`, f.org.ID)
 	jobID := first(`SELECT j.id::text FROM ansible_jobs j JOIN projects p ON p.id = j.project_id WHERE p.organization_id = ? ORDER BY j.id LIMIT 1`, f.org.ID)
 	org := f.org.Name
+	planID := first(`SELECT id FROM runs WHERE message = ?`, goldenPlanRunMessage)
+	assessmentID := first(`SELECT id FROM runs WHERE message = ?`, goldenAssessmentRunMessage)
+	logID := f.h.families["runs"]
 	return map[string]apiclient.Inputs{
 		"get-api-v2-account-details":                              {},
 		"get-api-v2-organizations":                                {},
-		"get-api-v2-organizations-name-workspaces":                {"name": org},
+		"get-api-v2-organizations-name-workspaces":                {"name": org, "include": "current_assessment_result"},
 		"get-api-v2-organizations-name-workspaces-workspace_name": {"name": org, "workspace_name": wsName},
 		"get-api-v2-workspaces-id":                                {"id": wsID},
 		"get-api-v2-workspaces-id-runs":                           {"id": wsID},
@@ -337,6 +340,11 @@ func mcpInputs(t *testing.T, f *scopedTokensFixture) map[string]apiclient.Inputs
 		"get-api-v2-ansible-inventories-id-hosts":                 {"id": invID},
 		"get-api-v2-organizations-name-ansible-jobs":              {"name": org},
 		"get-api-v2-ansible-jobs-id":                              {"id": jobID},
+		"get-api-v2-ansible-jobs-id-events":                       {"id": jobID},
+		"get-api-v2-plans-id-changes":                             {"id": planID},
+		"get-api-v2-assessment-results-id":                        {"id": assessmentID},
+		"get-api-v2-runs-id-logs-plan":                            {"id": logID},
+		"get-api-v2-runs-id-logs-apply":                           {"id": logID},
 	}
 }
 
@@ -361,8 +369,9 @@ func mcpOperations(t *testing.T, cat catalogue.Catalogue, inputs map[string]apic
 // AC-09: no projected result of any MCP-entry operation carries a canary from any store that
 // holds variables or secrets.
 func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
-	f := setupScopedTokens(t)
+	f := setupScopedTokens(t, v2routes.WithStorage(storagetest.NewMemory()))
 	h := f.h
+	seedGoldenRunLogs(t, h)
 	srv := httptest.NewServer(h.router)
 	t.Cleanup(srv.Close)
 	c := catalogueClient(t, srv.URL, h.token)
@@ -421,6 +430,14 @@ func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
 		t.Fatalf("seed credential: %v", err)
 	}
 
+	canaries["event-data"] = canary("event-data")
+	if err := h.db.Create(&models.AnsibleJobEvent{
+		JobID: uuid.MustParse(jobID), Counter: 2, Event: "runner_on_ok",
+		EventData: models.JobExtraVars{"password": canaries["event-data"]},
+	}).Error; err != nil {
+		t.Fatalf("seeding event data: %v", err)
+	}
+
 	// Read-back: every canary is stored, so its absence below is the projection's doing.
 	for store, value := range canaries {
 		var hits int64
@@ -432,8 +449,9 @@ func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
 			     + (SELECT count(*) FROM variables WHERE value = ?)
 			     + (SELECT count(*) FROM variable_set_variables WHERE value = ?)
 			     + (SELECT count(*) FROM ansible_job_template_variables WHERE value = ?)
-			     + (SELECT count(*) FROM ansible_credentials WHERE ssh_private_key = ?)`,
-			value, value, value, value, value, value, value, value, value).Scan(&hits).Error; err != nil || hits == 0 {
+			     + (SELECT count(*) FROM ansible_credentials WHERE ssh_private_key = ?)
+ + (SELECT count(*) FROM ansible_job_events WHERE event_data::text LIKE '%' || ? || '%')`,
+			value, value, value, value, value, value, value, value, value, value).Scan(&hits).Error; err != nil || hits == 0 {
 			t.Fatalf("canary %s is not stored (%v)", store, err)
 		}
 	}
@@ -443,6 +461,7 @@ func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
 		"get-api-v2-organizations-name-ansible-inventories": "inventory-vars",
 		"get-api-v2-ansible-inventories-id-hosts":           "host-vars",
 		"get-api-v2-ansible-jobs-id":                        "job-extra-vars",
+		"get-api-v2-ansible-jobs-id-events":                 "event-data",
 	} {
 		resp, err := c.Do(ctx, key, inputs[key])
 		if err != nil {
@@ -454,6 +473,18 @@ func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
 	}
 
 	for _, op := range mcpOperations(t, c.Catalogue(), inputs) {
+		if op.Response.MediaType == "text/plain" {
+			log, err := c.Text(ctx, op.Key, inputs[op.Key], 0)
+			if err != nil || string(log.Text) != goldenRunLog {
+				t.Fatalf("%s: reading the seeded log: %v", op.Key, err)
+			}
+			for store, value := range canaries {
+				if strings.Contains(string(log.Text), value) {
+					t.Errorf("%s: log contains the %s canary", op.Key, store)
+				}
+			}
+			continue
+		}
 		resp, err := c.Do(ctx, op.Key, inputs[op.Key])
 		if err != nil {
 			t.Fatalf("%s: %v", op.Key, err)
@@ -471,10 +502,10 @@ func TestCatalogueProjectionLeaksNoSecret(t *testing.T) {
 	}
 }
 
-// AC-10: tenant reads refuse another organization's token and a token without grants; caller
-// reads show only the caller's own; a revoked token is refused on the next call.
+// AC-10: tenant reads enforce organization and project grants; caller reads show only the
+// caller's own resources; a revoked token is refused on the next call.
 func TestCatalogueIsolationAndRevocation(t *testing.T) {
-	f := setupScopedTokens(t)
+	f := setupScopedTokens(t, v2routes.WithStorage(storagetest.NewMemory()))
 	h := f.h
 	srv := httptest.NewServer(h.router)
 	t.Cleanup(srv.Close)
@@ -488,10 +519,14 @@ func TestCatalogueIsolationAndRevocation(t *testing.T) {
 	}
 	otherTeam := models.Team{ID: uuid.New(), OrganizationID: other.ID, Name: "readers-" + s}
 	noGrantTeam := models.Team{ID: uuid.New(), OrganizationID: f.org.ID, Name: "no-grants-" + s}
-	for _, team := range []*models.Team{&otherTeam, &noGrantTeam} {
+	projectTeam := models.Team{ID: uuid.New(), OrganizationID: f.org.ID, Name: "one-project-" + s}
+	for _, team := range []*models.Team{&otherTeam, &noGrantTeam, &projectTeam} {
 		if err := h.db.Create(team).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := h.db.Create(&models.TeamProjectAccess{TeamID: projectTeam.ID, ProjectID: f.other.ID, Access: new("read")}).Error; err != nil {
+		t.Fatal(err)
 	}
 	otherKey, otherToken, err := f.keys.CreateTeamToken(f.owner.ID, otherTeam.ID, other.ID, nil)
 	if err != nil {
@@ -501,20 +536,41 @@ func TestCatalogueIsolationAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	projectKey, projectToken, err := f.keys.CreateTeamToken(f.owner.ID, projectTeam.ID, f.org.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	type caller struct {
 		token string
 		key   *models.APIKey
 		org   string // the one organization the team token belongs to
+		ws    string // the single readable workspace for a project-only token
 	}
 	for name, cl := range map[string]caller{
-		"other organization": {otherToken, otherKey, other.Name},
-		"no grants":          {noGrantToken, noGrantKey, f.org.Name},
+		"other organization": {token: otherToken, key: otherKey, org: other.Name},
+		"no grants":          {token: noGrantToken, key: noGrantKey, org: f.org.Name},
+		"one project":        {token: projectToken, key: projectKey, org: f.org.Name, ws: f.wsInQ.ID},
 	} {
 		token := cl.token
 		c := catalogueClient(t, srv.URL, token)
 		for _, op := range mcpOperations(t, c.Catalogue(), inputs) {
+			if op.Response.MediaType == "text/plain" {
+				if _, err := c.Text(ctx, op.Key, inputs[op.Key], 20); !errors.Is(err, apiclient.ErrForbidden) && !errors.Is(err, apiclient.ErrNotFound) {
+					t.Errorf("%s: %s answered %v, want a typed 403 or 404", name, op.Key, err)
+				}
+				continue
+			}
 			resp, err := c.Do(ctx, op.Key, inputs[op.Key])
+			if cl.ws != "" && op.Key == "get-api-v2-organizations-name-workspaces" {
+				if err != nil {
+					t.Fatalf("%s: listing workspaces: %v", name, err)
+				}
+				if got := idsOf(t, [][]byte{resp.Body}); len(got) != 1 || got[0] != cl.ws {
+					t.Errorf("%s: listed workspaces %v, want only %s", name, got, cl.ws)
+				}
+				continue
+			}
 			if op.MCP.Scope == catalogue.ScopeTenant {
 				if errors.Is(err, apiclient.ErrForbidden) || errors.Is(err, apiclient.ErrNotFound) {
 					continue
@@ -543,7 +599,13 @@ func TestCatalogueIsolationAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, op := range mcpOperations(t, c.Catalogue(), inputs) {
-		if _, err := c.Do(ctx, op.Key, inputs[op.Key]); !errors.Is(err, apiclient.ErrUnauthorized) {
+		var err error
+		if op.Response.MediaType == "text/plain" {
+			_, err = c.Text(ctx, op.Key, inputs[op.Key], 20)
+		} else {
+			_, err = c.Do(ctx, op.Key, inputs[op.Key])
+		}
+		if !errors.Is(err, apiclient.ErrUnauthorized) {
 			t.Errorf("after revocation: %s answered %v, want a typed 401", op.Key, err)
 		}
 	}

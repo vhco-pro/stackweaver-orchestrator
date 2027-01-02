@@ -175,21 +175,22 @@ type JobRelationships struct {
 // forwarded (or projected) verbatim: Stackweaver does not own Ansible's event schema, so it is
 // deliberately a map - the same reasoning as the Zitadel passthroughs in #755.
 type EventAttributes struct {
-	Counter   int                 `json:"counter"`
-	EventType string              `json:"event-type"`
-	EventData models.JobExtraVars `json:"event-data"`
-	Host      string              `json:"host"`
-	Task      string              `json:"task"`
-	Play      string              `json:"play"`
-	Role      string              `json:"role"`
-	Stdout    string              `json:"stdout"`
-	Stderr    string              `json:"stderr"`
-	Changed   bool                `json:"changed"`
-	Failed    bool                `json:"failed"`
-	Skipped   bool                `json:"skipped"`
-	Timestamp string              `json:"timestamp"`
-	CreatedAt string              `json:"created-at"`
-	Summary   bool                `json:"summary,omitempty"`
+	Counter    int                 `json:"counter"`
+	EventType  string              `json:"event-type"`
+	EventData  models.JobExtraVars `json:"event-data"`
+	Host       string              `json:"host"`
+	Task       string              `json:"task"`
+	Play       string              `json:"play"`
+	Role       string              `json:"role"`
+	Stdout     string              `json:"stdout"`
+	Stderr     string              `json:"stderr"`
+	TaskOutput string              `json:"task-output,omitempty"`
+	Changed    bool                `json:"changed"`
+	Failed     bool                `json:"failed"`
+	Skipped    bool                `json:"skipped"`
+	Timestamp  string              `json:"timestamp"`
+	CreatedAt  string              `json:"created-at"`
+	Summary    bool                `json:"summary,omitempty"`
 }
 
 // EventRelationships points an event at its job.

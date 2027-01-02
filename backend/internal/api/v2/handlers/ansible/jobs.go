@@ -8,9 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -20,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -1371,23 +1375,99 @@ func formatEventResponse(event *models.AnsibleJobEvent) jsonapi.Resource[EventAt
 		ID:   event.ID.String(),
 		Type: "ansible-job-events",
 		Attributes: EventAttributes{
-			Counter:   event.Counter,
-			EventType: event.Event,
-			EventData: event.EventData,
-			Host:      event.Host,
-			Task:      event.Task,
-			Play:      event.Play,
-			Role:      event.Role,
-			Stdout:    event.Stdout,
-			Stderr:    event.Stderr,
-			Changed:   event.Changed,
-			Failed:    event.Failed,
-			Skipped:   event.Skipped,
-			Timestamp: jsonapi.FormatTime(event.Timestamp),
-			CreatedAt: jsonapi.FormatTime(event.CreatedAt),
+			Counter:    event.Counter,
+			EventType:  event.Event,
+			EventData:  event.EventData,
+			Host:       event.Host,
+			Task:       event.Task,
+			Play:       event.Play,
+			Role:       event.Role,
+			Stdout:     event.Stdout,
+			Stderr:     event.Stderr,
+			TaskOutput: eventTaskOutput(event),
+			Changed:    event.Changed,
+			Failed:     event.Failed,
+			Skipped:    event.Skipped,
+			Timestamp:  jsonapi.FormatTime(event.Timestamp),
+			CreatedAt:  jsonapi.FormatTime(event.CreatedAt),
 		},
 		Relationships: EventRelationships{Job: jsonapi.ToOne(event.JobID.String(), "ansible-jobs")},
 	}
+}
+
+// undecodedOutput stands in for a line of the job's output that is no structured event. The line can be a
+// callback's that failed to decode, with text the callback hides.
+const undecodedOutput = "[output not shown: this line is not a structured event; it is in the job's raw output]"
+
+// eventTaskOutput renders only the callback's text fields. Callback rows keep
+// the full JSON line in Stdout for the raw log, even when decoding failed. A row
+// without event data holds text that Stackweaver wrote, except for an undecoded line.
+func eventTaskOutput(event *models.AnsibleJobEvent) string {
+	if len(event.EventData) == 0 && event.Stdout+event.Stderr != "" {
+		if event.Event == "runner_output" {
+			// Rows written before the notice carried event data.
+			if event.Stdout == logarchive.JobCancelMarker && event.Stderr == "" {
+				return logarchive.JobCancelMarker
+			}
+			return undecodedOutput
+		}
+		return strings.Trim(strings.TrimRight(event.Stdout, "\n")+"\n"+strings.TrimRight(event.Stderr, "\n"), "\n")
+	}
+	if censored, hide := censoredTaskOutput(event.EventData); hide {
+		return censored
+	}
+
+	var lines []string
+	var appendText func(map[string]any)
+	appendText = func(result map[string]any) {
+		if censored, hide := censoredTaskOutput(result); hide {
+			if censored != "" {
+				lines = append(lines, censored)
+			}
+			return
+		}
+		if out, _ := result["stdout"].(string); out != "" {
+			lines = append(lines, out)
+		} else if out, ok := result["stdout_lines"].([]any); ok {
+			for _, line := range out {
+				if text, _ := line.(string); text != "" {
+					lines = append(lines, text)
+				}
+			}
+		}
+		for _, field := range []string{"stderr", "msg"} {
+			if text, _ := result[field].(string); text != "" {
+				lines = append(lines, text)
+			}
+		}
+		iterations, _ := result["results"].([]any)
+		for _, iteration := range iterations {
+			if item, ok := iteration.(map[string]any); ok {
+				appendText(item)
+			}
+		}
+	}
+	hosts, _ := event.EventData["hosts"].(map[string]any)
+	if len(hosts) > 0 {
+		for _, name := range slices.Sorted(maps.Keys(hosts)) {
+			result, _ := hosts[name].(map[string]any)
+			appendText(result)
+		}
+	} else {
+		appendText(event.EventData)
+		result, _ := event.EventData["result"].(map[string]any)
+		appendText(result)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func censoredTaskOutput(result map[string]any) (string, bool) {
+	if value, censored := result["censored"]; censored {
+		text, _ := value.(string)
+		return text, true
+	}
+	noLog, _ := result["_ansible_no_log"].(bool)
+	return "", noLog
 }
 
 // formatEventsResponse formats multiple events for JSON:API response

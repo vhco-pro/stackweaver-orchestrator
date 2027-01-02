@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +28,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -496,5 +502,68 @@ func TestRunnerJobOutput_KeepsNumbersAsWritten(t *testing.T) {
 	}
 	if counted.HostsTotal != 1 || counted.HostsOk != 3 || counted.HostsChanged != 2 {
 		t.Errorf("the recap counts %d hosts, %d ok and %d changed, want 1, 3 and 2", counted.HostsTotal, counted.HostsOk, counted.HostsChanged)
+	}
+}
+
+func TestRunnerJobOutput_ProjectsOnlyAllowedTaskText(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	runnerRouter, keys := f.jobTokenRouter()
+	job := f.runningJob(t, f.poolA, f.runnerA1)
+	code, _ := f.mintJobToken(t, runnerRouter, keys, "a1", job.ID.String(), "job")
+	require.Equal(t, http.StatusOK, code)
+
+	cases := []struct {
+		name, line, want string
+	}{
+		{
+			name: "rejected callback",
+			line: `{"_event":"v2_runner_on_ok","result":{"number":1e999,"private":"synthetic-canary"}}`,
+			want: "[output not shown: this line is not a structured event; it is in the job's raw output]",
+		},
+		{
+			name: "loop results",
+			line: `{"_event":"v2_runner_on_ok","hosts":{"web":{"msg":"Loop completed","results":[{"stdout_lines":["first","second"],"stderr":"warning","item":"synthetic-canary"},{"stdout":"synthetic-canary","censored":"hidden"},{"_ansible_no_log":true,"stdout":"synthetic-canary"}]}}}`,
+			want: "Loop completed\nfirst\nsecond\nwarning\nhidden",
+		},
+	}
+
+	user := &models.User{ID: uuid.New(), Email: uuid.NewString() + "@example.test"}
+	team := &models.Team{ID: uuid.New(), OrganizationID: f.orgA, Name: "owners"}
+	member := &models.OrganizationMember{OrganizationID: f.orgA, UserID: user.ID}
+	teamMember := &models.TeamMember{TeamID: team.ID, UserID: user.ID}
+	for _, row := range []any{user, team, member, teamMember} {
+		require.NoError(t, f.db.Create(row).Error)
+		t.Cleanup(func() { require.NoError(t, f.db.Delete(row).Error) })
+	}
+	projects := repository.NewProjectRepository(f.db)
+	permissions := rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), projects)
+	jobs := ansiblesvc.NewJobService(repository.NewAnsibleJobRepository(f.db), nil, nil, nil, projects, nil)
+	reader := ansible.NewJobHandler(jobs, projects, nil, nil, auth.NewService(repository.NewUserRepository(f.db)), permissions)
+	readRouter := gin.New()
+	readRouter.GET("/jobs/:id/events", testUserAuth(), reader.GetEvents)
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := job.ID.String()
+			report := runnerDo(t, runnerRouter, "job", http.MethodPost, "/api/v2/runner/jobs/"+id+"/output",
+				JobOutputRequest{RunnerID: f.runnerA1.ID.String(), Output: tc.line, Stream: "stdout"})
+			require.Equal(t, http.StatusOK, report.Code, report.Body.String())
+			rec := authzRequest(t, readRouter, http.MethodGet, "/jobs/"+id+"/events?filter[counter]="+strconv.Itoa(i+1), user.ID, nil)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var doc struct {
+				Data []struct {
+					Attributes ansible.EventAttributes
+				}
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+			require.Len(t, doc.Data, 1)
+			event := doc.Data[0].Attributes
+			if i == 0 {
+				require.Equal(t, "runner_output", event.EventType)
+				require.Empty(t, event.EventData)
+			}
+			require.Equal(t, tc.line, strings.TrimSuffix(event.Stdout, "\n"))
+			require.Equal(t, tc.want, event.TaskOutput)
+		})
 	}
 }

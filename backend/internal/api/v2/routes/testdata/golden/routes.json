@@ -4265,6 +4265,70 @@
               }
             }
           }
+        },
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "agent-pool-id": {
+                        "type": "string"
+                      },
+                      "auto-destroy-activity-duration": {
+                        "type": "string"
+                      },
+                      "auto-destroy-at": {
+                        "type": "string"
+                      },
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "locked-reason": {
+                        "type": "string"
+                      },
+                      "run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "agent-pool": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "included": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "error-msg": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -4386,6 +4450,68 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "auto-destroy-at": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "locked-reason": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "included": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "error-msg": {
+                        "type": "string"
                       }
                     }
                   }
@@ -6339,6 +6465,68 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "auto-destroy-at": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "locked-reason": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "included": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "error-msg": {
+                        "type": "string"
                       }
                     }
                   }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 )
 
 type unavailableRunLogStore struct {
@@ -159,6 +161,68 @@ func TestFetchPhaseLogs_ReadsAPartialLogOnlyOfAnEndedPhase(t *testing.T) {
 	}
 	if got := read(0); got != "the whole log" {
 		t.Errorf("read %q, want the archive", got)
+	}
+}
+
+func TestFetchPhaseLogs_RangesArchivedLogs(t *testing.T) {
+	const archived = "the whole log"
+	longArchive := archived + strings.Repeat("later output\n", 24<<10)
+	for _, tc := range []struct {
+		name, phase, header, want string
+		offset, limit             int
+		partial, long             bool
+	}{
+		{name: "early plan window", phase: "plan", offset: 4, limit: 5, header: "bytes=4-8", want: "whole", long: true},
+		{name: "early apply window", phase: "apply", offset: 4, limit: 5, header: "bytes=4-8", want: "whole", long: true},
+		{name: "open-ended window", phase: "apply", offset: 4, header: "bytes=4-", want: "whole log"},
+		{name: "final probe", phase: "apply", offset: len(archived), limit: 5, header: "bytes=13-17"},
+		{name: "partial archive window", phase: "apply", offset: 4, limit: 5, header: "bytes=4-8", want: "whole", partial: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &models.Run{ID: "run-1", Status: models.RunStatusErrored}
+			const bucket = "logs"
+			key := models.RunLogKey(run.ID, tc.phase)
+			if tc.partial {
+				key = models.RunPartialLogKey(run.ID, tc.phase)
+			}
+			content := archived
+			if tc.long {
+				content = longArchive
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodHead && r.URL.Path == "/"+bucket {
+					return
+				}
+				// The first bytes tell a finalized log from a live one.
+				if got := r.Header.Get("Range"); got != tc.header && got != "bytes=0-7" {
+					t.Errorf("storage range = %q, want %q", got, tc.header)
+				}
+				if r.URL.Path != "/"+bucket+"/"+key {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, "<Error><Code>NoSuchKey</Code></Error>")
+					return
+				}
+				http.ServeContent(w, r, tc.phase+".log", time.Time{}, strings.NewReader(content))
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := storage.NewS3Client(t.Context(), storage.S3Config{
+				Endpoint: strings.TrimPrefix(server.URL, "http://"), Region: "garage",
+				AccessKeyID: "fixture", SecretAccessKey: "fixture", Bucket: bucket,
+				ForcePathStyle: true, RequireExistingBucket: true,
+			})
+			require.NoError(t, err)
+			h := &RunHandlerV2{storageClient: storage.NewSealed(client, nil, storage.ArtifactSealRules()...)}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			log, size, ok := h.fetchPhaseLogs(c, run, tc.phase, tc.offset, tc.limit, nil)
+			require.True(t, ok)
+			require.EqualValues(t, len(tc.want), size)
+			got, err := io.ReadAll(log)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
+		})
 	}
 }
 

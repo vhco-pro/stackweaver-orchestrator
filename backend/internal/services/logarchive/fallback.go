@@ -19,6 +19,9 @@ import (
 // CancelMarker follows the interrupted engine's last output.
 const CancelMarker = "Stackweaver: the run was canceled."
 
+// JobCancelMarker is the last event of an Ansible job canceled while it ran.
+const JobCancelMarker = "Stackweaver: the job was canceled."
+
 const fallbackPrefix = "pending-run-logs/"
 
 // SealTimeout bounds a fallback seal while it holds the phase's database lock.

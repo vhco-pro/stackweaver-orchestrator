@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -288,8 +289,30 @@ func spoolAzureStream(file *os.File, reader io.Reader, size int64) error {
 }
 
 func (c *azureClient) Get(ctx context.Context, key string) ([]byte, error) {
-	body, err := c.GetStream(ctx, key)
+	return c.get(ctx, key, nil)
+}
+
+func (c *azureClient) GetRange(ctx context.Context, key string, offset, limit int) ([]byte, error) {
+	offset = max(0, offset)
+	limit = max(0, limit)
+	if offset == 0 && limit == 0 {
+		return c.Get(ctx, key)
+	}
+	if offset > 0 {
+		limit = min(limit, math.MaxInt-offset+1)
+	}
+	return c.get(ctx, key, &blob.DownloadStreamOptions{
+		Range: blob.HTTPRange{Offset: int64(offset), Count: int64(limit)},
+	})
+}
+
+func (c *azureClient) get(ctx context.Context, key string, options *blob.DownloadStreamOptions) ([]byte, error) {
+	body, err := c.openStream(ctx, key, options)
 	if err != nil {
+		var responseErr *azcore.ResponseError
+		if options != nil && errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer func() { _ = body.Close() }()
@@ -308,7 +331,11 @@ type azureStream struct {
 func (s azureStream) Size() int64 { return s.size }
 
 func (c *azureClient) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
-	response, err := c.container.NewBlobClient(key).DownloadStream(ctx, nil)
+	return c.openStream(ctx, key, nil)
+}
+
+func (c *azureClient) openStream(ctx context.Context, key string, options *blob.DownloadStreamOptions) (io.ReadCloser, error) {
+	response, err := c.container.NewBlobClient(key).DownloadStream(ctx, options)
 	if err != nil {
 		return nil, fmt.Errorf("opening blob %q: %w", key, c.objectError(ctx, err))
 	}

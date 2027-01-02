@@ -418,7 +418,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 	effect.template = job.TemplateID
 	columns := []string{"finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count"}
 	if effect.cancelMarker {
-		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: jobCancelMarker}); err != nil {
+		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", EventData: map[string]any{"msg": jobCancelMarker}, Stdout: jobCancelMarker}); err != nil {
 			return err
 		}
 		if job.FinishedAt == nil {
@@ -518,7 +518,7 @@ func (h *RunnerAgentHandler) keepArtifacts(job *models.AnsibleJob, req JobComple
 	if err != nil || notice == "" {
 		return err
 	}
-	return h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: notice + "\n"})
+	return h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", EventData: map[string]any{"msg": notice}, Stdout: notice + "\n"})
 }
 
 // failRunningAnsibleJob finishes a running job that its artifacts request found unable to run, with

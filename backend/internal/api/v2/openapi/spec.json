@@ -2763,6 +2763,137 @@
           }
         }
       },
+      "ansible-job-events-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "counter": {
+                      "type": "integer"
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "event-data": {
+                      "type": "object",
+                      "properties": {
+                        "stdout": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "event-type": {
+                      "type": "string"
+                    },
+                    "failed": {
+                      "type": "boolean"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "play": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "skipped": {
+                      "type": "boolean"
+                    },
+                    "stderr": {
+                      "type": "string"
+                    },
+                    "stdout": {
+                      "type": "string"
+                    },
+                    "task": {
+                      "type": "string"
+                    },
+                    "task-output": {
+                      "type": "string"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "ansible-job-templates-collection": {
         "type": "object",
         "properties": {
@@ -10557,53 +10688,6 @@
             }
           }
         }
-      },
-      "get-api-v2-ansible-jobs-id-events-40dd40": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "get-api-v2-ansible-jobs-id-output-02cdaf": {
-        "nullable": true
       },
       "get-api-v2-ansible-playbooks-id-snapshot-file-error-404": {
         "type": "object",
@@ -51356,6 +51440,13 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "drifted": {
+                      "type": "boolean"
+                    },
+                    "error-msg": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "has-changes": {
                       "type": "boolean"
                     },
@@ -51371,6 +51462,9 @@
                     "status": {
                       "type": "string"
                     },
+                    "succeeded": {
+                      "type": "boolean"
+                    },
                     "updated-at": {
                       "type": "string",
                       "format": "date-time"
@@ -51380,9 +51474,33 @@
                 "id": {
                   "type": "string"
                 },
+                "links": {
+                  "type": "object",
+                  "properties": {
+                    "self": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "workspace": {
                       "type": "object",
                       "properties": {
@@ -51543,6 +51661,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "last-assessment-result-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
                   "latest-change-at": {
                     "type": "string",
                     "format": "date-time"
@@ -51672,8 +51794,15 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-account-name": {
+                    "type": "string"
+                  },
                   "vcs-branch": {
                     "type": "string"
+                  },
+                  "vcs-connection-id": {
+                    "type": "string",
+                    "format": "uuid"
                   },
                   "vcs-repo": {
                     "type": "object",
@@ -51713,6 +51842,12 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
+                    "type": "string"
                   },
                   "working-directory": {
                     "type": "string"
@@ -51861,6 +51996,68 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          },
+          "included": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "drifted": {
+                      "type": "boolean"
+                    },
+                    "error-msg": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "succeeded": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "links": {
+                  "type": "object",
+                  "properties": {
+                    "self": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -58808,7 +59005,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-ansible-jobs-id-events-40dd40"
+                  "$ref": "#/components/schemas/ansible-job-events-collection"
                 }
               }
             },
@@ -58849,9 +59046,9 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "text/plain": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-ansible-jobs-id-output-02cdaf"
+                  "type": "string"
                 }
               }
             },

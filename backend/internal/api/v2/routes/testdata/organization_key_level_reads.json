@@ -158,19 +158,6 @@
       ]
     }
   },
-  "/api/v2/admin/organizations/:name/hosted-capacity": {
-    "read": 404,
-    "write": 404,
-    "admin": 404,
-    "body": {
-      "errors": [
-        {
-          "status": "404",
-          "title": "Not Found"
-        }
-      ]
-    }
-  },
   "/api/v2/admin/organizations/:name/storage": {
     "read": 404,
     "write": 404,
@@ -1957,7 +1944,39 @@
     "write": 200,
     "admin": 200,
     "body": {
-      "data": [],
+      "data": [
+        {
+          "attributes": {
+            "changed": false,
+            "counter": "\u003cinteger\u003e",
+            "created-at": "\u003ctimestamp\u003e",
+            "event-data": {
+              "stdout": "ok"
+            },
+            "event-type": "runner_on_ok",
+            "failed": false,
+            "host": "example",
+            "play": "Check hosts",
+            "role": "status",
+            "skipped": false,
+            "stderr": "",
+            "stdout": "ok",
+            "task": "Print status",
+            "task-output": "ok",
+            "timestamp": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "job": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-jobs"
+              }
+            }
+          },
+          "type": "ansible-job-events"
+        }
+      ],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -1974,7 +1993,7 @@
     "read": 200,
     "write": 200,
     "admin": 200,
-    "body": null
+    "body": "ok"
   },
   "/api/v2/ansible/playbooks/:id": {
     "read": 200,
