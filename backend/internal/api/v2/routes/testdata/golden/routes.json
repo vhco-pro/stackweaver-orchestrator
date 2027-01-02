@@ -1920,6 +1920,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).CreateEdge-fm"
     },
     {
+      "method": "PUT",
+      "path": "/api/v2/ansible/workflows/:id/graph",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).ReplaceGraph-fm"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/ansible/workflows/:id/jobs",
       "mutating": false,
@@ -4336,7 +4342,10 @@
       "method": "POST",
       "path": "/api/v2/organizations/:name/workspaces",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Create-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Create-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "DELETE",
@@ -5670,7 +5679,10 @@
       "method": "GET",
       "path": "/api/v2/state-versions/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).Get-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "GET",
@@ -6557,13 +6569,19 @@
       "method": "POST",
       "path": "/api/v2/workspaces/:id/actions/force-unlock",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ForceUnlock-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ForceUnlock-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "POST",
       "path": "/api/v2/workspaces/:id/actions/lock",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Lock-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Lock-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "POST",
@@ -6581,7 +6599,10 @@
       "method": "POST",
       "path": "/api/v2/workspaces/:id/actions/unlock",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Unlock-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Unlock-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "POST",
@@ -6623,6 +6644,28 @@
         "filter[archived]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "archived-at": {
+                        "type": "string"
+                      },
+                      "archived-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -6785,7 +6828,10 @@
       "method": "PATCH",
       "path": "/api/v2/workspaces/:id/relationships/ssh-key",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).AssignSSHKey-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).AssignSSHKey-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "DELETE",

@@ -45,6 +45,7 @@ func setupTemplateVariable(t *testing.T) *templateVariableFixture {
 		auth.NewService(repository.NewUserRepository(db)), rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo), vars)
 	h.SetRepositories(orgRepo, projectRepo)
 	router := storedAsSentRouter()
+	router.POST("/ansible/job-templates/:id/vars", h.Create)
 	router.PATCH("/ansible/job-templates/:id/vars/:variable_id", h.Update)
 
 	templateID, err := uuid.Parse(f.templateID)
@@ -146,4 +147,30 @@ func TestTemplateVariableUpdate_SensitivityChanges(t *testing.T) {
 		t.Fatalf("value with sensitive = %d (%s)", code, body)
 	}
 	f.wantStored(t, true, "both-at-once")
+}
+
+func TestTemplateVariableKeyLength_CreateAndUpdate(t *testing.T) {
+	f := setupTemplateVariable(t)
+	key := strings.Repeat("x", 256)
+	attrs := `{"key":"` + key + `","value":"example"}`
+	check := func(t *testing.T, code int, body []byte) {
+		t.Helper()
+		assertStatus(t, "variable write", code, body, http.StatusUnprocessableEntity)
+		assertPointers(t, "variable write", body, "/data/attributes/key")
+		if !strings.Contains(string(body), "key must be at most 255 characters") {
+			t.Errorf("error does not name the maximum: %s", body)
+		}
+	}
+	t.Run("create", func(t *testing.T) {
+		code, body := storedAsSentCall(t, f.handler, http.MethodPost, "/ansible/job-templates/"+f.templateID+"/vars",
+			f.owner, `{"data":{"type":"vars","attributes":`+attrs+`}}`)
+		check(t, code, body)
+	})
+	t.Run("update", func(t *testing.T) {
+		code, body := f.patch(t, attrs)
+		check(t, code, body)
+		if row := f.stored(t); row.Key != f.variable.Key || row.Value != f.variable.Value {
+			t.Error("the refused PATCH changed the variable")
+		}
+	})
 }

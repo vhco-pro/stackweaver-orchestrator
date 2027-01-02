@@ -43,6 +43,7 @@ func TestOpenAPIProjectDeleteConflict(t *testing.T) {
 					for _, want := range []string{
 						"Takes no request body.",
 						"409",
+						"the organization's default project, even after a rename",
 						"workspaces",
 						"Ansible inventories",
 						"Ansible credentials",

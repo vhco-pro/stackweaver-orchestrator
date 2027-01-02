@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -55,8 +54,9 @@ func (h *RunnerAgentHandler) storePlaybookSnapshot(ctx context.Context, item *mo
 	if err := h.storageClient.Put(ctx, key, data); err != nil {
 		return err
 	}
-	// Preserve the successful storage result even if a parent or the original claim was lost.
-	if err := db.Model(&upload).UpdateColumn("stored_at", time.Now().UTC()).Error; err != nil {
+	// Preserve the successful storage result even if a parent or the original claim was lost. The database's
+	// clock, because a launch compares this time with it (snapshotWithinTimeout).
+	if err := db.Model(&upload).UpdateColumn("stored_at", gorm.Expr("clock_timestamp()")).Error; err != nil {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {

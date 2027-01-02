@@ -3,10 +3,13 @@
 package terraform
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -48,8 +51,9 @@ type workspacePermissionResolver struct {
 
 // workspaceResponse is formatWorkspaceResponse with the permissions block answered for the caller
 // and terraform-version rendered as the stored setting or inherited version.
-func (h *WorkspaceHandlerV2) workspaceResponse(c *gin.Context, ws *models.Workspace) *WorkspaceResource {
+func (h *WorkspaceHandlerV2) workspaceResponse(c *gin.Context, ws *models.Workspace, latestChangeAt time.Time) *WorkspaceResource {
 	res := formatWorkspaceResponse(ws, h.vcsConnectionRepo)
+	res.Attributes.LatestChangeAt = jsonapi.FormatTime(latestChangeAt)
 	if h.db != nil {
 		tagRepo := repository.NewTagBindingRepository(h.db).WithContext(c.Request.Context())
 		if own, err := tagRepo.ListByWorkspaceInProject(ws); err == nil {

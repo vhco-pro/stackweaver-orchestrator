@@ -304,7 +304,8 @@ func copyJobCredentials(db *gorm.DB) error {
 
 // widenSharedCredentials makes the credentials that several projects can already be using
 // organization-wide, now that a project's credential serves that project alone: those of each
-// organization's default project, where earlier releases put a credential created without a project, and
+// organization's default project, where earlier releases put a credential created without a project (the
+// project the default project step chose, which runs first, also when it was renamed), and
 // those a job template or an inventory source of another project uses. An organization-wide inventory's
 // source may use any credential of the organization, so it needs none widened. Naming a credential
 // without authenticating with it does not count either: a workflow node's, one of a type its source
@@ -320,8 +321,8 @@ func widenSharedCredentials(db *gorm.DB) ([]string, error) {
 		SELECT c.id, string_agg(u.what, ', ' ORDER BY u.what) AS uses
 		FROM ansible_credentials c
 		JOIN (
-			SELECT id AS project_id, organization_id, NULL::uuid AS credential_id, 'default project ' || id AS what
-			FROM projects WHERE name = 'default'
+			SELECT default_project_id AS project_id, id AS organization_id, NULL::uuid AS credential_id, 'default project ' || default_project_id AS what
+			FROM organizations WHERE default_project_id IS NOT NULL
 			UNION ALL
 			SELECT t.project_id, p.organization_id, tc.ansible_credential_id, 'job template ' || t.id
 			FROM ansible_job_template_credentials tc
@@ -600,4 +601,22 @@ func workspaceVCSDefaultBranch(db *gorm.DB) error {
 		return fmt.Errorf("normalizing unset workspace branches: %w", err)
 	}
 	return nil
+}
+
+// backfillDefaultProjects prefers the name used by older releases. When that name is absent,
+// the oldest project is the initial project. An already-retired organization can still be
+// restored, so consider the projects retired with it as well.
+func backfillDefaultProjects(db *gorm.DB) error {
+	return db.Exec(`
+		UPDATE organizations o
+		SET default_project_id = (
+			SELECT p.id
+			FROM projects p
+			WHERE p.organization_id = o.id
+				AND ((o.deleted_at IS NULL AND p.deleted_at IS NULL)
+					OR (o.deleted_at IS NOT NULL AND p.deleted_with = o.id::text))
+			ORDER BY (p.name = 'default') DESC, p.created_at, p.id
+			LIMIT 1
+		)
+		WHERE o.default_project_id IS NULL`).Error
 }

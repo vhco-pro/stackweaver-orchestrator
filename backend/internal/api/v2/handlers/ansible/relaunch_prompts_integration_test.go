@@ -17,8 +17,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/datatypes"
 )
@@ -92,6 +94,57 @@ func TestRelaunchPrompts_NothingChangedOrNothingRecorded(t *testing.T) {
 	code, body = f.relaunch(t, old)
 	if again := f.job(t, code, body); again.Limit != "db" || again.ExtraVars["ansible_connection"] != "local" {
 		t.Errorf("the relaunch of a job without a record has limit %q and %v, want the original's", again.Limit, again.ExtraVars)
+	}
+}
+
+func TestRelaunchPrompts_KeepsOriginalTemplateVariables(t *testing.T) {
+	f := setupPrompts(t)
+	code, body := f.launch(t, nil)
+	original := f.job(t, code, body)
+	f.exec(t, "UPDATE ansible_jobs SET status = ? WHERE id = ?", models.AnsibleJobStatusSuccessful, original.ID)
+
+	code, body = f.call(t, http.MethodPatch, "/api/v2/ansible/job-templates/"+f.template.String(),
+		neighbourDocument(t, "ansible-job-templates", map[string]any{
+			"extra-vars": map[string]any{"release": "2.0", "rollout_mode": "new"},
+		}, nil, nil))
+	assertStatus(t, "adding a template default", code, body, http.StatusOK)
+	typed := models.AnsibleJobTemplateVariable{JobTemplateID: f.template, Key: "typed_default", Value: "new", Category: "env"}
+	if err := f.db.Create(&typed).Error; err != nil {
+		t.Fatalf("adding a template variable: %v", err)
+	}
+	t.Cleanup(func() { f.db.Delete(&typed) })
+	f.prioritySet(t, "set_default", "new")
+
+	code, body = f.relaunch(t, original)
+	again := f.job(t, code, body)
+	code, body = f.call(t, http.MethodGet, "/api/v2/ansible/jobs/"+again.ID.String(), "")
+	assertStatus(t, "reading the relaunch", code, body, http.StatusOK)
+	if again.ExtraVars["release"] != "1.0" || again.ExtraVars["set_default"] != "new" {
+		t.Errorf("relaunch variables = %v, want the original release and the new variable set value", again.ExtraVars)
+	}
+	for _, name := range []string{"rollout_mode", "typed_default"} {
+		if _, ok := again.ExtraVars[name]; ok || strings.Contains(string(body), `"`+name+`"`) {
+			t.Errorf("relaunch contains the new template variable %q", name)
+		}
+	}
+}
+
+func TestRelaunchPrompts_LongJobName(t *testing.T) {
+	f := setupPrompts(t)
+	code, body := f.call(t, http.MethodPatch, "/api/v2/ansible/job-templates/"+f.template.String(),
+		neighbourDocument(t, "ansible-job-templates", map[string]any{"name": strings.Repeat("x", 230)}, nil, nil))
+	assertStatus(t, "renaming the template", code, body, http.StatusOK)
+	code, body = f.launch(t, nil)
+	original := f.job(t, code, body)
+	if got := utf8.RuneCountInString(original.Name); got != 252 {
+		t.Fatalf("original name has %d characters, want 252", got)
+	}
+	f.exec(t, "UPDATE ansible_jobs SET status = ? WHERE id = ?", models.AnsibleJobStatusSuccessful, original.ID)
+
+	code, body = f.relaunch(t, original)
+	again := f.job(t, code, body)
+	if again.Name != original.Name {
+		t.Errorf("relaunch name = %q, want the original name when there is no room for a prefix", again.Name)
 	}
 }
 
@@ -253,6 +306,7 @@ func TestRelaunchPrompts_ASlice(t *testing.T) {
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Update("job_slice_count", 2).Error; err != nil {
 		t.Fatal(err)
 	}
+	dbtest.InventoryHosts(t, f.db, f.inventory, 2)
 	code, body := f.launch(t, map[string]any{"tags": "migrate"})
 	first := f.job(t, code, body)
 	var second models.AnsibleJob

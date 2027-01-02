@@ -600,6 +600,7 @@
         "attributes": {
           "applies-connection-settings": false,
           "azure-client-id": "",
+          "azure-cloud-environment": "",
           "azure-subscription-id": "",
           "azure-tenant-id": "",
           "become-method": "",
@@ -607,6 +608,7 @@
           "credential-type": "ssh",
           "credential-type-name": "",
           "description": "Demo SSH credential; carries no secret material.",
+          "has-aws-session-token": false,
           "has-become-password": false,
           "has-password": false,
           "has-ssh-passphrase": false,
@@ -616,6 +618,7 @@
           "name": "fleet-ssh",
           "secret-inputs-set": [],
           "ssh-become-user": "",
+          "ssh-certificate": "",
           "ssh-port": null,
           "updated-at": "\u003ctimestamp\u003e",
           "username": "ansible",
@@ -2017,6 +2020,7 @@
           "playbook-path": "deploy-app.yml",
           "snapshot-current": false,
           "source-mode": "cached",
+          "update-cache-timeout": "\u003cinteger\u003e",
           "updated-at": "\u003ctimestamp\u003e",
           "vcs-account-name": "",
           "vcs-branch": "main",
@@ -2316,8 +2320,13 @@
           "created-at": "\u003ctimestamp\u003e",
           "description": "Demo workflow chaining the first job template.",
           "extra-vars": "{}",
+          "graph-revision": "\u003crevision\u003e",
           "limit": "",
           "name": "patch-and-verify",
+          "permissions": {
+            "can-launch": true,
+            "can-update": true
+          },
           "survey-enabled": false,
           "updated-at": "\u003ctimestamp\u003e"
         },
@@ -3170,7 +3179,14 @@
           "links": {
             "self": "/api/v2/organizations/demo"
           },
-          "relationships": {},
+          "relationships": {
+            "default-project": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "projects"
+              }
+            }
+          },
           "type": "organizations"
         }
       ],
@@ -3266,7 +3282,14 @@
         "links": {
           "self": "/api/v2/organizations/demo"
         },
-        "relationships": {},
+        "relationships": {
+          "default-project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          }
+        },
         "type": "organizations"
       }
     }
@@ -4562,6 +4585,7 @@
           "attributes": {
             "applies-connection-settings": false,
             "azure-client-id": "",
+            "azure-cloud-environment": "",
             "azure-subscription-id": "",
             "azure-tenant-id": "",
             "become-method": "",
@@ -4569,6 +4593,7 @@
             "credential-type": "aws",
             "credential-type-name": "",
             "description": "Demo cloud credential; carries no secret material.",
+            "has-aws-session-token": false,
             "has-become-password": false,
             "has-password": false,
             "has-ssh-passphrase": false,
@@ -4578,6 +4603,7 @@
             "name": "zz-inventory-reader",
             "secret-inputs-set": [],
             "ssh-become-user": "",
+            "ssh-certificate": "",
             "ssh-port": null,
             "updated-at": "\u003ctimestamp\u003e",
             "username": "",
@@ -4607,6 +4633,7 @@
           "attributes": {
             "applies-connection-settings": false,
             "azure-client-id": "",
+            "azure-cloud-environment": "",
             "azure-subscription-id": "",
             "azure-tenant-id": "",
             "become-method": "",
@@ -4614,6 +4641,7 @@
             "credential-type": "custom",
             "credential-type-name": "Monitoring service",
             "description": "A credential of an organization's own type.",
+            "has-aws-session-token": false,
             "has-become-password": false,
             "has-password": false,
             "has-ssh-passphrase": false,
@@ -4627,6 +4655,7 @@
               "token"
             ],
             "ssh-become-user": "",
+            "ssh-certificate": "",
             "ssh-port": null,
             "updated-at": "\u003ctimestamp\u003e",
             "username": "",
@@ -4656,6 +4685,7 @@
           "attributes": {
             "applies-connection-settings": false,
             "azure-client-id": "",
+            "azure-cloud-environment": "",
             "azure-subscription-id": "",
             "azure-tenant-id": "",
             "become-method": "",
@@ -4663,6 +4693,7 @@
             "credential-type": "ssh",
             "credential-type-name": "",
             "description": "Demo SSH credential; carries no secret material.",
+            "has-aws-session-token": false,
             "has-become-password": false,
             "has-password": false,
             "has-ssh-passphrase": false,
@@ -4672,6 +4703,7 @@
             "name": "fleet-ssh",
             "secret-inputs-set": [],
             "ssh-become-user": "",
+            "ssh-certificate": "",
             "ssh-port": null,
             "updated-at": "\u003ctimestamp\u003e",
             "username": "ansible",
@@ -4697,7 +4729,10 @@
       ],
       "meta": {
         "capabilities": [
-          "connection-settings"
+          "aws-session-token",
+          "azure-cloud-environment",
+          "connection-settings",
+          "ssh-certificate"
         ],
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -7563,6 +7598,7 @@
             "playbook-path": "deploy-app.yml",
             "snapshot-current": false,
             "source-mode": "cached",
+            "update-cache-timeout": "\u003cinteger\u003e",
             "updated-at": "\u003ctimestamp\u003e",
             "vcs-account-name": "",
             "vcs-branch": "main",
@@ -7597,6 +7633,7 @@
             "playbook-path": "patch-baseline.yml",
             "snapshot-current": false,
             "source-mode": "cached",
+            "update-cache-timeout": "\u003cinteger\u003e",
             "updated-at": "\u003ctimestamp\u003e",
             "vcs-account-name": "",
             "vcs-branch": "main",
@@ -7631,6 +7668,7 @@
             "playbook-path": "site.yml",
             "snapshot-current": false,
             "source-mode": "cached",
+            "update-cache-timeout": "\u003cinteger\u003e",
             "updated-at": "\u003ctimestamp\u003e",
             "vcs-account-name": "",
             "vcs-branch": "main",

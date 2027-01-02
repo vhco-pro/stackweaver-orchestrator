@@ -8,6 +8,7 @@ import (
 
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/ansible/jobnames"
 )
 
 // machineCredentialArtifact is what a job is served of its machine credential. decrypt opens an
@@ -27,11 +28,12 @@ func (h *RunnerAgentHandler) machineCredentialArtifact(cred *models.AnsibleCrede
 		return nil, err
 	}
 	artifact := &CredentialArtifact{
-		Type:         string(cred.Type),
-		Username:     cred.Username,
-		BecomeUser:   settings.BecomeUser,
-		BecomeMethod: settings.BecomeMethod,
-		Port:         settings.Port,
+		Type:           string(cred.Type),
+		Username:       cred.Username,
+		BecomeUser:     settings.BecomeUser,
+		BecomeMethod:   settings.BecomeMethod,
+		Port:           settings.Port,
+		SSHCertificate: cred.SSHCertificate,
 	}
 	for _, secret := range []struct {
 		field, sealed string
@@ -80,6 +82,11 @@ func (h *RunnerAgentHandler) openBuiltInCredentials(response *JobArtifactsRespon
 				response.Vaults = append(response.Vaults, VaultArtifact{Password: pw, VaultID: cred.VaultID})
 			}
 		case models.CredentialTypeAWSAccessKey:
+			// A direct launch accepts several AWS credentials. The last one counts whole, so its key is
+			// never used with the session token of another.
+			for _, name := range append([]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, jobnames.AWSSessionToken...) {
+				delete(response.EnvironmentVars, name)
+			}
 			keyID, err := open("access key ID", cred.AWSAccessKeyID)
 			if err != nil {
 				return err
@@ -94,13 +101,22 @@ func (h *RunnerAgentHandler) openBuiltInCredentials(response *JobArtifactsRespon
 			if secretKey != "" {
 				response.EnvironmentVars["AWS_SECRET_ACCESS_KEY"] = secretKey
 			}
+			token, err := open("session token", cred.AWSSessionToken)
+			if err != nil {
+				return err
+			}
+			if token != "" {
+				for _, name := range jobnames.AWSSessionToken {
+					response.EnvironmentVars[name] = token
+				}
+			}
 		case models.CredentialTypeAzure:
 			azureCredentials++
 			// A direct launch accepts several Azure credentials. The last one counts whole, so
 			// its service principal never runs in the subscription of another.
 			for _, name := range []string{
 				"AZURE_TENANT_ID", "AZURE_TENANT", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_SECRET",
-				"AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID",
+				"AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID", "AZURE_CLOUD_ENVIRONMENT",
 			} {
 				delete(response.EnvironmentVars, name)
 			}
@@ -124,6 +140,9 @@ func (h *RunnerAgentHandler) openBuiltInCredentials(response *JobArtifactsRespon
 			if cred.AzureSubscriptionID != "" {
 				response.EnvironmentVars["AZURE_SUBSCRIPTION_ID"] = cred.AzureSubscriptionID
 				response.EnvironmentVars["ARM_SUBSCRIPTION_ID"] = cred.AzureSubscriptionID
+			}
+			if cred.AzureCloudEnvironment != "" {
+				response.EnvironmentVars["AZURE_CLOUD_ENVIRONMENT"] = cred.AzureCloudEnvironment
 			}
 		case models.CredentialTypeGCP:
 			v, err := open("service account", cred.GCPServiceAccount)

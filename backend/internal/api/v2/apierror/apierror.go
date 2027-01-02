@@ -39,6 +39,10 @@ func TombstoneConflict(c *gin.Context, err error) bool {
 	var work *repository.TombstoneWorkError
 	var locked *repository.TombstoneLockError
 	var infrastructure *repository.TombstoneInfrastructureError
+	if errors.Is(err, repository.ErrDefaultProjectDelete) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The organization's default project cannot be deleted.")
+		return true
+	}
 	if errors.As(err, &work) || errors.As(err, &locked) || errors.As(err, &infrastructure) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return true

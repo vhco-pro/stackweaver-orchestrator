@@ -90,7 +90,8 @@ func TestSavedPlanConfirm(t *testing.T) {
 	rec := f.confirm(t, saved.ID, applier)
 	var refused struct {
 		Errors []struct {
-			Meta struct {
+			Detail string
+			Meta   struct {
 				Blocking string `json:"blocking-run-id"`
 			}
 		}
@@ -100,6 +101,9 @@ func TestSavedPlanConfirm(t *testing.T) {
 	}
 	if rec.Code != http.StatusConflict || len(refused.Errors) != 1 || refused.Errors[0].Meta.Blocking != blocker.ID {
 		t.Fatalf("confirming behind a started run = %d %s, want 409 naming %s", rec.Code, rec.Body.String(), blocker.ID)
+	}
+	if want := "Run " + blocker.ID + " blocks this action."; refused.Errors[0].Detail != want {
+		t.Errorf("confirmation refusal detail = %q, want %q", refused.Errors[0].Detail, want)
 	}
 	if got := status(); got != models.RunStatusPlannedAndSaved {
 		t.Fatalf("refused saved plan = %s, want it unchanged", got)

@@ -111,6 +111,7 @@ func (h *RunnerAgentHandler) KeepState(c *gin.Context) {
 	if earlier, found, ok := h.repeatedKeep(c, states, run.ID, attempt.Attempt, digest, final); !ok {
 		return
 	} else if found {
+		h.freeDeliveredWorkspace(ctx, run.ID)
 		jsonapi.WriteMeta(c, http.StatusOK, KeptStateResponse{ID: earlier.ID.String()})
 		return
 	}
@@ -227,6 +228,7 @@ func (h *RunnerAgentHandler) KeepState(c *gin.Context) {
 		return
 	}
 	logger.Infof("Kept a state of run %s, attempt %d (%d bytes, reason %s, final %t)", run.ID, attempt.Attempt, size, reason, final)
+	h.freeDeliveredWorkspace(ctx, run.ID)
 	jsonapi.WriteMeta(c, http.StatusOK, KeptStateResponse{ID: kept.ID.String()})
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -196,7 +197,7 @@ func writeCredentialRefusal(c *gin.Context, err error) bool {
 	return true
 }
 
-// maxUpdateCacheTimeout is the longest cache timeout an inventory takes, in seconds.
+// maxUpdateCacheTimeout is the longest cache timeout an inventory or a playbook takes, in seconds.
 const maxUpdateCacheTimeout = math.MaxInt32
 
 // updateOnLaunch checks the launch refresh a create or update sends for an inventory of type typ: only
@@ -426,7 +427,7 @@ func (h *InventoryHandler) List(c *gin.Context) {
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := jsonapi.Offset(page, perPage)
 
-	inventories, total, err := h.inventoryService.ListInventories(org.ID, projects, orgInventories, perPage, offset)
+	inventories, total, err := h.inventoryService.ListInventories(c.Request.Context(), org.ID, projects, orgInventories, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list inventories")
 		return
@@ -437,26 +438,6 @@ func (h *InventoryHandler) List(c *gin.Context) {
 		return
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
-}
-
-// getOrCreateDefaultProject gets or creates the default project for an organization
-func (h *InventoryHandler) getOrCreateDefaultProject(orgID uuid.UUID) (*uuid.UUID, error) {
-	// Try to get existing default project
-	defaultProject, err := h.projectRepo.GetByOrganizationAndName(orgID, "default")
-	if err == nil && defaultProject != nil {
-		return &defaultProject.ID, nil
-	}
-
-	// Create default project if it doesn't exist
-	defaultProject = &models.Project{
-		OrganizationID: orgID,
-		Name:           "default",
-		Description:    "Default project for your organization",
-	}
-	if err := h.projectRepo.Create(defaultProject); err != nil {
-		return nil, fmt.Errorf("failed to create default project: %w", err)
-	}
-	return &defaultProject.ID, nil
 }
 
 // Create creates a new inventory
@@ -494,6 +475,18 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if utf8.RuneCountInString(req.Data.Attributes.Name) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
+	if refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{Attribute: "vcs-repository", Value: &req.Data.Attributes.VCSRepository},
+		ansible.SentValue{Attribute: "vcs-branch", Value: &req.Data.Attributes.VCSBranch},
+		ansible.SentValue{Attribute: "inventory-path", Value: &req.Data.Attributes.InventoryPath})); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
+
 	// Parse inventory type
 	invType := models.InventoryTypeStatic
 	switch req.Data.Attributes.Type {
@@ -509,6 +502,10 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 
 	// Constructed inventories need at least one valid input
 	if invType == models.InventoryTypeConstructed {
+		if utf8.RuneCountInString(req.Data.Attributes.ConstructedLimit) > 500 {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "constructed-limit", "constructed-limit must be at most 500 characters")
+			return
+		}
 		if len(req.Data.Attributes.InputInventoryIDs) == 0 {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Constructed inventories need at least one input inventory")
 			return
@@ -526,8 +523,8 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		vcsConnectionID = &vid
 	}
 
-	// Before the default project is made, so a refused create makes no project either (#1274, D3).
-	if err := h.inventoryService.CheckVariablesStorable(req.Data.Attributes.Variables); err != nil {
+	// Checked before the project is resolved, so a refused create writes nothing (#1274, D3).
+	if err := h.inventoryService.CheckVariablesStorable(c.Request.Context(), req.Data.Attributes.Variables); err != nil {
 		if !writeVariablesNotStorable(c, err) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		}
@@ -550,13 +547,11 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		}
 		projectID = &pid
 	} else {
-		// Use default project
-		defaultProjectID, err := h.getOrCreateDefaultProject(org.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get default project")
+		if org.DefaultProjectID == nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Create a project before creating an inventory without a project relationship.")
 			return
 		}
-		projectID = defaultProjectID
+		projectID = org.DefaultProjectID
 	}
 
 	identityID, identitySet, ok := h.identityBinding(c, invType, org.ID, req.Data.Attributes.IdentityBindingID)
@@ -622,6 +617,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	edits = append(edits, credential, repositoryEdit)
 
 	inventory, err := h.inventoryService.CreateInventory(
+		c.Request.Context(),
 		org.ID,
 		projectID,
 		req.Data.Attributes.Name,
@@ -723,7 +719,7 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 		return
 	}
 
-	inventory, err := h.inventoryService.GetInventory(id)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
@@ -826,9 +822,7 @@ var errInventoryTriggerSourcePermission = errors.New("changing the inventory sou
 // transaction on the locked row; the binding only when the request sends it (#1113, D1).
 func (h *InventoryHandler) updateInventory(ctx context.Context, id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edits ...ansible.InventoryEdit) (*models.AnsibleInventory, error) {
 	attrs := &req.Data.Attributes
-	// WithContext carries ctx into the repositories the update uses.
-	service := h.inventoryService.WithContext(ctx)
-	return service.UpdateInventory(id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables, //nolint:contextcheck
+	return h.inventoryService.UpdateInventory(ctx, id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
 		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edits...)
 }
 
@@ -866,6 +860,21 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		return
 	}
 	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, rbacInventory.ID) {
+		return
+	}
+	if utf8.RuneCountInString(derefString(req.Data.Attributes.Name)) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
+	if utf8.RuneCountInString(derefString(req.Data.Attributes.ConstructedLimit)) > 500 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "constructed-limit", "constructed-limit must be at most 500 characters")
+		return
+	}
+	if refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{Attribute: "vcs-repository", Value: req.Data.Attributes.VCSRepository},
+		ansible.SentValue{Attribute: "vcs-branch", Value: req.Data.Attributes.VCSBranch},
+		ansible.SentValue{Attribute: "inventory-path", Value: req.Data.Attributes.InventoryPath})); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
 		return
 	}
 	identityID, identitySet, ok := h.identityBinding(c, rbacInventory.Type, rbacInventory.OrganizationID, req.Data.Attributes.IdentityBindingID)
@@ -1315,7 +1324,7 @@ func (h *InventoryHandler) GetInventoryINI(c *gin.Context) {
 		return
 	}
 
-	content, err := h.inventoryService.GenerateInventoryINI(id)
+	content, err := h.inventoryService.GenerateInventoryINI(c.Request.Context(), id)
 	if err != nil {
 		if errors.Is(err, ansible.ErrInvalidInput) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
@@ -1372,7 +1381,7 @@ func (h *InventoryHandler) GetInventoryJSON(c *gin.Context) {
 		return
 	}
 
-	content, err := h.inventoryService.GenerateInventoryJSON(id)
+	content, err := h.inventoryService.GenerateInventoryJSON(c.Request.Context(), id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
@@ -1493,7 +1502,7 @@ func (h *InventoryHandler) addSyncedVariables(c *gin.Context, resources ...*json
 	for i, resource := range resources {
 		ids[i] = uuid.MustParse(resource.ID)
 	}
-	synced, err := h.inventoryService.SyncedInventoryVariables(ids...)
+	synced, err := h.inventoryService.SyncedInventoryVariables(c.Request.Context(), ids...)
 	if err != nil {
 		logger.Errorf("Reading what the syncs set on inventories: %v", err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the synced variables")

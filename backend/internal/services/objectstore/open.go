@@ -13,9 +13,10 @@ import (
 func Open(ctx context.Context, cfg Config) (storage.Client, error) {
 	switch cfg.Backend {
 	case "", "s3", "minio":
+		cfg.S3.Observe = cfg.Observe
 		return storage.NewClient(ctx, storage.Config{Backend: "s3", S3: cfg.S3})
 	case "azure":
-		client, err := newAzureClient(cfg.AzureEndpoint, cfg.AzureAccount, cfg.azureAccountKey, cfg.AzureContainer, azureOptions{})
+		client, err := newAzureClient(cfg.AzureEndpoint, cfg.AzureAccount, cfg.azureAccountKey, cfg.AzureContainer, azureOptions{observe: cfg.Observe})
 		if err != nil {
 			return nil, err
 		}

@@ -34,6 +34,8 @@ func TestTagBindingValidation(t *testing.T) {
 	project, target := models.Project{OrganizationID: f.org.ID, Name: "tagged"}, models.Project{OrganizationID: f.org.ID, Name: "target"}
 	seed(&project)
 	seed(&target)
+	// The repository makes an organization's first project its default; these rows are inserted directly.
+	require.NoError(t, db.Model(&models.Organization{}).Where("id = ?", f.org.ID).UpdateColumn("default_project_id", project.ID).Error)
 	workspace := models.Workspace{ProjectID: project.ID, Name: "tagged"}
 	seed(&workspace)
 

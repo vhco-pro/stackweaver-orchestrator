@@ -16,7 +16,7 @@ import (
 // exist: the answer is the one an unknown name gets.
 func TestOrganizationRead_RequiresMembership(t *testing.T) {
 	f := setupPlatformAdminFixture(t)
-	h := NewOrganizationHandlerV2(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db), nil, f.authSvc, nil, newProviderRBAC(f.db), f.db)
+	h := NewOrganizationHandlerV2(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), nil, f.authSvc, nil, newProviderRBAC(f.db), f.db)
 	r := platformAdminRouter()
 	r.GET("/api/v2/organizations/:name", h.Get)
 	r.GET("/api/v2/organizations/:name/entitlement-set", h.GetEntitlementSet)

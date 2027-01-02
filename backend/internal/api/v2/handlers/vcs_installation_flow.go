@@ -144,7 +144,7 @@ func validGitHubInstallationID(id string) bool {
 }
 
 // azureDevOpsInstallStateRefusal is the answer to an Azure DevOps authorization completed by
-// someone other than the person who started it.
+// someone other than the person who started it, or a second time.
 var azureDevOpsInstallStateRefusal = fmt.Sprintf("This Azure DevOps connection cannot be completed here. Connect Azure DevOps again from the organization's VCS settings and finish within %d minutes, signed in as the person who started it.", int(oauthStateTTL.Minutes()))
 
 // The answers to an Azure DevOps completion that Microsoft or Azure DevOps did not let through.
@@ -162,6 +162,7 @@ type azureDevOpsInstallState struct {
 	orgName string
 	adoOrg  string
 	userID  uuid.UUID
+	nonce   string
 }
 
 // mintAzureDevOpsInstallState issues the state an Azure DevOps authorization for orgName, started
@@ -185,12 +186,20 @@ func readAzureDevOpsInstallState(state string) (started azureDevOpsInstallState,
 	if len(parts) != 4 || parts[0] == "" {
 		return azureDevOpsInstallState{}, false
 	}
-	user, _, _ := strings.Cut(parts[3], ".")
+	user, nonce, _ := strings.Cut(parts[3], ".")
 	userID, err := uuid.Parse(user)
-	if err != nil {
+	if err != nil || nonce == "" {
 		return azureDevOpsInstallState{}, false
 	}
-	return azureDevOpsInstallState{orgName: parts[0], adoOrg: parts[1], userID: userID}, true
+	return azureDevOpsInstallState{orgName: parts[0], adoOrg: parts[1], userID: userID, nonce: nonce}, true
+}
+
+// spendState records the state of a flow as used and reports whether this request is its first.
+func (h *VCSAppInstallationHandlerV2) spendState(ctx context.Context, flow, nonce string) (bool, error) {
+	if h.usedStates == nil {
+		return false, errors.New("no store for used states is configured")
+	}
+	return h.usedStates.SetNX(ctx, "vcs:"+flow+"-state:"+nonce, 1, oauthStateTTL).Result()
 }
 
 // SetOrgResolver sets what CompleteAzureDevOpsInstallation holds a token to its organization with.
@@ -198,8 +207,9 @@ func (h *VCSAppInstallationHandlerV2) SetOrgResolver(resolver middleware.OrgReso
 	h.orgResolver = resolver
 }
 
-// SetUsedStateStore sets where a spent listing state is recorded, so that it is taken once.
-// Without one, connecting starts at GitHub's installation page and nothing is listed.
+// SetUsedStateStore sets where a spent state is recorded, so that it is taken once. Without one,
+// connecting GitHub starts at its installation page and nothing is listed, and an Azure DevOps
+// connection is not completed.
 func (h *VCSAppInstallationHandlerV2) SetUsedStateStore(store *redis.Client) {
 	h.usedStates = store
 }
@@ -407,7 +417,7 @@ func (h *VCSAppInstallationHandlerV2) ListAvailableInstallations(c *gin.Context)
 		return
 	}
 	ctx := c.Request.Context()
-	first, err := h.usedStates.SetNX(ctx, "vcs:github-choose-state:"+nonce, 1, oauthStateTTL).Result()
+	first, err := h.spendState(ctx, "github-choose", nonce)
 	if err != nil {
 		logger.Errorf("Recording a GitHub connection state as used: %v", err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "The GitHub connection could not be continued. Try again.")

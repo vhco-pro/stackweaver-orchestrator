@@ -357,7 +357,7 @@ func (h *RunnerHandlerV2) Delete(c *gin.Context) {
 		}
 		if errors.Is(err, repository.ErrRunnerHasActiveWork) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict",
-				"The launcher is running work. Drain it, or wait until its runs, jobs and syncs have finished, then delete it.")
+				"The launcher is running work, or an apply it ran may still be stopping. Drain it, or wait until its runs, jobs and syncs have finished, then delete it. Force-cancel a run whose apply you know has stopped.")
 			return
 		}
 		logger.Errorf("deleting launcher %s: %v", id, err)

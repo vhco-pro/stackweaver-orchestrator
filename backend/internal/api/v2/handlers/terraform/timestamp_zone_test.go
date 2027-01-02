@@ -77,7 +77,7 @@ func TestFormatWorkspaceResponse_TimestampsAreUTC(t *testing.T) {
 	for name, got := range map[string][2]string{
 		"created-at":       {attrs.CreatedAt, wantCreated},
 		"updated-at":       {attrs.UpdatedAt, wantUpdated},
-		"latest-change-at": {attrs.LatestChangeAt, wantUpdated},
+		"latest-change-at": {attrs.LatestChangeAt, wantCreated},
 		"locked-at":        {attrs.LockedAt, wantLocked},
 	} {
 		if got[0] != got[1] {

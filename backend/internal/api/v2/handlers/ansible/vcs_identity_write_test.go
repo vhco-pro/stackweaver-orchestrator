@@ -146,6 +146,52 @@ func TestAnsibleRepositoryIdentityAPI(t *testing.T) {
 	}
 }
 
+// A repository that was made again under its old name has another ID. What was synced from the one before is no
+// snapshot of it, in cached mode and within a cache timeout (#549).
+func TestPlaybookSnapshotEndsWithItsRepository(t *testing.T) {
+	f := setupDefaultBranch(t)
+	require.NoError(t, f.db.Model(&models.VCSConnection{}).Where("id = ?", f.connection).Update("account_name", "acme").Error)
+	f.playbooks.providers = contractProviders{provider: ansibleRepositoryLookup{f.provider}}
+	kind := defaultBranchKinds()[0]
+	require.Equal(t, "playbooks", kind.collection)
+	id := f.created(t, kind, "repository-made-again", map[string]any{kind.repository: "acme/old", kind.branch: "main"})
+	var playbook models.AnsiblePlaybook
+	require.NoError(t, f.db.Take(&playbook, "id = ?", id).Error)
+
+	for _, tc := range []struct {
+		name  string
+		attrs map[string]any
+		keeps bool
+	}{
+		{"the repository of today", map[string]any{kind.repository: "acme/old", "vcs-repository-id": "43"}, false},
+		{"another description", map[string]any{"description": "edited"}, true},
+		{"the same name again", map[string]any{kind.repository: "acme/old"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, f.db.Model(&playbook).Updates(map[string]any{
+				"vcs_repository_id": "42", "published_snapshot_source": playbook.SnapshotSource(),
+			}).Error)
+			status, raw := f.call(t, http.MethodPatch, kind.item+id, neighbourDocument(t, kind.resourceType, tc.attrs, nil, nil))
+			require.Equal(t, http.StatusOK, status, "%s", raw)
+			var stored models.AnsiblePlaybook
+			require.NoError(t, f.db.Take(&stored, "id = ?", id).Error)
+			require.Equal(t, tc.keeps, stored.PublishedSnapshotSource == stored.SnapshotSource())
+		})
+	}
+
+	t.Run("the repository it already has", func(t *testing.T) {
+		require.NoError(t, f.db.Model(&playbook).Updates(map[string]any{
+			"vcs_repository_id": "43", "published_snapshot_source": playbook.SnapshotSource(),
+		}).Error)
+		status, raw := f.call(t, http.MethodPatch, kind.item+id, neighbourDocument(t, kind.resourceType,
+			map[string]any{kind.repository: "acme/old", "vcs-repository-id": "43"}, nil, nil))
+		require.Equal(t, http.StatusOK, status, "%s", raw)
+		var stored models.AnsiblePlaybook
+		require.NoError(t, f.db.Take(&stored, "id = ?", id).Error)
+		require.Equal(t, stored.SnapshotSource(), stored.PublishedSnapshotSource)
+	})
+}
+
 func TestPlaybookImportChecksSelectedRepository(t *testing.T) {
 	f := setupDefaultBranch(t)
 	require.NoError(t, f.db.Model(&models.VCSConnection{}).Where("id = ?", f.connection).Update("account_name", "acme").Error)

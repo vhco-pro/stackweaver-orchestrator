@@ -876,6 +876,10 @@ func normalise(v any) any {
 				k = "<uuid>"
 			}
 			out[k] = normalise(val)
+			// The version of a workflow's graph is calculated over its ids.
+			if s, ok := val.(string); ok && k == "graph-revision" && len(s) == 64 {
+				out[k] = "<revision>"
+			}
 		}
 		return out
 	case []any:
@@ -1939,6 +1943,18 @@ func seedGoldenWorkspaceTag(t *testing.T, h *goldenHarness) {
 	createWorkspaceSearchRow(t, h.db, &models.TagBinding{WorkspaceID: &workspace.ID, Key: goldenWorkspaceTagKey, Value: "prod"})
 }
 
+const goldenWorkspaceChangeRequests = "/api/v2/workspaces/:id/change-requests"
+
+func seedGoldenWorkspaceChangeRequest(t *testing.T, h *goldenHarness) {
+	t.Helper()
+	createWorkspaceSearchRow(t, h.db, &models.ChangeRequest{
+		WorkspaceID: h.families["workspaces"],
+		Subject:     "Update the network module",
+		Message:     "Review the plan before applying.",
+		CreatedBy:   h.userID,
+	})
+}
+
 func seedGoldenTagRelationship(t *testing.T, h *goldenHarness, route string) {
 	t.Helper()
 	switch route {
@@ -2091,6 +2107,9 @@ func TestGoldenResponses(t *testing.T) {
 			}
 			if route == goldenWorkspaceTags {
 				seedGoldenWorkspaceTag(t, h)
+			}
+			if route == "GET "+goldenWorkspaceChangeRequests {
+				seedGoldenWorkspaceChangeRequest(t, h)
 			}
 			seedGoldenTagRelationship(t, h, route)
 			router := h.router

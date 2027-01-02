@@ -208,7 +208,7 @@ func (h *RunTriggerHandlerV2) GetByID(c *gin.Context) {
 
 // Delete handles DELETE /api/v2/run-triggers/:id.
 func (h *RunTriggerHandlerV2) Delete(c *gin.Context) {
-	rt, err := h.runTriggerRepo.GetByID(c.Param("id"))
+	rt, err := h.runTriggerRepo.GetStoredByID(c.Param("id"))
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			// Already gone - idempotent for destroy.

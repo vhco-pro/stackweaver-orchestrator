@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -52,7 +53,7 @@ func NewInventorySourceHandler(
 // authorizeInventoryByID loads the inventory named by the :id path param and gates
 // the caller against it (collection routes Create/List). AUD-100.
 func (h *InventorySourceHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.UUID, write bool) bool {
-	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
@@ -63,7 +64,7 @@ func (h *InventorySourceHandler) authorizeInventoryByID(c *gin.Context, inventor
 // mayUseSourceCredentials is mayUseCredentials for a source of the inventory. It writes the error
 // response and ok is false when it cannot tell.
 func (h *InventorySourceHandler) mayUseSourceCredentials(c *gin.Context, inventoryID uuid.UUID) (allowed, ok bool) {
-	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false, false
@@ -95,7 +96,7 @@ func (h *InventorySourceHandler) levelRefOptions(c *gin.Context, inventoryID uui
 	if runImage == nil && binding == nil {
 		return true
 	}
-	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
@@ -127,12 +128,12 @@ func (h *InventorySourceHandler) levelRefOptions(c *gin.Context, inventoryID uui
 // against it (item routes Get/Update/Delete/Sync). Returns the source and true
 // when authorized. AUD-100.
 func (h *InventorySourceHandler) authorizeSource(c *gin.Context, sourceID uuid.UUID, write bool) (*models.AnsibleInventorySource, bool) {
-	source, err := h.sourceService.GetInventorySource(sourceID)
+	source, err := h.sourceService.GetInventorySource(c.Request.Context(), sourceID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory source not found")
 		return nil, false
 	}
-	inventory, err := h.inventoryService.GetInventory(source.InventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), source.InventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
@@ -319,6 +320,10 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
 		return
 	}
+	if refused := ansible.RefusedFields(err); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -374,7 +379,7 @@ func (h *InventorySourceHandler) List(c *gin.Context) {
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	sources, total, err := h.sourceService.ListInventorySources(inventoryID, perPage, offset)
+	sources, total, err := h.sourceService.ListInventorySources(c.Request.Context(), inventoryID, perPage, offset)
 	if err != nil {
 		apierror.Internal(c, "Failed to list inventory sources", err)
 		return
@@ -416,6 +421,11 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+
+	if utf8.RuneCountInString(derefString(attrs.Name)) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
 
 	opts := ansible.UpdateInventorySourceOptions{
 		Name:               attrs.Name,
@@ -472,13 +482,17 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 		opts.KeepCredentialOnly = !allowed
 	}
 
-	source, err = h.sourceService.UpdateInventorySource(id, opts)
+	source, err = h.sourceService.UpdateInventorySource(c.Request.Context(), id, opts)
 	if errors.Is(err, ansible.ErrCredentialNotHeld) {
 		refuseCredentialUse(c)
 		return
 	}
 	if refusal, ok := errors.AsType[*ansible.EnabledRuleError](err); ok {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
+		return
+	}
+	if refused := ansible.RefusedFields(err); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
@@ -505,7 +519,7 @@ func (h *InventorySourceHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.sourceService.DeleteInventorySource(id); err != nil {
+	if err := h.sourceService.DeleteInventorySource(c.Request.Context(), id); err != nil {
 		apierror.Internal(c, "Failed to delete inventory source", err)
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestRegistryDownloadLocationIsForOnePublication(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(func(c *gin.Context) {
+	router.Use(gin.Recovery(), func(c *gin.Context) {
 		if id, err := uuid.Parse(c.GetHeader("X-Test-User")); err == nil {
 			c.Set("user_id", id)
 		}
@@ -181,6 +182,15 @@ func TestRegistryDownloadLocationIsForOnePublication(t *testing.T) {
 		if err != nil || string(got) != "first publication" {
 			t.Errorf("the archive opened before the delete read %q (%v), want the first publication to its end", got, err)
 		}
+
+		// An API that has no object storage answers that the archive is not available.
+		withoutStorage := NewRegistryModuleHandler(registry.NewModuleService(
+			repository.NewModuleRepository(db), repository.NewModuleVersionRepository(db),
+			repository.NewModuleDownloadRepository(db), orgRepo, nil), authService, orgRepo, middleware.NewDBOrgResolver(db))
+		router.GET("/without-storage/v1/modules/:namespace/:name/:provider/:version/archive.tar.gz", withoutStorage.DownloadModuleArchive)
+		if w := do("/without-storage"+location(), ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not available") {
+			t.Errorf("without object storage = %d %q, want a 404 that says so", w.Code, w.Body.String())
+		}
 	})
 
 	t.Run("a provider version", func(t *testing.T) {
@@ -249,6 +259,15 @@ func TestRegistryDownloadLocationIsForOnePublication(t *testing.T) {
 		for what, target := range locations() {
 			if w := do(target, ""); w.Code != http.StatusOK || w.Body.String() != "second "+what {
 				t.Errorf("a new %s location = %d %q, want the second publication", what, w.Code, w.Body.String())
+			}
+		}
+
+		// An API that has no object storage answers that the object is not available.
+		current := locations()
+		provH.storage = nil
+		for what, target := range current {
+			if w := do(target, ""); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not available") {
+				t.Errorf("the %s without object storage = %d %q, want a 404 that says so", what, w.Code, w.Body.String())
 			}
 		}
 	})

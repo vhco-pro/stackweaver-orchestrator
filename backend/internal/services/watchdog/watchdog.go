@@ -58,6 +58,17 @@ func (w *Watchdog) Retire(name string) {
 	w.mu.Unlock()
 }
 
+// LoopProgress reports the most recent mark of a registered loop.
+func (w *Watchdog) LoopProgress(name string) (time.Time, bool) {
+	w.mu.RLock()
+	tracked, ok := w.loops[name]
+	w.mu.RUnlock()
+	if !ok {
+		return time.Time{}, false
+	}
+	return tracked.reporter.Snapshot()
+}
+
 // State returns the lifecycle state.
 func (w *Watchdog) State() State {
 	return State(w.state.Load())

@@ -292,7 +292,7 @@ func (e *AuthError) Error() string { return e.Detail }
 var errJobTokenRevoked = &AuthError{Status: http.StatusForbidden, Title: "Forbidden", Detail: "this job token was revoked: the job ended or another attempt holds it"}
 
 // ExpiredJobTokenKey marks a request that was authenticated with an expired job token, which only
-// the state delivery routes accept.
+// the state delivery routes accept, and the two routes that take note of an ended apply and refuse it.
 const ExpiredJobTokenKey = "job_token_expired"
 
 // expiredJobTokens is implemented by a verifier that can return an expired job token (apikey.Service).
@@ -311,6 +311,14 @@ func isStateDeliveryRoute(c *gin.Context) bool {
 		return true
 	}
 	return false
+}
+
+// isEndedJobRoute reports whether the request is one an executor still makes when its job is over: it asks
+// for its job's status and reports its end. The handlers refuse an expired token like every other route, and
+// note that the executor of an ended apply was told to stop, or has stopped.
+func isEndedJobRoute(c *gin.Context) bool {
+	return c.Request.Method == http.MethodGet && c.FullPath() == "/api/v2/runner/jobs/:id/status" ||
+		c.Request.Method == http.MethodPost && c.FullPath() == "/api/v2/runner/jobs/:id/complete"
 }
 
 // revokedJobTokens is implemented by a verifier that can tell a revoked job token from an unknown
@@ -364,7 +372,7 @@ func (s *Service) authenticateAPIKey(c *gin.Context, tokenString string) error {
 		// An apply that timed out, was canceled or lost its launcher delivers its state after its run
 		// ended, when its job token has expired. The two state routes take that token; their handlers
 		// hold it to the apply attempt it names and to that attempt's deadline.
-		if e, ok := s.apiKeyService.(expiredJobTokens); ok && isStateDeliveryRoute(c) {
+		if e, ok := s.apiKeyService.(expiredJobTokens); ok && (isStateDeliveryRoute(c) || isEndedJobRoute(c)) {
 			if expired, ok := e.ExpiredJobToken(tokenString); ok {
 				c.Set(ExpiredJobTokenKey, true)
 				return s.establishAPIKey(c, expired)

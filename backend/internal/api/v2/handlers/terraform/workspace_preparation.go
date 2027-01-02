@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const workspacePreparationType = "workspace-preparation"
@@ -104,6 +105,11 @@ func (h *WorkspaceHandlerV2) UpdatePreparation(c *gin.Context) {
 
 	var refused *preparationRefused
 	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		// A run image deletion checks preparation selections while holding an exclusive organization lock.
+		var org models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").Take(&org, "id = ?", project.OrganizationID).Error; err != nil {
+			return fmt.Errorf("locking the preparation organization: %w", err)
+		}
 		repo := repository.NewWorkspaceRepository(tx)
 		if err := repo.LockMutation(workspace.ID); err != nil {
 			return err

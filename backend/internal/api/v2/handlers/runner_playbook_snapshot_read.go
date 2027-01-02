@@ -119,7 +119,22 @@ func (h *RunnerAgentHandler) readAssignedPlaybookSnapshot(ctx context.Context, j
 	if err := h.admitPlaybookSnapshotRead(ctx, job, upload); err != nil {
 		return nil, err
 	}
+	if errors.Is(readErr, storage.ErrNotFound) {
+		if err := h.endSnapshotReuse(ctx, upload); err != nil {
+			logger.Errorf("Recording the missing snapshot of playbook %s: %v", upload.PlaybookID, err)
+		}
+	}
 	return data, readErr
+}
+
+// endSnapshotReuse shows the last sync of a fresh playbook as failed when storage has lost the snapshot it
+// published, so that the next launch updates from Git instead of reusing it within the cache timeout. A cached
+// playbook keeps its status: its jobs run the snapshot whatever that says, and its page names what is missing.
+func (h *RunnerAgentHandler) endSnapshotReuse(ctx context.Context, upload *models.PlaybookSnapshotUpload) error {
+	return h.db.WithContext(ctx).Model(&models.AnsiblePlaybook{}).
+		Where("id = ? AND published_snapshot_id = ? AND source_mode = ? AND last_sync_status = ?",
+			upload.PlaybookID, upload.ID, models.PlaybookSourceModeFresh, "successful").
+		Updates(map[string]any{"last_sync_status": "failed", "last_sync_error": "The synced playbook is missing from storage."}).Error
 }
 
 func (h *RunnerAgentHandler) admitPlaybookSnapshotRead(ctx context.Context, job *models.AnsibleJob, upload *models.PlaybookSnapshotUpload) error {

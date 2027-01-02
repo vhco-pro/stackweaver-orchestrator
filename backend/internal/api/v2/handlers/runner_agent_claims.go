@@ -80,8 +80,15 @@ func (l *hourlyLog) due(id string, now time.Time) bool {
 	return true
 }
 
-// startExpectedClaim commits the claim and its SQL effects before acknowledging startup.
-func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, runnerID uuid.UUID, req runnercontract.JobStartRequest) (runnercontract.JobStartResponse, error) {
+type startedClaim struct {
+	runnercontract.JobStartResponse
+	kind                models.JobType
+	queuedAt, claimedAt *time.Time
+}
+
+// startExpectedClaim stores the claim and its SQL effects. The caller records queue time after
+// its outermost transaction commits.
+func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, runnerID uuid.UUID, req runnercontract.JobStartRequest) (startedClaim, error) {
 	kind := models.JobTypeAnsibleJob
 	var jobID uuid.UUID
 	switch {
@@ -93,16 +100,16 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		var err error
 		jobID, err = uuid.Parse(id)
 		if err != nil {
-			return runnercontract.JobStartResponse{}, errInvalidRunnerJobID
+			return startedClaim{}, errInvalidRunnerJobID
 		}
 	}
 	if h.db == nil {
-		return runnercontract.JobStartResponse{}, errors.New("runner claim storage unavailable")
+		return startedClaim{}, errors.New("runner claim storage unavailable")
 	}
 	if kind == models.JobTypeAnsibleJob && h.ansibleJobRepo == nil {
-		return runnercontract.JobStartResponse{}, errors.New("ansible job service unavailable")
+		return startedClaim{}, errors.New("ansible job service unavailable")
 	}
-	result := runnercontract.JobStartResponse{Status: "started"}
+	result := startedClaim{JobStartResponse: runnercontract.JobStartResponse{Status: "started"}, kind: kind}
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var target any
 		var placement models.JobPlacement
@@ -142,6 +149,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 			}
 			target, placement = job, job.Placement
 			usageKind, organizationID = models.UsageKindAnsibleJob, job.Project.OrganizationID
+			result.queuedAt, result.claimedAt = job.QueuedAt, job.StartedAt
 		case models.JobTypeWorkItem:
 			item, created, err := repository.NewWorkItemRepository(tx).ClaimAttempt(ctx, id, runnerID, req)
 			if err != nil {
@@ -159,6 +167,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 			}
 			target, placement = item, item.Placement
 			usageKind, organizationID = models.UsageKindSync, item.OrganizationID
+			result.queuedAt, result.claimedAt = item.QueuedAt, item.StartedAt
 		case models.JobTypeTofuRun:
 			run, created, err := repository.NewRunRepository(tx).ClaimAttempt(ctx, id, runnerID, req)
 			if err != nil {
@@ -183,6 +192,10 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 			}
 			target, placement = run, run.Placement
 			usageKind, organizationID = run.ClaimedPhase, run.Workspace.Project.OrganizationID
+			result.queuedAt, result.claimedAt = run.QueuedAt, run.DispatchedAt
+			if result.queuedAt == nil {
+				result.queuedAt = &run.CreatedAt
+			}
 		default:
 			return repository.ErrInvalidClaim
 		}
@@ -196,7 +209,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		return persistClaimPlacement(tx, target, placement, req.Placement)
 	})
 	if err != nil {
-		return runnercontract.JobStartResponse{}, err
+		return startedClaim{}, err
 	}
 	return result, nil
 }

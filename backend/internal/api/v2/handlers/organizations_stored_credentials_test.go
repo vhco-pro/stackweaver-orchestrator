@@ -36,7 +36,7 @@ func TestOrganizationStoredCredentials(t *testing.T) {
 	orgRepo := repository.NewOrganizationRepository(f.db)
 	teamRepo := repository.NewTeamRepository(f.db)
 	projectRepo := repository.NewProjectRepository(f.db)
-	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 	r := platformAdminRouter()
 	r.GET("/api/v2/organizations/:name", h.Get)
 	r.PATCH("/api/v2/organizations/:name", h.Update)
@@ -107,7 +107,7 @@ func TestOrganizationStoredCredentials_DelegatedMembership(t *testing.T) {
 	orgRepo := repository.NewOrganizationRepository(f.db)
 	teamRepo := repository.NewTeamRepository(f.db)
 	projectRepo := repository.NewProjectRepository(f.db)
-	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 	r := platformAdminRouter()
 	r.GET("/api/v2/organizations/:name", h.Get)
 	r.PATCH("/api/v2/organizations/:name", h.Update)
@@ -203,7 +203,7 @@ func TestOrganizationStoredCredentials_ThroughTheOrgWall(t *testing.T) {
 	keys := apikey.NewService(repository.NewAPIKeyRepository(f.db), orgRepo, projectRepo, teamRepo)
 	authService := auth.NewService(f.users)
 	authService.SetAPIKeyService(keys)
-	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), authService, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), authService, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 
 	// The chain routes.go puts in front of every /api/v2 route.
 	gin.SetMode(gin.TestMode)
@@ -302,7 +302,7 @@ func TestOrganizationStoredCredentials_WrittenOnlyWhenSupplied(t *testing.T) {
 	orgRepo := repository.NewOrganizationRepository(f.db)
 	teamRepo := repository.NewTeamRepository(f.db)
 	projectRepo := repository.NewProjectRepository(f.db)
-	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 	r := platformAdminRouter()
 	r.PATCH("/api/v2/organizations/:name", h.Update)
 	path := "/api/v2/organizations/" + f.orgA.Name

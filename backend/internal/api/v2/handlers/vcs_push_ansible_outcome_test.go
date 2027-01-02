@@ -284,7 +284,7 @@ func TestPush_TheInventoryRefreshAppliesTheChangedVariable(t *testing.T) {
 		if status, syncErr, _ := f.webhookState(t, inventory.ID); status != "successful" {
 			t.Fatalf("the sync ended %q (%q), want successful", status, syncErr)
 		}
-		content, err := export.GenerateInventoryJSON(inventory.ID)
+		content, err := export.GenerateInventoryJSON(t.Context(), inventory.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

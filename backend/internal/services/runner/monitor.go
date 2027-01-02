@@ -287,9 +287,10 @@ func (s *MonitorService) budgetError(ctx context.Context, started time.Time) err
 }
 
 // settleLostWork applies the lost-launcher outcome to started work (#933, decision 16, AC9): a
-// plan re-dispatches as a new attempt, an apply and an Ansible job end with "runner lost", and the
-// state lock and the job tokens of each are released, so an orphan that outlives its launcher can
-// neither complete nor upload state for work now settled or running elsewhere.
+// plan re-dispatches as a new attempt, an apply and an Ansible job end with "runner lost", and the job
+// tokens of each are revoked, which tells an executor that outlives its launcher to stop. A plan gives up
+// its state lock. An apply that was given a job token keeps its workspace until its executor delivered the
+// state it left or can no longer be at work, so the next run sees what it did.
 func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, runners *repository.RunnerRepository, started time.Time) (repository.LostLauncherOutcome, error) {
 	if s.runRepo == nil || s.revoker == nil {
 		return repository.LostLauncherOutcome{}, nil
@@ -309,7 +310,7 @@ func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, runner
 			return transactional.RevokeJobTokensInTransaction(tx, kind, jobID)
 		}
 	}
-	// An ended apply holds its state lock until it is reported stopped, which a lost launcher never does.
+	// An ended apply keeps its workspace until its stop is reported, which a lost launcher never does.
 	if out.EndedRuns, err = runners.ReleaseLostHolds(nil); err != nil {
 		return out, fmt.Errorf("releasing the state locks of lost ended applies: %w", err)
 	}
@@ -319,7 +320,8 @@ func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, runner
 	runRepo := repository.NewRunRepository(tx)
 	for _, runs := range [][]repository.LostRun{out.RedispatchedRuns, out.FailedRuns} {
 		for _, r := range runs {
-			if err := runRepo.ReleaseStateLock(r.WorkspaceID, r.ID); err != nil {
+			// A lost apply may still be at work, and keeps its workspace (repository.ReleaseLostHolds).
+			if err := runRepo.ReleaseEndedStateLock(r.WorkspaceID, r.ID); err != nil {
 				return out, fmt.Errorf("releasing the state lock of lost run %s: %w", r.ID, err)
 			}
 			if err := s.budgetError(ctx, started); err != nil {

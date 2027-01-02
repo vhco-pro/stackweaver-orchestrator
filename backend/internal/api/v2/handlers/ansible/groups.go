@@ -44,12 +44,12 @@ func NewGroupHandler(
 // it (AUD-100). Returns the group and true when authorized; writes the JSON:API
 // error and returns false otherwise.
 func (h *GroupHandler) authorizeGroup(c *gin.Context, groupID uuid.UUID, write bool) (*models.AnsibleInventoryGroup, bool) {
-	group, err := h.inventoryService.GetGroup(groupID)
+	group, err := h.inventoryService.GetGroup(c.Request.Context(), groupID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Group not found")
 		return nil, false
 	}
-	inventory, err := h.inventoryService.GetInventory(group.InventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), group.InventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
@@ -63,7 +63,7 @@ func (h *GroupHandler) authorizeGroup(c *gin.Context, groupID uuid.UUID, write b
 // authorizeInventoryByID loads the inventory named by the :id path param and gates
 // the caller against it (used by the collection routes List/Create). AUD-100.
 func (h *GroupHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.UUID, write bool) bool {
-	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
@@ -125,13 +125,13 @@ func (h *GroupHandler) List(c *gin.Context) {
 		return
 	}
 
-	groups, total, err := h.inventoryService.ListGroups(inventoryID, perPage, offset)
+	groups, total, err := h.inventoryService.ListGroups(c.Request.Context(), inventoryID, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list groups")
 		return
 	}
 
-	synced, err := h.inventoryService.SyncedGroups(inventoryID, groups...)
+	synced, err := h.inventoryService.SyncedGroups(c.Request.Context(), inventoryID, groups...)
 	if err != nil {
 		logger.Errorf("Listing the groups of inventory %s: %v", inventoryID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list groups")
@@ -287,7 +287,7 @@ func (h *GroupHandler) Delete(c *gin.Context) {
 
 // writeGroup answers with the group and what the inventory's syncs set on it.
 func (h *GroupHandler) writeGroup(c *gin.Context, status int, group *models.AnsibleInventoryGroup) {
-	synced, err := h.inventoryService.SyncedGroups(group.InventoryID, *group)
+	synced, err := h.inventoryService.SyncedGroups(c.Request.Context(), group.InventoryID, *group)
 	if err != nil {
 		logger.Errorf("Reading what the syncs set on group %s: %v", group.ID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the group")

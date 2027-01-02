@@ -55,6 +55,7 @@ type AdminOrganizationAttributes struct {
 	StorageQuota          *int64 `json:"storage-quota"`
 	EffectiveStorageQuota *int64 `json:"effective-storage-quota"`
 	StorageTotalBytes     *int64 `json:"storage-total-bytes"`
+	StorageIncomplete     bool   `json:"storage-incomplete,omitempty" doc:"Present and true when some objects still need sizing."`
 	StorageOverQuota      bool   `json:"storage-over-quota"`
 	HostedMaxJobs         *int   `json:"hosted-max-concurrent-jobs"`
 	HostedPlacementGroup  string `json:"hosted-placement-group"`
@@ -79,24 +80,28 @@ func (h *AdminOrganizationsHandlerV2) resources(c *gin.Context, orgs []models.Or
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
 	}
-	snapshots := make(map[uuid.UUID]*int64, len(ids))
+	snapshots := make(map[uuid.UUID]models.OrganizationStorageSnapshot, len(ids))
 	if len(ids) != 0 {
 		var rows []models.OrganizationStorageSnapshot
-		err := h.db.WithContext(c.Request.Context()).Select("organization_id", "total_bytes").
+		err := h.db.WithContext(c.Request.Context()).Select("organization_id", "total_bytes", "unsized_count").
 			Where("organization_id IN ? AND measured_at IS NOT NULL", ids).Find(&rows).Error
 		if err != nil {
 			storageReadError(c, "reading storage for administrator organizations", err)
 			return nil, false
 		}
 		for _, row := range rows {
-			snapshots[row.OrganizationID] = &row.TotalBytes
+			snapshots[row.OrganizationID] = row
 		}
 	}
 	deploymentQuota := repository.DeploymentStorageQuota()
 	out := make([]jsonapi.Resource[AdminOrganizationAttributes], 0, len(orgs))
 	for _, o := range orgs {
 		quota, _ := organizationStorageQuota(&o, deploymentQuota)
-		total := snapshots[o.ID]
+		snapshot, measured := snapshots[o.ID]
+		var total *int64
+		if measured {
+			total = &snapshot.TotalBytes
+		}
 		out = append(out, jsonapi.Resource[AdminOrganizationAttributes]{
 			ID:   o.Name,
 			Type: "organizations",
@@ -112,6 +117,7 @@ func (h *AdminOrganizationsHandlerV2) resources(c *gin.Context, orgs []models.Or
 				StorageQuota:          o.StorageQuota,
 				EffectiveStorageQuota: quota,
 				StorageTotalBytes:     total,
+				StorageIncomplete:     snapshot.UnsizedCount > 0,
 				StorageOverQuota:      total != nil && quota != nil && *total >= *quota,
 				HostedMaxJobs:         pools[o.ID].MaxConcurrentJobs,
 				HostedPlacementGroup:  cmp.Or(pools[o.ID].PlacementGroup, "default"),

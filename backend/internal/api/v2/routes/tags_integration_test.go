@@ -562,7 +562,11 @@ func TestWorkspaceTagBindingSettingsRejectsEmptyKey(t *testing.T) {
 		{"update by ID", http.MethodPatch, "/api/v2/workspaces/" + ws.ID, `"description":"edited"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"data":{"type":"workspaces","attributes":{` + tc.attrs + `},"relationships":{"tag-bindings":{"data":[{"type":"tag-bindings","attributes":{"key":"","value":"prod"}}]}}}}`
+			projectRef := ""
+			if tc.method == http.MethodPost {
+				projectRef = `"project":{"data":{"type":"projects","id":"` + project.ID.String() + `"}},`
+			}
+			body := `{"data":{"type":"workspaces","attributes":{` + tc.attrs + `},"relationships":{` + projectRef + `"tag-bindings":{"data":[{"type":"tag-bindings","attributes":{"key":"","value":"prod"}}]}}}}`
 			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+f.token)
 			req.Header.Set("Content-Type", "application/vnd.api+json")

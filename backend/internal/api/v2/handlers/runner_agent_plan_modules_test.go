@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,6 +70,91 @@ func uploadPlanNaming(t *testing.T, r *gin.Engine, key, runID string, plan []byt
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestSavedPlan_CleansUnusedObjectsAfterUploadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		code        int
+		boundBefore bool
+	}{
+		{name: "readback unavailable", code: http.StatusInternalServerError},
+		{name: "run deleted during readback", code: http.StatusInternalServerError},
+		{name: "workspace state moved", code: http.StatusConflict},
+		{name: "workspace state moved before retry", code: http.StatusConflict, boundBefore: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupAgentPrepFixture(t)
+			store := &requiredInputStore{Client: newSnapshotStore()}
+			r, svc, _ := f.planModulesRouter(t, store)
+			run := f.seedRun(t, f.runnerA1)
+			if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
+				t.Fatalf("minting job token: status %d", code)
+			}
+			collectPlanInputs(t, r, "plan-job", run.ID)
+			modules := []byte("staged modules")
+			if rec := rawPost(t, r, "plan-job", planModulesPath(run.ID), modules); rec.Code != http.StatusOK {
+				t.Fatalf("staging modules: status %d, response %s", rec.Code, rec.Body.String())
+			}
+			plan := []byte("PK\x03\x04 saved plan")
+			var want []string
+			if tc.boundBefore {
+				if rec := uploadPlanNaming(t, r, "plan-job", run.ID, plan, digestOf(modules)); rec.Code != http.StatusOK {
+					t.Fatalf("finalizing initial plan: status %d, response %s", rec.Code, rec.Body.String())
+				}
+				bound, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
+				if err != nil || !found {
+					t.Fatalf("reading initial binding: found %v, error %v", found, err)
+				}
+				want = append(want, bound.ObjectKey(), models.PlanModulesObjectKey(run.ID, 1, digestOf(modules)))
+				if rec := rawPost(t, r, "plan-job", planModulesPath(run.ID), []byte("unused modules")); rec.Code != http.StatusOK {
+					t.Fatalf("staging unused modules: status %d, response %s", rec.Code, rec.Body.String())
+				}
+			}
+			readback := false
+			store.read = func(ctx context.Context, key string) ([]byte, error) {
+				if strings.HasSuffix(key, "/plan.out") {
+					readback = true
+					switch tc.name {
+					case "readback unavailable":
+						return nil, errors.New("reading the new object")
+					case "run deleted during readback":
+						if err := f.db.Delete(run).Error; err != nil {
+							t.Fatal(err)
+						}
+					case "workspace state moved", "workspace state moved before retry":
+						if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).
+							UpdateColumn("state_generation", 1).Error; err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return store.Client.Get(ctx, key)
+			}
+			if rec := uploadPlanNaming(t, r, "plan-job", run.ID, plan, digestOf(modules)); rec.Code != tc.code {
+				t.Fatalf("upload status = %d, want %d, response %s", rec.Code, tc.code, rec.Body.String())
+			}
+			if !readback {
+				t.Fatal("upload did not reach plan readback")
+			}
+			if tc.name == "readback unavailable" {
+				want = append(want, models.PlanModulesObjectKey(run.ID, 1, digestOf(modules)))
+			}
+			objects, err := store.List(t.Context(), models.RunStoragePrefix(run.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, object := range objects {
+				got = append(got, object.Key)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("objects after refused upload = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // AC-11: the staged archive finalizes with the plan, encrypted at rest, and the apply phase gets

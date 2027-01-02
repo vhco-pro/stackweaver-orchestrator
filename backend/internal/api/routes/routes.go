@@ -16,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/health"
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/tracing"
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
@@ -332,13 +333,14 @@ func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
 	return r
 }
 
-// Measured is the router with every request but the probes' counted and timed in m, or the router
-// itself without m.
-func Measured(r *gin.Engine, m *metrics.Metrics) http.Handler {
-	if m == nil {
-		return r
+// Measured is the router with every request but the probes' counted and timed in m and traced in t, or
+// the router itself without either.
+func Measured(r *gin.Engine, m *metrics.Metrics, t *tracing.Tracing) http.Handler {
+	var h http.Handler = r
+	if m != nil {
+		h = m.MeasureHTTP(h, probePaths...)
 	}
-	return m.MeasureHTTP(r, probePaths...)
+	return t.Requests(h, probePaths...)
 }
 
 // probeHandlers adapts the health package's handlers to gin as named methods, so the route

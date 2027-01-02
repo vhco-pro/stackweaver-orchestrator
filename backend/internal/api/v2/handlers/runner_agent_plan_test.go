@@ -206,6 +206,55 @@ func TestSavedPlan_RejectsDifferentReplayForSameAttempt(t *testing.T) {
 	}
 }
 
+func TestSavedPlan_RefusedFinalizationKeepsOnlyPreviouslyBoundObjects(t *testing.T) {
+	for _, bound := range []bool{false, true} {
+		name := "new upload"
+		if bound {
+			name = "retry of a finalized upload"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := setupAgentPrepFixture(t)
+			store := newSnapshotStore()
+			router, keys, _ := f.planRouter(t, store)
+			run := f.seedRun(t, f.runnerA1)
+			if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
+				t.Fatalf("minting job token: status %d", code)
+			}
+			collectPlanInputs(t, router, "plan-job", run.ID)
+			path := "/api/v2/runner/jobs/" + run.ID + "/plan"
+			plan := []byte("PK\x03\x04 synthetic saved plan")
+			var wantKey string
+			if bound {
+				if rec := rawPost(t, router, "plan-job", path, plan); rec.Code != http.StatusOK {
+					t.Fatalf("finalizing initial upload: status %d, response %s", rec.Code, rec.Body.String())
+				}
+				artifact, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
+				if err != nil || !found {
+					t.Fatalf("loading finalized plan: found=%v err=%v", found, err)
+				}
+				wantKey = artifact.ObjectKey()
+			}
+			if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).
+				UpdateColumn("state_generation", 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if rec := rawPost(t, router, "plan-job", path, plan); rec.Code != http.StatusConflict {
+				t.Fatalf("upload after state moved: status %d, response %s, want 409", rec.Code, rec.Body.String())
+			}
+			objects, err := store.List(t.Context(), models.RunStoragePrefix(run.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bound && len(objects) != 0 {
+				t.Fatalf("refused upload left %d objects, want 0", len(objects))
+			}
+			if bound && (len(objects) != 1 || objects[0].Key != wantKey) {
+				t.Fatalf("objects after refused retry = %v, want only %q", objects, wantKey)
+			}
+		})
+	}
+}
+
 func TestSavedPlan_RejectsChangedPlanningState(t *testing.T) {
 	for _, present := range []bool{true, false} {
 		name := "state created and deleted after planning an empty workspace"

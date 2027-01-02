@@ -93,7 +93,7 @@ func TestTeamCreate_AllowMemberTokenManagementIsStoredAsSent(t *testing.T) {
 	projectRepo := repository.NewProjectRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo)
-	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(db), authService, nil, rbacService, db)
+	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(db), authService, nil, rbacService, db)
 	teamH := NewTeamHandlerV2(teamRepo, orgRepo, authService, rbacService)
 
 	router := storedAsSentRouter()

@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -39,6 +40,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -386,6 +388,8 @@ func TestPublishProviderPlatform(t *testing.T) {
 	})
 	router.POST("/api/v2/organizations/:name/registry-providers", resource.CreateProvider)
 	router.POST("/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms", handler.PublishProviderPlatform)
+	keys := NewGPGKeyHandler(keyRepo, orgRepo, authService, rbacService, middleware.NewDBOrgResolver(db))
+	router.DELETE("/api/registry/:registry/v2/gpg-keys/:namespace/:key_id", keys.DeleteGPGKey)
 	SetArtifactTokenSecret([]byte("provider-publish-test-secret"))
 	t.Cleanup(func() { SetArtifactTokenSecret(nil) })
 	router.GET("/v1/providers/:namespace/:name/versions", protocol.GetProviderVersions)
@@ -426,13 +430,102 @@ func TestPublishProviderPlatform(t *testing.T) {
 
 	keyID, sign := registerPublisher(t)
 	binary := []byte("first provider binary")
+	t.Run("key_deleted_after_lookup", func(t *testing.T) {
+		keyID, sign := registerPublisher(t)
+		key, err := keyRepo.GetByKeyID(org.ID, keyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Delete the key after its initial lookup returns the data needed for verification.
+		const callback = "test:delete_key_after_lookup"
+		deleted := false
+		if err := db.Callback().Query().After("gorm:after_query").Register(callback, func(tx *gorm.DB) {
+			read, ok := tx.Statement.Dest.(*models.GPGKey)
+			if deleted || tx.Error != nil || !ok || read.ID != key.ID {
+				return
+			}
+			deleted = true
+			if err := keyRepo.Delete(key.ID); err != nil {
+				t.Error(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Callback().Query().Remove(callback); err != nil {
+				t.Error(err)
+			}
+		})
+		url := strings.Replace(url, "/versions/1.0.0/", "/versions/1.0.1/", 1)
+		filename := strings.Replace(binaryName, "1.0.0", "1.0.1", 1)
+		shasums := fmt.Appendf(nil, "%s  %s\n", fmt.Sprintf("%x", sha256.Sum256(binary)), filename)
+		rec := serve(providerPlatformRequest(t, url, "amd64", filename, keyID, "5.0", binary, shasums, sign(shasums, true)))
+		if !deleted || rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "the signing key was deleted while publishing") || !strings.Contains(rec.Body.String(), "key_id") {
+			t.Errorf("publishing after deleting the key = %d %s, want 422 for key_id", rec.Code, rec.Body.String())
+		}
+		var count int64
+		if err := db.Model(&models.ProviderVersion{}).Where("provider_id = ? AND version = ?", provider.ID, "1.0.1").Count(&count).Error; err != nil || count != 0 {
+			t.Errorf("versions published after deleting the key = %d, %v, want none", count, err)
+		}
+	})
+
 	shasum := fmt.Sprintf("%x", sha256.Sum256(binary))
 	shasums := fmt.Appendf(nil, "%s  %s\n", shasum, binaryName)
 	sig := sign(shasums, true)
+	t.Run("overlong platform is rejected before storing files", func(t *testing.T) {
+		for _, field := range []string{"arch", "os"} {
+			os, arch := "linux", "amd64"
+			if field == "arch" {
+				arch = strings.Repeat("a", 51)
+			} else {
+				os = strings.Repeat("a", 51)
+			}
+			req := providerPlatformRequestWithOS(t, url, os, arch, binaryName, keyID, "5.0", binary, shasums, sig)
+			before := store.writes.Load()
+			w := serve(req)
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), field+" must be at most 50 characters") {
+				t.Errorf("publish with long %s = %d (%s), want 422 with the field maximum", field, w.Code, w.Body)
+			}
+			if store.writes.Load() != before {
+				t.Errorf("rejection for %s attempted %d storage writes", field, store.writes.Load()-before)
+			}
+		}
+	})
+	signingKey, err := keyRepo.GetByKeyID(org.ID, keyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first storage write is after the key lock and before any version row is saved.
+	store.beforeWrite = func() {
+		err := db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL lock_timeout = '500ms'").Error; err != nil {
+				return err
+			}
+			return repository.NewGPGKeyRepository(tx).Delete(signingKey.ID)
+		})
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "55P03" {
+			t.Errorf("deleting the key during publishing = %v, want the delete to wait for the publish lock", err)
+		}
+	}
 	w := serve(makeRequest(t, "amd64", binaryName, keyID, "5.0", binary, shasums, sig))
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("Expected 201, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	deleteKey := func(id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/registry/private/v2/gpg-keys/"+org.Name+"/"+id, nil)
+		req.Header.Set("X-Test-User", user.ID.String())
+		return serve(req)
+	}
+	w = deleteKey(keyID)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "test-provider 1.0.0") {
+		t.Fatalf("delete published signing key = %d %s, want conflict naming the provider version", w.Code, w.Body.String())
+	}
+	unusedID, _ := registerPublisher(t)
+	if w := deleteKey(unusedID); w.Code != http.StatusNoContent {
+		t.Fatalf("delete unused signing key = %d %s, want 204", w.Code, w.Body.String())
 	}
 
 	var version models.ProviderVersion
@@ -845,9 +938,14 @@ func TestPublishProviderPlatform(t *testing.T) {
 // providerPublishStorage can fail the final storage write in a serial request.
 func providerPlatformRequest(t *testing.T, url, arch, filename, keyID, protocols string, binary, shasums, signature []byte) *http.Request {
 	t.Helper()
+	return providerPlatformRequestWithOS(t, url, "linux", arch, filename, keyID, protocols, binary, shasums, signature)
+}
+
+func providerPlatformRequestWithOS(t *testing.T, url, os, arch, filename, keyID, protocols string, binary, shasums, signature []byte) *http.Request {
+	t.Helper()
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
-	for k, v := range map[string]string{"os": "linux", "arch": arch, "key_id": keyID, "protocols": protocols} {
+	for k, v := range map[string]string{"os": os, "arch": arch, "key_id": keyID, "protocols": protocols} {
 		if err := writer.WriteField(k, v); err != nil {
 			t.Fatalf("write field: %v", err)
 		}
@@ -876,9 +974,16 @@ func providerPlatformRequest(t *testing.T, url, arch, filename, keyID, protocols
 type providerPublishStorage struct {
 	*storagetest.Memory
 	failSignature bool
+	beforeWrite   func()
+	writes        atomic.Int64
 }
 
 func (s *providerPublishStorage) PutStream(ctx context.Context, key string, reader io.Reader, size int64) error {
+	s.writes.Add(1)
+	if before := s.beforeWrite; before != nil {
+		s.beforeWrite = nil
+		before()
+	}
 	if s.failSignature && strings.HasSuffix(key, "/SHA256SUMS.sig") {
 		return fmt.Errorf("test signature write failure")
 	}

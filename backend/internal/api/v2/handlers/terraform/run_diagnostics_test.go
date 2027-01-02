@@ -24,7 +24,7 @@ func TestPublicPhaseLogIgnoresHistoricalRunnerText(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	writePublicPhaseLog(c, &models.Workspace{ExecutionMode: "agent"}, run, "apply", 0, 0)
+	writePublicPhaseLog(c, run, "apply", 0, 0)
 	if recorder.Code != http.StatusOK || recorder.Header().Get("Cache-Control") != "private, no-store" ||
 		bytes.Contains(recorder.Body.Bytes(), []byte("private legacy provider output")) ||
 		bytes.Contains(recorder.Body.Bytes(), []byte("private unknown plan field")) ||
@@ -33,7 +33,7 @@ func TestPublicPhaseLogIgnoresHistoricalRunnerText(t *testing.T) {
 	}
 	recorder = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(recorder)
-	writePublicPhaseLog(c, &models.Workspace{ExecutionMode: "agent"}, run, "apply", len("\x02OpenTofu apply started.\nProtected plan delivery\n\n"), 9)
+	writePublicPhaseLog(c, run, "apply", len("\x02OpenTofu apply started.\nProtected plan delivery\n\n"), 9)
 	if recorder.Body.String() != "Execution" {
 		t.Fatalf("unexpected offset and limit behavior: %q", recorder.Body.String())
 	}

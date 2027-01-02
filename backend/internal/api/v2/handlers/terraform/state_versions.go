@@ -253,7 +253,7 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 	if perPage > 100 {
 		perPage = 100
 	}
-	offset := (page - 1) * perPage
+	offset := jsonapi.Offset(page, perPage)
 
 	versions, total, err := h.stateVersionRepo.ListByWorkspace(workspaceID, perPage, offset)
 	if err != nil {

@@ -5,6 +5,7 @@ package terraform
 import (
 	"net/http"
 	"net/url"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -147,6 +148,14 @@ func validEnforcementLevel(l string) bool {
 	return l == models.TaskEnforcementAdvisory || l == models.TaskEnforcementMandatory
 }
 
+func runTaskNameTooLong(c *gin.Context, name string) bool {
+	if utf8.RuneCountInString(name) <= 255 {
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", "name", "name must be at most 255 characters")
+	return true
+}
+
 func validTaskURL(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
@@ -235,6 +244,9 @@ func (h *RunTaskHandlerV2) Create(c *gin.Context) {
 	a := req.Data.Attributes
 	if a.Name == nil || *a.Name == "" {
 		taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "name is required")
+		return
+	}
+	if runTaskNameTooLong(c, *a.Name) {
 		return
 	}
 	if a.URL == nil || !validTaskURL(*a.URL) {
@@ -387,6 +399,9 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	if a.Name != nil && *a.Name != "" {
+		if runTaskNameTooLong(c, *a.Name) {
+			return
+		}
 		t.Name = *a.Name
 	}
 	urlChanged := a.URL != nil && *a.URL != t.URL

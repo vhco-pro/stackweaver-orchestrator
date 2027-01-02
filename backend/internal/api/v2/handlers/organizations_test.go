@@ -18,7 +18,7 @@ func TestBuildTFEOrganizationResponse_PolicyDefaults(t *testing.T) {
 
 	// #760: the builder returns a typed resource now, so the assertions read struct fields.
 	// The properties under test are unchanged - only how they are reached.
-	resp := buildTFEOrganizationResponse(org, nil)
+	resp := buildTFEOrganizationResponse(org)
 
 	if resp.ID != "acme" {
 		t.Errorf("id = %v, want acme (TFE uses the org name as id)", resp.ID)
@@ -71,7 +71,8 @@ func TestBuildTFEOrganizationResponse_PolicyValuesAndDefaultProject(t *testing.T
 		AggregatedCommitStatusEnabled:    true,
 	}
 
-	resp := buildTFEOrganizationResponse(org, &projectID)
+	org.DefaultProjectID = &projectID
+	resp := buildTFEOrganizationResponse(org)
 
 	attrs := resp.Attributes
 	if attrs.UserTokensEnabled || attrs.SpeculativePlanManagementEnabled {

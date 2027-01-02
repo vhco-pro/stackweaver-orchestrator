@@ -42,6 +42,8 @@ type querySite struct {
 	Func string // the function whose body holds it, as the type checker names it
 	Pos  string // file:line
 	What string
+	// Value is the variable or parameter that was called, when the site calls one.
+	Value string
 }
 
 func (s querySite) String() string { return s.Pos + ": " + s.What }
@@ -75,6 +77,9 @@ type queryRule struct {
 	namesFrom string
 	// forwarded marks a site that hands the whole query string on, unread.
 	forwarded bool
+	// quietValue names a function value the site hands the context to, when every function the
+	// callers pass in reads no parameter of its own.
+	quietValue string
 }
 
 // queryRules are the sites with no literal to read. There are three shapes, and this is the
@@ -141,6 +146,12 @@ func (e *queryExtractor) forRoute(method, path, ginHandler string, used map[stri
 		out.Forwarded = out.Forwarded || rule.forwarded
 	}
 	for _, site := range reads.Unfollowed {
+		if site.Value != "" && queryRules[site.Func].quietValue == site.Value {
+			if used != nil {
+				used[site.Func] = true
+			}
+			continue
+		}
 		problems = append(problems, site.String())
 	}
 	if extra, ok := queryRouteRules[method+" "+path]; ok {
@@ -444,7 +455,9 @@ func (e *queryExtractor) walk(body ast.Node, in string, src *funcSource, acc *qu
 				case *types.Func:
 					follow(node, obj)
 				case *types.Var:
-					acc.Unfollowed = append(acc.Unfollowed, site(node, "the context is passed to a function value"))
+					unfollowed := site(node, "the context is passed to a function value")
+					unfollowed.Value = obj.Name()
+					acc.Unfollowed = append(acc.Unfollowed, unfollowed)
 				}
 			}
 		}
@@ -533,6 +546,7 @@ func TestQueryExtraction(t *testing.T) {
 		{"the raw query string", method("ForwardRaw"), func(q queryReads) []querySite { return q.Whole }, "raw query string"},
 		{"a call through an interface", method("ThroughInterface"), func(q queryReads) []querySite { return q.Unfollowed }, "through an interface"},
 		{"a call through a function value", method("ThroughValue"), func(q queryReads) []querySite { return q.Unfollowed }, "function value"},
+		{"a call through a parameter", method("ThroughParameter"), func(q queryReads) []querySite { return q.Unfollowed }, "function value"},
 	}
 	for _, c := range reported {
 		t.Run(c.name+" is reported", func(t *testing.T) {
@@ -584,6 +598,22 @@ func TestQueryExtraction(t *testing.T) {
 		}
 		if !used[dynamic] || !used[forward] || !used["GET /logs"] {
 			t.Errorf("used = %v, want all three rules marked as applied", used)
+		}
+	})
+
+	t.Run("a rule covers only the function value it names", func(t *testing.T) {
+		site, _ := handlerFuncName(method("ThroughParameter"))
+		t.Cleanup(func() { delete(queryRules, site) })
+
+		queryRules[site] = queryRule{quietValue: "other"}
+		if _, problems := e.forRoute("GET", "/value", method("ThroughParameter"), nil); len(problems) != 1 {
+			t.Errorf("a rule for another value: problems %v, want exactly one", problems)
+		}
+		queryRules[site] = queryRule{quietValue: "answer"}
+		used := map[string]bool{}
+		got, problems := e.forRoute("GET", "/value", method("ThroughParameter"), used)
+		if len(problems) != 0 || len(got.Names) != 0 || !used[site] {
+			t.Errorf("a rule for this value: got %+v, problems %v, used %v", got, problems, used)
 		}
 	})
 

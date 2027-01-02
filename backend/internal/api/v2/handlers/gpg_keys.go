@@ -282,8 +282,13 @@ func (h *GPGKeyHandler) DeleteGPGKey(c *gin.Context) {
 	if !h.requireOrgManageProviders(c, org) {
 		return
 	}
-	if err := h.gpgKeyRepo.Delete(key.ID); err != nil {
-		gpgError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+	if err := h.gpgKeyRepo.WithContext(c.Request.Context()).Delete(key.ID); err != nil {
+		var inUse *repository.GPGKeyInUseError
+		if errors.As(err, &inUse) {
+			gpgError(c, http.StatusConflict, jsonapi.TitleConflict, inUse.Error())
+			return
+		}
+		gpgError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Deleting the signing key failed")
 		return
 	}
 	c.Status(http.StatusNoContent)

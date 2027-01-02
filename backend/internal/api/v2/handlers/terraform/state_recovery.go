@@ -237,6 +237,7 @@ func (h *WorkspaceHandlerV2) serveRecoveryWorkspace(c *gin.Context, workspace *m
 		return true
 	}
 	var projected models.Workspace
+	var version *models.StateVersion
 	ctx := c.Request.Context()
 	err := repository.NewStateVersionRepository(h.db).WithStateRecovery(ctx, workspace.ID, p.OperationID, key, func(tx *gorm.DB, op *models.StateRecovery, _ *models.RunnerMutationAttempt) error {
 		var err error
@@ -246,7 +247,10 @@ func (h *WorkspaceHandlerV2) serveRecoveryWorkspace(c *gin.Context, workspace *m
 		case "unlock":
 			err = repository.NoteStateRecoveryUnlock(tx, op)
 		case "show":
-			_, err = repository.BoundRecoveryCurrent(tx, op, false)
+			version, err = repository.BoundRecoveryCurrent(tx, op, false)
+		}
+		if err == nil && action != "show" {
+			version, err = currentWorkspaceStateVersion(tx, workspace.ID)
 		}
 		if err == nil {
 			projected = *workspace
@@ -259,7 +263,7 @@ func (h *WorkspaceHandlerV2) serveRecoveryWorkspace(c *gin.Context, workspace *m
 		return err
 	})
 	if !writeStateRecoveryError(c, err) {
-		jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, &projected))
+		jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, &projected, workspaceLatestChangeAt(&projected, version)))
 	}
 	return true
 }

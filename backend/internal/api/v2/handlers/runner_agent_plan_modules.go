@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
@@ -18,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage"
+	"gorm.io/gorm"
 )
 
 // MaxPlanModulesBytes bounds the modules archive a plan phase uploads and an apply downloads.
@@ -126,6 +128,26 @@ func (h *RunnerAgentHandler) stagedPlanModules(ctx context.Context, run *models.
 		return nil, 0, repository.ErrClaimConflict
 	}
 	return digest, int64(len(archive)), nil
+}
+
+func (h *RunnerAgentHandler) disposeRefusedPlanModules(ctx context.Context, repo *repository.RunRepository, runID string, attempt int, refusal error) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	// Another upload may have bound an archive for this attempt before the refusal.
+	bound, found, err := repo.RunnerPlanArtifact(cleanupCtx, runID, attempt)
+	if err != nil {
+		logger.Warnf("checking the finalized plan before disposing staged modules for run %s: %v", runID, err)
+		return
+	}
+	if found && bound.Attempt == attempt {
+		h.disposeStagedPlanModules(cleanupCtx, &bound)
+		return
+	}
+	// A refused reporter can share staged modules with an upload that can still finalize.
+	// Only a missing run or a superseded state generation rules out a future binding here.
+	if errors.Is(refusal, gorm.ErrRecordNotFound) || errors.Is(refusal, repository.ErrStateGenerationMoved) {
+		h.disposeStagedPlanModules(cleanupCtx, &models.RunnerPlanArtifact{RunID: runID, Attempt: attempt})
+	}
 }
 
 // disposeStagedPlanModules removes the attempt's staged archives that the finalized plan does not name.

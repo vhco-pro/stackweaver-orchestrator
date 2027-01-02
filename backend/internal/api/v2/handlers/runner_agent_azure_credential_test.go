@@ -70,12 +70,12 @@ func TestRunnerJobArtifacts_AzureCredential(t *testing.T) {
 		})
 	}
 
-	for _, subscription := range []string{"33333333-3333-3333-3333-333333333333", ""} {
+	for subscription, cloud := range map[string]string{"33333333-3333-3333-3333-333333333333": "AzureChinaCloud", "": ""} {
 		t.Run("subscription "+subscription, func(t *testing.T) {
 			credential := &models.AnsibleCredential{
 				ID: uuid.New(), OrganizationID: f.orgA, Name: "artazure-" + uuid.NewString()[:8],
 				Type: models.CredentialTypeAzure, AzureClientID: "11111111-1111-1111-1111-111111111111",
-				AzureSubscriptionID: subscription,
+				AzureSubscriptionID: subscription, AzureCloudEnvironment: cloud,
 			}
 			job := f.seedJob(t, nil, nil)
 			attach(t, job, credential)
@@ -90,6 +90,9 @@ func TestRunnerJobArtifacts_AzureCredential(t *testing.T) {
 					t.Errorf("%s = %v (set %v), want %q", name, got, set, subscription)
 				}
 			}
+			if got, set := env["AZURE_CLOUD_ENVIRONMENT"]; set != (cloud != "") || (set && got != cloud) {
+				t.Errorf("AZURE_CLOUD_ENVIRONMENT = %v (set %v), want %q", got, set, cloud)
+			}
 		})
 	}
 
@@ -100,6 +103,7 @@ func TestRunnerJobArtifacts_AzureCredential(t *testing.T) {
 			ID: uuid.MustParse("00000000-0000-4000-8000-" + uuid.NewString()[24:]), OrganizationID: f.orgA, Name: "artazure-" + uuid.NewString()[:8],
 			Type: models.CredentialTypeAzure, AzureTenantID: "22222222-2222-2222-2222-222222222222",
 			AzureClientID: "11111111-1111-1111-1111-111111111111", AzureSubscriptionID: "33333333-3333-3333-3333-333333333333",
+			AzureCloudEnvironment: "AzureUSGovernment",
 		}
 		if full.AzureClientSecret, err = cryptoService.Encrypt("first"); err != nil {
 			t.Fatal(err)
@@ -116,7 +120,7 @@ func TestRunnerJobArtifacts_AzureCredential(t *testing.T) {
 		if env["AZURE_CLIENT_ID"] != last.AzureClientID {
 			t.Fatalf("AZURE_CLIENT_ID = %v, want the last credential's", env["AZURE_CLIENT_ID"])
 		}
-		for _, name := range []string{"AZURE_TENANT_ID", "AZURE_TENANT", "AZURE_CLIENT_SECRET", "AZURE_SECRET", "AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID"} {
+		for _, name := range []string{"AZURE_TENANT_ID", "AZURE_TENANT", "AZURE_CLIENT_SECRET", "AZURE_SECRET", "AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID", "AZURE_CLOUD_ENVIRONMENT"} {
 			if _, set := env[name]; set {
 				t.Errorf("%s comes from the first credential", name)
 			}

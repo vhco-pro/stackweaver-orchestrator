@@ -26,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -114,7 +115,9 @@ func TestRunTaskCreate_EnabledIsStoredAsSent(t *testing.T) {
 	// The create handshakes with the task URL before the INSERT, through an SSRF-guarded client
 	// that refuses loopback unless this variable is set when the service is constructed.
 	t.Setenv("STACKWEAVER_RUN_TASKS_ALLOW_PRIVATE", "true")
+	var verifyCalls atomic.Int64
 	taskServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		verifyCalls.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(taskServer.Close)
@@ -143,6 +146,19 @@ func TestRunTaskCreate_EnabledIsStoredAsSent(t *testing.T) {
 	})
 	router.POST("/api/v2/organizations/:name/tasks", h.Create)
 	router.GET("/api/v2/tasks/:id", h.Read)
+
+	t.Run("rejects long name before verifying URL", func(t *testing.T) {
+		before := verifyCalls.Load()
+		code, _, _ := createEnabledRequest(t, router, http.MethodPost,
+			"/api/v2/organizations/"+org.Name+"/tasks", "tasks",
+			map[string]any{"name": strings.Repeat("a", 256), "url": taskServer.URL})
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("create = %d, want 422", code)
+		}
+		if verifyCalls.Load() != before {
+			t.Error("the endpoint received a verification request")
+		}
+	})
 
 	sent := func(v bool) *bool { return &v }
 	cases := []struct {

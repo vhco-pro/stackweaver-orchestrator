@@ -196,6 +196,12 @@ func TestRunnerEngineVersionStaysWithThePlan(t *testing.T) {
 			}
 
 			loseLauncher()
+			// The apply fetched its inputs, so it may still be at work and keeps the workspace. Once its time and
+			// the grace after it are over, the hold ends and the apply can be re-queued.
+			changeRun(map[string]any{"apply_deadline": time.Now().Add(-repository.LostApplyGrace - time.Minute)})
+			if freed, err := repository.NewRunRepository(f.db).ReleaseLostHold(run.ID); err != nil || !slices.Equal(freed, []string{run.WorkspaceID}) {
+				t.Fatalf("freeing the workspace of the lost apply: %v, %v", freed, err)
+			}
 			if ok, err := repository.NewRunRepository(f.db).RequeueLostApply(run.ID); err != nil || !ok {
 				t.Fatalf("re-queuing the lost apply: %t, %v", ok, err)
 			}

@@ -79,8 +79,10 @@ func setupConnectionSettings(t *testing.T) *connectionSettingsFixture {
 	}
 	f.reader = reader.ID
 	t.Cleanup(func() { f.db.Delete(&models.AnsibleCredential{}, "organization_id = ?", f.org) })
-	// Create makes the organization's default project when a request names none.
-	t.Cleanup(func() { f.db.Delete(&models.Project{}, "organization_id = ? AND name = 'default'", f.org) })
+	if err := f.db.Model(&models.Organization{}).Where("id = ?", f.org).
+		UpdateColumn("default_project_id", f.project).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	orgRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewProjectRepository(f.db)
 	f.service = ansiblesvc.NewCredentialService(repository.NewAnsibleCredentialRepository(f.db), []byte(connectionSettingsKey))
@@ -451,24 +453,23 @@ func TestCredential_ReadThenWriteUnchanged(t *testing.T) {
 	}
 }
 
-// A refused create leaves nothing behind, not even the default project it would have used, and an
-// unexpected failure tells the client nothing of its cause.
+// A refused create leaves no credential, and an unexpected failure keeps its cause private.
 func TestCredential_CreateRefusedOrFailed(t *testing.T) {
 	f := setupConnectionSettings(t)
-	defaults := func() (n int64) {
+	credentials := func() (n int64) {
 		t.Helper()
-		if err := f.db.Model(&models.Project{}).Where("organization_id = ? AND name = 'default'", f.org).Count(&n).Error; err != nil {
+		if err := f.db.Model(&models.AnsibleCredential{}).Where("organization_id = ?", f.org).Count(&n).Error; err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
-	if n := defaults(); n != 0 {
-		t.Fatalf("the organization starts with %d default projects, want none", n)
+	if n := credentials(); n != 0 {
+		t.Fatalf("the organization starts with %d credentials, want none", n)
 	}
 	f.refuses(t, http.MethodPost, f.collection, f.named("ssh", map[string]any{"ssh-become-user": "a b"}), "ssh-become-user", "")
 	f.refuses(t, http.MethodPost, f.collection, f.named("ssh", map[string]any{"ssh-private-key": "not a key"}), "ssh-private-key", notAKey)
-	if n := defaults(); n != 0 {
-		t.Errorf("refused creates made %d default projects, want none", n)
+	if n := credentials(); n != 0 {
+		t.Errorf("refused creates made %d credentials, want none", n)
 	}
 
 	broken := ansiblesvc.NewCredentialService(repository.NewAnsibleCredentialRepository(f.db), []byte("a key of no valid length"[:21]))

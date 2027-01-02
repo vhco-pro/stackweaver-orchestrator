@@ -34,7 +34,6 @@ import (
 type OrganizationHandlerV2 struct {
 	orgRepo         *repository.OrganizationRepository
 	teamRepo        *repository.TeamRepository
-	projectRepo     *repository.ProjectRepository
 	agentPoolRepo   *repository.AgentPoolRepository
 	authService     *auth.Service
 	activityService *activity.Service
@@ -51,11 +50,10 @@ func (h *OrganizationHandlerV2) SetPlatformAdmin(admins *platformadmin.Service) 
 	h.admins = admins
 }
 
-func NewOrganizationHandlerV2(orgRepo *repository.OrganizationRepository, teamRepo *repository.TeamRepository, projectRepo *repository.ProjectRepository, agentPoolRepo *repository.AgentPoolRepository, authService *auth.Service, activityService *activity.Service, rbacService *rbac.Service, db *gorm.DB) *OrganizationHandlerV2 {
+func NewOrganizationHandlerV2(orgRepo *repository.OrganizationRepository, teamRepo *repository.TeamRepository, agentPoolRepo *repository.AgentPoolRepository, authService *auth.Service, activityService *activity.Service, rbacService *rbac.Service, db *gorm.DB) *OrganizationHandlerV2 {
 	h := &OrganizationHandlerV2{
 		orgRepo:         orgRepo,
 		teamRepo:        teamRepo,
-		projectRepo:     projectRepo,
 		agentPoolRepo:   agentPoolRepo,
 		authService:     authService,
 		activityService: activityService,
@@ -396,7 +394,7 @@ type OrganizationResponseRelationships struct {
 
 // buildTFEOrganizationResponse builds a TFE-compatible organizations resource. TFE uses the
 // name as the resource id; the uuid rides in external-id.
-func buildTFEOrganizationResponse(org *models.Organization, defaultProjectID *uuid.UUID) jsonapi.Resource[OrganizationResponseAttributes] {
+func buildTFEOrganizationResponse(org *models.Organization) jsonapi.Resource[OrganizationResponseAttributes] {
 	collaboratorAuthPolicy := org.CollaboratorAuthPolicy
 	if collaboratorAuthPolicy == "" {
 		collaboratorAuthPolicy = "password"
@@ -448,7 +446,7 @@ func buildTFEOrganizationResponse(org *models.Organization, defaultProjectID *uu
 				CanManageRunTasks: true, CanReadRunTasks: true, CanManageProjects: true,
 			},
 		},
-		Relationships: orgRelationshipsResponse(org, defaultProjectID),
+		Relationships: orgRelationshipsResponse(org),
 		Links:         jsonapi.SelfLink{Self: "/api/v2/organizations/" + org.Name},
 	}
 }
@@ -505,32 +503,19 @@ func (h *OrganizationHandlerV2) applyOrgDefaultSettings(org *models.Organization
 // orgRelationshipsResponse renders the organization's relationships. default-agent-pool is omitted
 // entirely when unset: the provider maps a missing relation to a null default_agent_pool_id, whereas an
 // explicit {"data": null} is equally valid JSON:API but noisier to no benefit. default-project is
-// likewise omitted when the org has no "default" project (pre-bootstrap edge) - the provider
+// likewise omitted when the org has no project (for an empty org after an upgrade) - the provider
 // nil-guards its read.
-func orgRelationshipsResponse(org *models.Organization, defaultProjectID *uuid.UUID) OrganizationResponseRelationships {
+func orgRelationshipsResponse(org *models.Organization) OrganizationResponseRelationships {
 	var rels OrganizationResponseRelationships
 	if org.DefaultAgentPoolID != nil {
 		r := jsonapi.ToOne(org.DefaultAgentPoolID.String(), "agent-pools")
 		rels.DefaultAgentPool = &r
 	}
-	if defaultProjectID != nil {
-		r := jsonapi.ToOne(defaultProjectID.String(), "projects")
+	if org.DefaultProjectID != nil {
+		r := jsonapi.ToOne(org.DefaultProjectID.String(), "projects")
 		rels.DefaultProject = &r
 	}
 	return rels
-}
-
-// defaultProjectID resolves the org's "default" project for the default-project relationship
-// (created by the org bootstrap; nil when absent).
-func (h *OrganizationHandlerV2) defaultProjectID(org *models.Organization) *uuid.UUID {
-	if h.projectRepo == nil {
-		return nil
-	}
-	p, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
-	if err != nil || p == nil {
-		return nil
-	}
-	return &p.ID
 }
 
 // List returns all organizations that the user is a member of
@@ -596,13 +581,9 @@ func (h *OrganizationHandlerV2) List(c *gin.Context) {
 		paginatedOrgs = orgs[start:end]
 	}
 
-	// TFE-compatible JSON:API list (go-tfe Organizations.List decodes JSON:API resource objects,
-	// not raw model structs). The default-project relationship is omitted here (nil): the provider's
-	// list path reads only names + external-ids, and resolving it per row would be an N+1 across the
-	// page. The single-org GET still emits it.
 	data := make([]jsonapi.Resource[OrganizationResponseAttributes], 0, len(paginatedOrgs))
 	for i := range paginatedOrgs {
-		data = append(data, buildTFEOrganizationResponse(&paginatedOrgs[i], nil))
+		data = append(data, buildTFEOrganizationResponse(&paginatedOrgs[i]))
 	}
 
 	// Full TFE pagination meta: go-tfe's multi-page loops advance via next-page, so it must be
@@ -620,7 +601,7 @@ func (h *OrganizationHandlerV2) Get(c *gin.Context) {
 	}
 
 	// TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
+	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org)))
 }
 
 // writeOrganizationNameRefused answers a create or rename whose name another organization holds (409)
@@ -723,7 +704,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if err := h.orgRepo.Create(org); err != nil {
+	if err := h.orgRepo.WithContext(c.Request.Context()).CreateWithDefaultProject(org); err != nil {
 		if writeOrganizationNameRefused(c, err) {
 			return
 		}
@@ -781,12 +762,14 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Create default project and grant owners team access
-	// This ensures the creator has access to the default project via team project access
-	if err := h.createDefaultProject(org.ID, ownersTeam.ID); err != nil {
-		logger.Errorf("Failed to create default project for org %s: %v", org.ID, err)
-		h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to create default project: %v", err))
+	access := "admin"
+	if err := h.teamRepo.WithContext(c.Request.Context()).CreateProjectAccess(&models.TeamProjectAccess{
+		TeamID:    ownersTeam.ID,
+		ProjectID: *org.DefaultProjectID,
+		Access:    &access,
+	}); err != nil {
+		h.cleanupFailedOrgBootstrap(org.ID)
+		apierror.Internal(c, "There was a problem granting the owners team access to the default project.", err)
 		return
 	}
 
@@ -802,7 +785,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Return TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusCreated, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.withCallerPermissions(c, buildTFEOrganizationResponse(org)))
 }
 
 // Update updates an organization by name
@@ -1007,7 +990,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Return TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
+	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org)))
 }
 
 // Delete deletes an organization by name
@@ -1116,54 +1099,9 @@ type EntitlementSetAttributes struct {
 	PolicyEnforcement     bool `json:"policy-enforcement"`
 }
 
-// createDefaultProject creates the default project and grants the owners team full access
-func (h *OrganizationHandlerV2) createDefaultProject(orgID, ownersTeamID uuid.UUID) error {
-	// Check if default project already exists
-	existing, err := h.projectRepo.GetByOrganizationAndName(orgID, "default")
-	if err == nil && existing != nil {
-		// Project exists - ensure owners team has access
-		_, err := h.teamRepo.GetProjectAccessByTeamAndProject(ownersTeamID, existing.ID)
-		if err != nil {
-			access := "admin"
-			accessEntry := &models.TeamProjectAccess{
-				TeamID:    ownersTeamID,
-				ProjectID: existing.ID,
-				Access:    &access,
-			}
-			if err := h.teamRepo.CreateProjectAccess(accessEntry); err != nil {
-				return fmt.Errorf("failed to grant owners team access to default project: %w", err)
-			}
-		}
-		return nil
-	}
-
-	// Create default project
-	project := &models.Project{
-		OrganizationID: orgID,
-		Name:           "default",
-		Description:    "Default project for your organization",
-	}
-	if err := h.projectRepo.Create(project); err != nil {
-		return fmt.Errorf("failed to create default project: %w", err)
-	}
-
-	// Grant owners team full access to the default project
-	access := "admin"
-	accessEntry := &models.TeamProjectAccess{
-		TeamID:    ownersTeamID,
-		ProjectID: project.ID,
-		Access:    &access,
-	}
-	if err := h.teamRepo.CreateProjectAccess(accessEntry); err != nil {
-		return fmt.Errorf("failed to grant owners team access to default project: %w", err)
-	}
-
-	return nil
-}
-
 // cleanupFailedOrgBootstrap removes a partially-bootstrapped organization when a step after the org
 // row was created fails (AUD-023). Without this the org create left a half-built organization behind
-// (org row + maybe teams/membership, no default project) and returned a 500 - the operation was not
+// (org and default project with incomplete teams or membership) and returned a 500 - the operation was not
 // atomic. It also frees the reserved name (AUD-109) so the caller can retry with the same name.
 // Best-effort: it runs in its own transaction and only logs on failure, since the caller is already
 // returning an error to the client.

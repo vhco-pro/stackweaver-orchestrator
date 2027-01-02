@@ -21,7 +21,7 @@ func TestOrganizationCacheLimit_OwnerEditKeepsAnAdministratorsChange(t *testing.
 	const gib int64 = 1 << 30
 
 	orgs := repository.NewOrganizationRepository(f.db)
-	handler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db),
+	handler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db),
 		repository.NewAgentPoolRepository(f.db), f.authSvc, nil, newProviderRBAC(f.db), f.db)
 	handler.SetPlatformAdmin(f.admins)
 	router := platformAdminRouter()

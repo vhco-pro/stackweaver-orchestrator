@@ -162,6 +162,7 @@ func setupErrorEnvelopeOn(t *testing.T, db *gorm.DB) *errorEnvelopeFixture {
 	))
 
 	inventory, err := inventoryService.CreateInventory(
+		t.Context(),
 		orgA.ID, &projA.ID, "errenv-inv-"+sfx, "", models.InventoryTypeStatic, "", models.InventoryVariables{}, nil, "", "", "", ansiblesvc.IdentityChange{},
 	)
 	if err != nil {
@@ -176,7 +177,7 @@ func setupErrorEnvelopeOn(t *testing.T, db *gorm.DB) *errorEnvelopeFixture {
 		t.Fatalf("creating the disabled source: %v", err)
 	}
 	off := false
-	if _, err := sourceService.UpdateInventorySource(disabledSource.ID, ansiblesvc.UpdateInventorySourceOptions{Enabled: &off}); err != nil {
+	if _, err := sourceService.UpdateInventorySource(t.Context(), disabledSource.ID, ansiblesvc.UpdateInventorySourceOptions{Enabled: &off}); err != nil {
 		t.Fatalf("disabling the source: %v", err)
 	}
 	sshCredential := &models.AnsibleCredential{ID: uuid.New(), OrganizationID: orgA.ID, Name: "errenv-cred-" + sfx, Type: models.CredentialTypeSSH}

@@ -3,14 +3,37 @@
   "path": "/api/v2/workspaces/:id/change-requests",
   "status": 200,
   "body": {
-    "data": [],
+    "data": [
+      {
+        "attributes": {
+          "archived-at": null,
+          "archived-by": null,
+          "can-archive": true,
+          "created-at": "\u003ctimestamp\u003e",
+          "created-by": "\u003cuuid\u003e",
+          "message": "Review the plan before applying.",
+          "subject": "Update the network module",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cid\u003e",
+        "relationships": {
+          "workspace": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "workspaces"
+            }
+          }
+        },
+        "type": "workspace_change_requests"
+      }
+    ],
     "meta": {
       "pagination": {
         "current-page": 1,
         "next-page": null,
         "page-size": 20,
         "prev-page": null,
-        "total-count": 0,
+        "total-count": 1,
         "total-pages": 1
       }
     }

@@ -78,7 +78,14 @@
       "links": {
         "self": "/api/v2/organizations/demo"
       },
-      "relationships": {},
+      "relationships": {
+        "default-project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
       "type": "organizations"
     }
   }

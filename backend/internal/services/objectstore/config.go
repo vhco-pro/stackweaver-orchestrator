@@ -16,6 +16,8 @@ type Config struct {
 	AzureEndpoint       string
 	AzureContainer      string
 	AllowMissingObjects bool
+	// Observe, when set, is told how every request to the store went.
+	Observe storage.ObserveRequest
 
 	azureAccountKey string
 }

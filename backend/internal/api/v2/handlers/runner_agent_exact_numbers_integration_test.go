@@ -198,7 +198,7 @@ func TestRunnerJobArtifacts_ExactNumbers(t *testing.T) {
 	}
 
 	t.Run("JSON export", func(t *testing.T) {
-		exported, err := service.GenerateInventoryJSON(f.inventory)
+		exported, err := service.GenerateInventoryJSON(t.Context(), f.inventory)
 		if err != nil {
 			t.Fatalf("GenerateInventoryJSON: %v", err)
 		}
@@ -213,7 +213,7 @@ func TestRunnerJobArtifacts_ExactNumbers(t *testing.T) {
 	})
 
 	t.Run("INI export", func(t *testing.T) {
-		exported, err := service.GenerateInventoryINI(f.inventory)
+		exported, err := service.GenerateInventoryINI(t.Context(), f.inventory)
 		if err != nil {
 			t.Fatalf("GenerateInventoryINI: %v", err)
 		}

@@ -152,6 +152,20 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 		return p
 	}
 
+	t.Run("refuses long environment variable key", func(t *testing.T) {
+		key := strings.Repeat("A", 256)
+		code, body := do(http.MethodPost, base,
+			fmt.Sprintf(`{"data":{"type":"vars","attributes":{"category":"env","key":%q,"value":"yes"}}}`, key))
+		if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(body), "Key must be at most 255 characters.") {
+			t.Errorf("POST = %d (%v), want 422 with the key maximum", code, body)
+		}
+		id := create(`{"category":"env","key":"SHORT_KEY","value":"yes"}`)
+		code, body = patch(id, fmt.Sprintf(`{"key":%q}`, key))
+		if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(body), "Key must be at most 255 characters.") {
+			t.Errorf("PATCH = %d (%v), want 422 with the key maximum", code, body)
+		}
+	})
+
 	t.Run("creating a sensitive variable requires encryption", func(t *testing.T) {
 		h.variableService = nil
 		t.Cleanup(func() { h.variableService = varSvc })
@@ -255,9 +269,9 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 	})
 
 	t.Run("explicit empty key is refused", func(t *testing.T) {
-		id := create(`{"key":"KEY_EMPTY_` + sfx + `","value":"v"}`)
-		if code, resp := patch(id, `{"key":""}`); code != http.StatusBadRequest {
-			t.Fatalf("status %d, want 400 (body %v)", code, resp)
+		id := create(`{"key":"KEY_EMPTY_` + sfx + `","value":"v","category":"env"}`)
+		if code, resp := patch(id, `{"key":""}`); code != http.StatusUnprocessableEntity {
+			t.Fatalf("status %d, want 422 (body %v)", code, resp)
 		}
 		if got := load(id).Key; got != "KEY_EMPTY_"+sfx {
 			t.Errorf("key = %q, want untouched", got)

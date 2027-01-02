@@ -153,6 +153,12 @@ func TestTombstoneHardDeletes(t *testing.T) {
 // These statements must see physical rows, for example to preserve object
 // references through a purge or to avoid treating a tombstoned owner as missing.
 var physicalTombstoneReads = map[string]map[string]string{
+	"backend/internal/api/v2/handlers/run_images.go:Delete": {
+		"projects": "Restored workspaces still need the preparation images they selected while live.",
+	},
+	"core/repository/gpg_key.go:Delete": {
+		"providers": "Every stored provider version protects the signing key it needs for installation.",
+	},
 	"core/storageverify/expected.go:workspaces": {
 		"workspaces": "A restore brings retained rows back, so the storage check reports what their files are missing.",
 		"projects":   "A restore brings retained rows back, so the storage check reports what their files are missing.",
@@ -266,6 +272,7 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"ansible_notification_templates": "Upgrade seals stored secrets including those retained for restore.",
 	},
 	"backend/internal/services/schema/steps.go:widenSharedCredentials": {
+		"organizations":             "Upgrade also keeps the default project's credentials shared in organizations retained for restore.",
 		"ansible_credentials":       "Upgrade preserves legacy credential associations.",
 		"ansible_inventories":       "Upgrade reads all legacy credential associations.",
 		"ansible_inventory_sources": "Upgrade reads all legacy credential associations.",
@@ -297,6 +304,12 @@ var physicalTombstoneReads = map[string]map[string]string{
 	"core/repository/ansible_credential.go:lockCredential": {
 		"organizations":       "Serializes credential writes with physical organization removal.",
 		"ansible_credentials": "Resolves the organization row to lock before taking the credential lock.",
+	},
+	"core/repository/ansible_credential.go:checkTemplateSets": { //nolint:gosec // G101: a function name, not a credential
+		"ansible_credentials": "Checks a template's stored credential set, as ListCredentials and the set check read it.",
+	},
+	"core/repository/ansible_playbook.go:lockCredentialSet": { //nolint:gosec // G101: a function name, not a credential
+		"ansible_credentials": "Locks every credential of a template's stored set, so an edit or delete of one waits.",
 	},
 	"core/repository/ansible_credential_type.go:lockCredentialType": {
 		"organizations": "Serializes credential type writes with physical organization removal.",

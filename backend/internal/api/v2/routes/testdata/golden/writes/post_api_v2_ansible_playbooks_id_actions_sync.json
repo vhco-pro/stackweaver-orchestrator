@@ -24,6 +24,7 @@
         "playbook-path": "playbooks/site.yml",
         "snapshot-current": false,
         "source-mode": "fresh",
+        "update-cache-timeout": 300,
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "stackweaver-demo",
         "vcs-branch": "main",

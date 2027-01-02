@@ -63,8 +63,9 @@ func setupExactNumbers(t *testing.T) *exactNumbersWorld {
 	if err := db.First(&org, "id = ?", inv.OrganizationID).Error; err != nil {
 		t.Fatalf("reading the fixture organization: %v", err)
 	}
-	// Registered after the fixture's cleanup, so it runs first: the inventories this test created,
-	// and a default project an inventory create may have made, go before their organization.
+	// Registered after the fixture's cleanup, so it runs first: the inventories this test created go
+	// before their organization. An inventory create no longer makes a default project; removing
+	// one named "default" keeps a run that failed before that change from leaving it behind.
 	t.Cleanup(func() {
 		db.Where("organization_id = ? AND name LIKE ?", org.ID, exactNamePrefix+"%").Delete(&models.AnsibleInventory{})
 		db.Where("organization_id = ? AND name = ?", org.ID, "default").Delete(&models.AnsibleInventory{})
@@ -410,8 +411,9 @@ func TestExactNumbers_NonStorableNumbersAreRefused(t *testing.T) {
 		})
 	}
 
-	// An inventory create that names no project uses the organization's default project, creating
-	// it when it is missing; a refused create creates neither the inventory nor the project.
+	// An inventory create that names no project uses the organization's default project; without one
+	// it answers 400. Here the variables check refuses first, and the create stores no inventory and
+	// makes no project.
 	t.Run("inventory create without a default project", func(t *testing.T) {
 		var defaults int64
 		if err := w.db.Model(&models.Project{}).Where("organization_id = ? AND name = ?", w.orgID, "default").Count(&defaults).Error; err != nil {

@@ -87,13 +87,19 @@ func (h *WorkflowHandler) checkNodeSourcePermission(c *gin.Context, userID, orga
 }
 
 func nodeSourcePermissionAccepted(c *gin.Context, allowed bool, err error) bool {
+	return nodeSourcePermissionAcceptedAt(c, allowed, err, "")
+}
+
+// nodeSourcePermissionAcceptedAt is nodeSourcePermissionAccepted for a request that holds several steps:
+// pointer is where it names the source.
+func nodeSourcePermissionAcceptedAt(c *gin.Context, allowed bool, err error, pointer string) bool {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "inventory source not found")
+		jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest, jsonapi.PointedDetail{Pointer: pointer, Detail: "inventory source not found"})
 	case err != nil:
 		apierror.Internal(c, "Checking inventory source permissions", err)
 	case !allowed:
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory source")
+		jsonapi.WritePointedErrors(c, http.StatusForbidden, jsonapi.TitleForbidden, jsonapi.PointedDetail{Pointer: pointer, Detail: "You do not have permission to sync this inventory source"})
 	default:
 		return true
 	}
@@ -390,37 +396,64 @@ func (h *WorkflowHandler) authorizeNodeTemplates(
 	check func(vars map[string]any) error,
 ) bool {
 	for i := range nodes {
-		template := nodes[i].JobTemplate
-		if template == nil || nodes[i].NodeType != models.WorkflowNodeTypeJobTemplate {
-			continue // it runs no template
-		}
-		allowed, err := h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(), userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, &template.ProjectID,
-		)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		if !h.authorizeNodeTemplate(c, userID, workflow, &nodes[i], "", sentVariables(pointer, sent...), stored, check) {
 			return false
 		}
-		if !allowed {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf(
-				"You do not have permission to launch the job template of node %q in its project", nodes[i].Identifier,
-			))
+	}
+	return true
+}
+
+// reachingVariables are variables a request makes reach a job template, and where the request holds them,
+// empty when it does not.
+type reachingVariables struct {
+	vars    map[string]any
+	pointer string
+}
+
+func sentVariables(pointer string, sent ...map[string]any) []reachingVariables {
+	reaching := make([]reachingVariables, len(sent))
+	for i := range sent {
+		reaching[i] = reachingVariables{sent[i], pointer}
+	}
+	return reaching
+}
+
+// authorizeNodeTemplate is authorizeNodeTemplates for one node. pointer is where the request names the
+// template, or empty when it does not.
+func (h *WorkflowHandler) authorizeNodeTemplate(
+	c *gin.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, node *models.AnsibleWorkflowNode, pointer string, sent []reachingVariables, stored []map[string]any,
+	check func(vars map[string]any) error,
+) bool {
+	template := node.JobTemplate
+	if template == nil || node.NodeType != models.WorkflowNodeTypeJobTemplate {
+		return true // it runs no template
+	}
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
+		c.Request.Context(), userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, &template.ProjectID,
+	)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WritePointedErrors(c, http.StatusForbidden, jsonapi.TitleForbidden, jsonapi.PointedDetail{Pointer: pointer, Detail: fmt.Sprintf(
+			"You do not have permission to launch the job template of node %q in its project", node.Identifier,
+		)})
+		return false
+	}
+	// In the workflow's own project the caller's permission to edit is the workflow's.
+	sameProject := template.ProjectID == workflow.ProjectID
+	for _, s := range sent {
+		if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(s.vars), s.pointer) {
 			return false
 		}
-		// In the workflow's own project the caller's permission to edit is the workflow's.
-		sameProject := template.ProjectID == workflow.ProjectID
-		for _, vars := range sent {
-			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(vars), pointer) {
-				return false
-			}
-			if !authorizeCredentialVariables(c, h.rbacService, h.workflowRepo.NodeTemplateHoldsCredentials, userID, template, check(vars), pointer) {
-				return false
-			}
+		if !authorizeCredentialVariables(c, h.rbacService, h.workflowRepo.NodeTemplateHoldsCredentials, userID, template, check(s.vars), s.pointer) {
+			return false
 		}
-		for _, vars := range stored {
-			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(vars), "") {
-				return false
-			}
+	}
+	for _, vars := range stored {
+		if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(vars), "") {
+			return false
 		}
 	}
 	return true

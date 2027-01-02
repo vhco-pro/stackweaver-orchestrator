@@ -176,8 +176,11 @@ func (d *Dispatcher) PullRequest(ctx context.Context, c PullRequestChange) (reac
 			continue
 		}
 		logger.Infof("Pull request #%d of %s (%s): created speculative run %s for workspace %s at %s", c.Number, c.Repository, c.Source, run.ID, ws.ID, c.HeadCommit)
-		// In the background, so a delivery is answered at once.
-		go d.postPendingStatus(context.WithoutCancel(ctx), ws, run.ID, &c)
+		// A run that was refused when it was created has failed, and its check reports that instead.
+		if run.Status == models.RunStatusPending {
+			// In the background, so a delivery is answered at once.
+			go d.postPendingStatus(context.WithoutCancel(ctx), ws, run.ID, &c)
+		}
 	}
 	if c.Provider == models.VCSProviderGitHub {
 		event.Branch = c.HeadBranch

@@ -1028,6 +1028,45 @@ func TestRunPermissions_PlanUploadAndDestroy(t *testing.T) {
 	})
 }
 
+// The options of a run need no more than the run itself, and run variables need the variables
+// permission on top of it.
+func TestRunPermissions_RunOptions(t *testing.T) {
+	f := newRunPermissionsFixture(t, nil)
+	o := f.organization(t)
+	ws := o.workspace.ID
+	version := &models.ConfigurationVersion{WorkspaceID: ws, Status: models.ConfigurationVersionStatusUploaded}
+	f.seed(t, version)
+	for _, caller := range f.callers(t, o) {
+		t.Run(caller.name, func(t *testing.T) {
+			create := func(attrs map[string]any) *httptest.ResponseRecorder {
+				return f.postDocument(t, caller, "/api/v2/runs", runCreateDocument(ws, version.ID, attrs))
+			}
+			without := create(map[string]any{})
+			assert.Equal(t, caller.plan || caller.apply, without.Code == http.StatusCreated, "run without options: %s", without.Body)
+			for _, option := range []map[string]any{
+				{"target-addrs": []string{"terraform_data.one"}},
+				{"replace-addrs": []string{"terraform_data.one"}},
+				{"refresh-only": true},
+				{"refresh": false},
+			} {
+				w := create(option)
+				assert.Equal(t, without.Code, w.Code, "%v: %s", option, w.Body)
+			}
+
+			want := without.Code
+			if want == http.StatusCreated && (!caller.apply || caller.custom) {
+				want = http.StatusForbidden
+			}
+			before := f.workspaceRows(t, ws, &models.Run{})
+			w := create(map[string]any{"variables": []map[string]string{{"key": "size", "value": "1"}}})
+			assert.Equal(t, want, w.Code, "variables: %s", w.Body)
+			if want != http.StatusCreated {
+				assert.Equal(t, before, f.workspaceRows(t, ws, &models.Run{}), "refused request wrote a run")
+			}
+		})
+	}
+}
+
 func TestRunPermissions_PlanCreationKeepsOtherRuns(t *testing.T) {
 	f := newRunPermissionsFixture(t, nil)
 	for _, tc := range []struct {

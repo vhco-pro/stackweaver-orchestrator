@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -138,6 +139,24 @@ func (h *PlaybookHandler) validateAgentPoolInOrg(c *gin.Context, poolID, orgID, 
 	return true
 }
 
+// refuseTemplateSchedule answers a write that asks a job template for a schedule of its own, and reports
+// whether it did. Nothing reads one: what starts a template on a schedule is a schedule resource. A nil
+// value, false and the empty cron ask for nothing, and clear what an earlier release stored.
+func refuseTemplateSchedule(c *gin.Context, enabled *bool, cron *string) bool {
+	attribute := ""
+	switch {
+	case enabled != nil && *enabled:
+		attribute = "schedule-enabled"
+	case cron != nil && *cron != "":
+		attribute = "schedule-cron"
+	default:
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Unprocessable Entity", attribute, "a job template has no schedule of its own; "+
+		"create a schedule that launches it with POST /api/v2/organizations/:name/ansible/schedules")
+	return true
+}
+
 // templateJobType reads a template's job-type attribute: run or check, run when empty (#1376). It
 // writes a 422 naming the attribute and returns false for any other value.
 func templateJobType(c *gin.Context, sent string) (models.AnsibleJobType, bool) {
@@ -231,6 +250,40 @@ func (h *PlaybookHandler) storedVCSConnection(ctx context.Context, playbook *mod
 	return conn
 }
 
+// cacheTimeoutMember is the cache timeout of a write. A number that is no 64-bit integer does not end the
+// decode, so it is refused as any other number out of range.
+type cacheTimeoutMember struct {
+	jsonapi.Nullable[int64]
+	refused bool
+}
+
+func (m *cacheTimeoutMember) UnmarshalJSON(data []byte) error {
+	err := m.Nullable.UnmarshalJSON(data)
+	var mismatch *json.UnmarshalTypeError
+	m.refused = errors.As(err, &mismatch) && strings.HasPrefix(mismatch.Value, "number")
+	if m.refused {
+		return nil
+	}
+	return err
+}
+
+// sent reports whether the write has a timeout; null counts as absent.
+func (m *cacheTimeoutMember) sent() bool { return m.Present && !m.Null }
+
+// playbookCacheTimeout is the cache timeout a create or update sends, 0 when it sends none. It writes the
+// error and returns false when the value is out of range.
+func playbookCacheTimeout(c *gin.Context, timeout cacheTimeoutMember) (int, bool) {
+	if !timeout.sent() {
+		return 0, true
+	}
+	if timeout.refused || timeout.Value < 0 || timeout.Value > maxUpdateCacheTimeout {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "update-cache-timeout",
+			fmt.Sprintf("update-cache-timeout must be between 0 and %d seconds", maxUpdateCacheTimeout))
+		return 0, false
+	}
+	return int(timeout.Value), true
+}
+
 // CreatePlaybookRequest represents the request to create a playbook
 type CreatePlaybookRequest struct {
 	Data *struct {
@@ -243,6 +296,8 @@ type CreatePlaybookRequest struct {
 			VCSBranch       string  `json:"vcs-branch"`    // Branch to use (empty: the repository's default branch)
 			PlaybookPath    string  `json:"playbook-path"` // Path to playbook file in repo
 			SourceMode      string  `json:"source-mode"`   // "cached" (default) or "fresh"
+			// UpdateCacheTimeout is in seconds.
+			UpdateCacheTimeout cacheTimeoutMember `json:"update-cache-timeout" doc:"How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null means 0."`
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -281,6 +336,8 @@ type UpdatePlaybookRequest struct {
 			VCSBranch       *string                 `json:"vcs-branch,omitempty"`
 			PlaybookPath    *string                 `json:"playbook-path,omitempty"`
 			SourceMode      *string                 `json:"source-mode,omitempty"`
+			// UpdateCacheTimeout is in seconds.
+			UpdateCacheTimeout cacheTimeoutMember `json:"update-cache-timeout" doc:"How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null leaves the stored value."`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection jsonapi.RelationshipUpdate `json:"vcs-connection,omitempty"`
@@ -314,8 +371,8 @@ type CreateJobTemplateRequest struct {
 			AskSkipTagsOnLaunch  bool `json:"ask-skip-tags-on-launch"`
 			// AskSourceModeOnLaunch lets a launch set the playbook source mode of its job (#725).
 			AskSourceModeOnLaunch bool   `json:"ask-source-mode-on-launch"`
-			ScheduleEnabled       bool   `json:"schedule-enabled"`
-			ScheduleCron          string `json:"schedule-cron"`
+			ScheduleEnabled       bool   `json:"schedule-enabled" doc:"Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead."`
+			ScheduleCron          string `json:"schedule-cron" doc:"Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead."`
 			// Lifecycle controls; Enabled is a pointer so an omitted field keeps
 			// the default (enabled) without a zero-value footgun.
 			Enabled           *bool `json:"enabled"`
@@ -400,8 +457,8 @@ type UpdateJobTemplateRequest struct {
 			AskTagsOnLaunch       *bool                    `json:"ask-tags-on-launch,omitempty"`
 			AskSkipTagsOnLaunch   *bool                    `json:"ask-skip-tags-on-launch,omitempty"`
 			AskSourceModeOnLaunch *bool                    `json:"ask-source-mode-on-launch,omitempty"`
-			ScheduleEnabled       *bool                    `json:"schedule-enabled,omitempty"`
-			ScheduleCron          *string                  `json:"schedule-cron,omitempty"`
+			ScheduleEnabled       *bool                    `json:"schedule-enabled,omitempty" doc:"Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead."`
+			ScheduleCron          *string                  `json:"schedule-cron,omitempty" doc:"Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead."`
 			Enabled               *bool                    `json:"enabled,omitempty"`
 			TimeoutSeconds        *int                     `json:"timeout-seconds,omitempty"`
 			RunImageID            jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
@@ -604,6 +661,17 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
 		return
 	}
+	if utf8.RuneCountInString(req.Data.Attributes.Name) > maxPlaybookName {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", errPlaybookNameTooLong.Error())
+		return
+	}
+	if refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{Attribute: "vcs-repository", Value: &req.Data.Attributes.VCSRepository},
+		ansible.SentValue{Attribute: "vcs-branch", Value: &req.Data.Attributes.VCSBranch},
+		ansible.SentValue{Attribute: "playbook-path", Value: &req.Data.Attributes.PlaybookPath})); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
 	connection := req.Data.Relationships.VCSConnection.Data
 	repo := req.Data.Attributes.VCSRepository
 	if connection == nil && repo != "" || connection != nil && strings.TrimSpace(repo) == "" {
@@ -611,29 +679,13 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		return
 	}
 
-	// Determine project ID - from request body or default to first project in org
-	var projectID uuid.UUID
-	if req.Data.Relationships.Project.Data != nil && req.Data.Relationships.Project.Data.ID != "" {
-		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
-			return
-		}
-		// Validate project belongs to organization
-		project, err := h.projectRepo.GetByID(pid)
-		if err != nil || project.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to this organization")
-			return
-		}
-		projectID = pid
-	} else {
-		// Use first project in organization (TFE-compatible behavior)
-		projects, _, err := h.projectRepo.ListByOrganization(org.ID, 1, 0)
-		if err != nil || len(projects) == 0 {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization must have at least one project to create playbooks")
-			return
-		}
-		projectID = projects[0].ID
+	var requestedProjectID string
+	if project := req.Data.Relationships.Project.Data; project != nil {
+		requestedProjectID = project.ID
+	}
+	projectID, ok := h.resolveProjectForOrg(c, org, requestedProjectID)
+	if !ok {
+		return
 	}
 
 	playbookPath := req.Data.Attributes.PlaybookPath
@@ -642,6 +694,10 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 	}
 	if _, err := normalizePlaybookPath(playbookPath); err != nil {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "playbook-path", err.Error())
+		return
+	}
+	cacheTimeout, ok := playbookCacheTimeout(c, req.Data.Attributes.UpdateCacheTimeout)
+	if !ok {
 		return
 	}
 
@@ -653,6 +709,8 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		VCSBranch:     req.Data.Attributes.VCSBranch,
 		PlaybookPath:  playbookPath,
 		SourceMode:    normalizeSourceMode(req.Data.Attributes.SourceMode),
+
+		UpdateCacheTimeout: cacheTimeout,
 	}
 
 	// A repository source uses a connection from the playbook's organization to clone.
@@ -775,11 +833,26 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
 		return
 	}
+	if utf8.RuneCountInString(derefString(attrs.Name)) > maxPlaybookName {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", errPlaybookNameTooLong.Error())
+		return
+	}
+	if refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{Attribute: "vcs-repository", Value: attrs.VCSRepository},
+		ansible.SentValue{Attribute: "vcs-branch", Value: attrs.VCSBranch},
+		ansible.SentValue{Attribute: "playbook-path", Value: attrs.PlaybookPath})); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
 	if attrs.PlaybookPath != nil && *attrs.PlaybookPath != "" {
 		if _, err := normalizePlaybookPath(*attrs.PlaybookPath); err != nil {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "playbook-path", err.Error())
 			return
 		}
+	}
+	cacheTimeout, ok := playbookCacheTimeout(c, attrs.UpdateCacheTimeout)
+	if !ok {
+		return
 	}
 	var newConnectionID *uuid.UUID
 	clearConnection := false
@@ -889,6 +962,10 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 			columns["vcs_detached_provider"], columns["vcs_detached_account_id"], columns["vcs_detached_account_name"] = nil, nil, nil
 			if binding != nil {
 				columns["vcs_repository_id"], columns["vcs_repository_current"] = binding.ID, binding.CurrentName
+				if !reflect.DeepEqual(binding.ID, playbook.VCSRepositoryID) {
+					// Another repository under the same name has the same source, and the snapshot is not of it.
+					columns["published_snapshot_source"] = ""
+				}
 			}
 		}
 		if attrs.VCSBranch != nil {
@@ -899,6 +976,9 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		}
 		if attrs.SourceMode != nil {
 			columns["source_mode"] = normalizeSourceMode(*attrs.SourceMode)
+		}
+		if attrs.UpdateCacheTimeout.sent() {
+			columns["update_cache_timeout"] = cacheTimeout
 		}
 		bound := h.boundTo(tx)
 		var conn *models.VCSConnection
@@ -1335,6 +1415,10 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
 		return
 	}
+	if utf8.RuneCountInString(req.Data.Attributes.Name) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
 
 	// Parse playbook ID
 	playbookID, err := uuid.Parse(req.Data.Relationships.Playbook.Data.ID)
@@ -1404,8 +1488,16 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		agentPoolID = &apid
 	}
 
+	attrs := req.Data.Attributes
+	if refused := ansible.RefusedFields(ansible.CheckLaunchOptionLengths(&attrs.Limit, &attrs.Tags, &attrs.SkipTags)); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
 	if detail := settings.CheckRunTimeout("timeout-seconds", req.Data.Attributes.TimeoutSeconds, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
+		return
+	}
+	if refuseTemplateSchedule(c, &req.Data.Attributes.ScheduleEnabled, &req.Data.Attributes.ScheduleCron) {
 		return
 	}
 	forks := 0
@@ -1443,8 +1535,6 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		BecomeEnabled:     req.Data.Attributes.BecomeEnabled,
 		DiffMode:          req.Data.Attributes.DiffMode,
 		JobType:           jobType,
-		ScheduleEnabled:   req.Data.Attributes.ScheduleEnabled,
-		ScheduleCron:      req.Data.Attributes.ScheduleCron,
 		TimeoutSeconds:    req.Data.Attributes.TimeoutSeconds,
 		AllowSimultaneous: req.Data.Attributes.AllowSimultaneous,
 		RetentionDays:     req.Data.Attributes.RetentionDays,
@@ -1737,6 +1827,17 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	attrs := req.Data.Attributes
 	if attrs.Name != nil && strings.TrimSpace(*attrs.Name) == "" {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
+		return
+	}
+	if utf8.RuneCountInString(derefString(attrs.Name)) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
+	if refused := ansible.RefusedFields(ansible.CheckLaunchOptionLengths(attrs.Limit, attrs.Tags, attrs.SkipTags)); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
+	if refuseTemplateSchedule(c, attrs.ScheduleEnabled, attrs.ScheduleCron) {
 		return
 	}
 	if attrs.TimeoutSeconds != nil {
@@ -2245,6 +2346,7 @@ func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSCo
 		VCSAccountName:      vcsAccountName,
 		PlaybookPath:        playbook.PlaybookPath,
 		SourceMode:          playbook.SourceMode,
+		UpdateCacheTimeout:  playbook.UpdateCacheTimeout,
 		LastSyncStatus:      playbook.LastSyncStatus,
 		LastSyncCommit:      playbook.LastSyncCommit,
 		LastSyncError:       playbook.LastSyncError,

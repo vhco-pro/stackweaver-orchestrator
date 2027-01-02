@@ -854,7 +854,8 @@ func (h *RunnerAgentHandler) JobStart(c *gin.Context) {
 		writeRunnerClaimError(c, err)
 		return
 	}
-	jsonapi.WriteMeta(c, http.StatusOK, result)
+	h.metrics.ObserveClaimQueue(result.kind, result.queuedAt, result.claimedAt)
+	jsonapi.WriteMeta(c, http.StatusOK, result.JobStartResponse)
 }
 
 // upsertJobExecution ensures a running RunnerJobExecution record exists for the
@@ -1418,8 +1419,15 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion")
 		return
 	}
+	if h.refuseEndedJob(c, principal, &req) {
+		return
+	}
 	effect, err := h.completeReportedClaim(c, jobID, req, principal)
 	if errors.Is(err, errCompletionAnswered) {
+		return
+	}
+	if errors.Is(err, errCompletionAfterEnd) {
+		h.answerEndedJob(c, principal, &req)
 		return
 	}
 	if errors.Is(err, errCompletionMissing) {
@@ -1521,6 +1529,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	var kind models.JobType
 	var outcome metrics.ClaimOutcome
 	var workspaceID string
+	var started startedClaim
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		expected := runnercontract.JobStartRequest{RunnerID: req.RunnerID, Attempt: req.Attempt, Phase: req.Phase}
 		scoped := *h
@@ -1560,9 +1569,11 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		}) {
 			return repository.ErrClaimConflict
 		}
-		if _, err := scoped.startExpectedClaim(c.Request.Context(), id, runner.ID, expected); err != nil {
+		claim, err := scoped.startExpectedClaim(c.Request.Context(), id, runner.ID, expected)
+		if err != nil {
 			return err
 		}
+		started = claim
 		if req.Unplaced {
 			requeuedKind, requeued, err := requeueUnplacedClaim(tx, id, req)
 			if err != nil {
@@ -1623,6 +1634,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		writeRunnerClaimError(c, err)
 		return
 	}
+	h.metrics.ObserveClaimQueue(started.kind, started.queuedAt, started.claimedAt)
 	h.releaseNextHeld(c.Request.Context(), template)
 	h.metrics.CountClaim(kind, outcome)
 	h.wakeCallersPool(c)
@@ -2209,6 +2221,9 @@ func (h *RunnerAgentHandler) GetPlaybookSnapshot(c *gin.Context) {
 // GetJobStatus returns the current run/job status so the agent can poll for cancellation.
 // GET /api/v2/runner/jobs/:id/status
 func (h *RunnerAgentHandler) GetJobStatus(c *gin.Context) {
+	if principal, isJob := callingJob(c); isJob && (!h.recordStopping(c, principal) || h.refuseEndedJob(c, principal, nil)) {
+		return
+	}
 	jobIDStr := c.Param("id")
 	if jobIDStr == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "job id required")
@@ -2473,10 +2488,10 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 					inventoryJSON = *snapshot
 				}
 			case job.CallbackAddress == "":
-				inventoryJSON, err = h.inventoryService.GenerateInventoryJSON(job.InventoryID)
+				inventoryJSON, err = h.inventoryService.GenerateInventoryJSON(c.Request.Context(), job.InventoryID)
 			default:
 				var ok bool
-				if inventoryJSON, ok, err = h.inventoryService.GenerateCallbackInventoryJSON(job); err == nil && !ok {
+				if inventoryJSON, ok, err = h.inventoryService.GenerateCallbackInventoryJSON(c.Request.Context(), job); err == nil && !ok {
 					jobFailure = ansible.CallbackHostChanged
 					jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
 					return
@@ -2819,6 +2834,25 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			TargetAddrs: run.TargetAddrs, ReplaceAddrs: run.ReplaceAddrs,
 			SkipRefresh: run.SkipRefresh, RefreshOnly: run.RefreshOnly,
 		}
+	}
+	if applying {
+		// The launcher counts the timeout from the start of the container, which a slow host can delay past
+		// the deadline its job token set. The workspace is kept for as long as this executor may work, and its
+		// state can be delivered for as long after that as after a job token (issueJobToken).
+		timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.RunTimeoutLimits(os.Getenv)).Value
+		deadline := time.Now().Add(time.Duration(timeout) * time.Second)
+		if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&models.Run{}).Where("id = ? AND status = ? AND attempt = ?", run.ID, models.RunStatusApplying, run.Attempt).
+				UpdateColumn("apply_deadline", gorm.Expr("GREATEST(apply_deadline, ?)", deadline)).Error; err != nil {
+				return err
+			}
+			_, err := repository.NewApplyAttemptRepository(tx).ExtendDeadline(c.Request.Context(), run.ID, run.Attempt, deadline.Add(models.ApplyStateGrace))
+			return err
+		}); err != nil {
+			writeRunnerJobReadError(c, err)
+			return
+		}
+		response.TimeLimitSeconds = timeout
 	}
 	guardedApply := applying && h.mutationAuthority != nil
 	if guardedApply {
@@ -3375,6 +3409,7 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 		return
 	}
 
+	h.freeDeliveredWorkspace(c.Request.Context(), run.ID)
 	// Materialize outputs/resources for fast serving (State Storage Rework).
 	// Best-effort: the raw state is already persisted in object storage authoritatively.
 	h.stateService.ProcessStoredState(c.Request.Context(), stateVersion.ID)

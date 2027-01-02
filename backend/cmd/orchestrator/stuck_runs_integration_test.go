@@ -5,12 +5,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -65,6 +67,8 @@ func TestCleanupStuckRuns_EndsOverdueHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := repository.NewRunRepository(db)
+	metrics := newOrchestratorMetrics(watchdog.New(time.Minute))
+	ctx := context.WithValue(t.Context(), orchestratorMetricsKey{}, metrics)
 	check := func(run *models.Run, status models.RunStatus, holds bool) {
 		t.Helper()
 		var got models.Run
@@ -75,7 +79,7 @@ func TestCleanupStuckRuns_EndsOverdueHolds(t *testing.T) {
 			t.Errorf("run %s is %s and holds the state = %t, want %s and %t", run.WorkspaceID, got.Status, got.HoldsState, status, holds)
 		}
 	}
-	if err := cleanupStuckRuns(t.Context(), runs); err != nil {
+	if err := cleanupStuckRuns(ctx, runs); err != nil {
 		t.Fatal(err)
 	}
 	check(busy, models.RunStatusCancelled, true)
@@ -87,10 +91,14 @@ func TestCleanupStuckRuns_EndsOverdueHolds(t *testing.T) {
 	if err := db.Callback().Delete().Remove("fail_release"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cleanupStuckRuns(t.Context(), runs); err != nil {
+	if err := cleanupStuckRuns(ctx, runs); err != nil {
 		t.Fatal(err)
 	}
 	check(busy, models.RunStatusCancelled, false)
+	checkOrchestratorMetrics(t, metrics,
+		`stackweaver_orchestrator_work_failed_total{kind="tofu_run",reason="timeout"} 1`,
+		`stackweaver_orchestrator_errors_total{operation="release_overdue_hold"} 1`,
+	)
 }
 
 // mentions reports whether a WHERE clause has value among its arguments.

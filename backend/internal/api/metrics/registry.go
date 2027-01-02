@@ -22,9 +22,12 @@ type Metrics struct {
 	registry               *prometheus.Registry
 	http                   httpMetrics
 	claims                 *prometheus.CounterVec
+	claimQueue             *prometheus.HistogramVec
 	usageReconciled        *prometheus.CounterVec
 	storageMeasureFailures *prometheus.CounterVec
 	storageOldestSnapshot  prometheus.Gauge
+	storageRequests        requestCounter
+	vcsRequests            VCSRequests
 	// collected is the handle the work and launcher gauges are read from.
 	collected *sql.DB
 }
@@ -35,8 +38,11 @@ func New() *Metrics {
 		registry:               prometheus.NewRegistry(),
 		http:                   newHTTPMetrics(),
 		claims:                 newClaims(),
+		claimQueue:             newClaimQueue(),
 		usageReconciled:        newUsageReconciled(),
 		storageMeasureFailures: newStorageMeasureFailures(),
+		storageRequests:        newStorageRequests(),
+		vcsRequests:            NewVCSRequests(),
 		storageOldestSnapshot: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "stackweaver_storage_oldest_snapshot_seconds",
 			Help: "Age in seconds of the oldest storage snapshot observed at the start of the last measurement pass.",
@@ -45,8 +51,8 @@ func New() *Metrics {
 	m.registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		m.http.requests, m.http.duration, m.claims, m.usageReconciled,
-		m.storageMeasureFailures, m.storageOldestSnapshot,
+		m.http.requests, m.http.duration, m.claims, m.claimQueue, m.usageReconciled,
+		m.storageMeasureFailures, m.storageOldestSnapshot, m.storageRequests, m.vcsRequests, NewSchemaVersion(),
 	)
 	return m
 }

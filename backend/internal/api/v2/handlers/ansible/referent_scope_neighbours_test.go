@@ -193,6 +193,8 @@ func setupNeighbourScope(t *testing.T) *neighbourScopeFixture {
 
 	router := storedAsSentRouter()
 	router.POST("/api/v2/ansible/workflows/:id/launch", workflows.LaunchWorkflow)
+	router.GET("/api/v2/ansible/workflows/:id", workflows.Get)
+	router.PUT("/api/v2/ansible/workflows/:id/graph", workflows.ReplaceGraph)
 	router.PATCH("/api/v2/ansible/workflows/:id", workflows.Update)
 	router.POST("/api/v2/ansible/workflows/:id/nodes", workflows.CreateNode)
 	router.PATCH("/api/v2/ansible/workflow-nodes/:id", workflows.UpdateNode)

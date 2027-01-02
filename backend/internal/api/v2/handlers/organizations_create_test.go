@@ -103,7 +103,7 @@ func TestOrganizationRequestContract(t *testing.T) {
 	agentPoolRepo := repository.NewAgentPoolRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo)
-	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, agentPoolRepo, authService, nil, rbacService, db)
+	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, agentPoolRepo, authService, nil, rbacService, db)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

@@ -73,6 +73,8 @@ func SetupAnsibleWorkflowRoutes(
 		workflows.GET("/:id", workflowHandler.Get)
 		workflows.PATCH("/:id", workflowHandler.Update)
 		workflows.DELETE("/:id", workflowHandler.Delete)
+		// Every step and link at once
+		workflows.PUT("/:id/graph", workflowHandler.ReplaceGraph)
 		// Nodes management
 		workflows.GET("/:id/nodes", workflowHandler.ListNodes)
 		workflows.POST("/:id/nodes", workflowHandler.CreateNode)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,12 +21,17 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	corerepo "github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
 )
 
 // maxBulkImportEntries caps a single bulk-import request.
 const maxBulkImportEntries = 200
+
+const maxPlaybookName = 255
+
+var errPlaybookNameTooLong = fmt.Errorf("name must be at most %d characters", maxPlaybookName)
 
 // playbookNameCandidates returns deterministic name candidates for a playbook
 // derived from its file path: the filename stem, then disambiguated with the
@@ -34,29 +40,38 @@ const maxBulkImportEntries = 200
 // different directories) are resolved by walking this list. A requested name
 // short-circuits derivation and is only disambiguated numerically.
 func playbookNameCandidates(filePath, repository, requested string) []string {
+	nameWithSuffix := func(name, suffix string) string {
+		available := maxPlaybookName - utf8.RuneCountInString(suffix)
+		if available < 1 {
+			return ""
+		}
+		runes := []rune(name)
+		return string(runes[:min(len(runes), available)]) + suffix
+	}
 	if requested != "" {
 		candidates := []string{requested}
 		for i := 2; i <= 9; i++ {
-			candidates = append(candidates, fmt.Sprintf("%s-%d", requested, i))
+			candidates = append(candidates, nameWithSuffix(requested, fmt.Sprintf("-%d", i)))
 		}
 		return candidates
 	}
 
 	base := path.Base(filePath)
 	stem := strings.TrimSuffix(base, path.Ext(base))
-	candidates := []string{stem}
+	candidates := []string{nameWithSuffix(stem, "")}
 	if dir := path.Dir(filePath); dir != "." && dir != "/" {
-		candidates = append(candidates, fmt.Sprintf("%s (%s)", stem, path.Base(dir)))
+		if name := nameWithSuffix(stem, " ("+path.Base(dir)+")"); name != "" {
+			candidates = append(candidates, name)
+		}
 	}
 	if repository != "" {
-		repoName := repository
-		if idx := strings.LastIndex(repository, "/"); idx >= 0 {
-			repoName = repository[idx+1:]
+		repoName := repository[strings.LastIndex(repository, "/")+1:]
+		if name := nameWithSuffix(stem, " ("+repoName+")"); name != "" {
+			candidates = append(candidates, name)
 		}
-		candidates = append(candidates, fmt.Sprintf("%s (%s)", stem, repoName))
 	}
 	for i := 2; i <= 9; i++ {
-		candidates = append(candidates, fmt.Sprintf("%s-%d", stem, i))
+		candidates = append(candidates, nameWithSuffix(stem, fmt.Sprintf("-%d", i)))
 	}
 	return candidates
 }
@@ -359,7 +374,7 @@ func (r *BulkImportRequest) PrimaryType() (string, bool) {
 
 // importOnePlaybook finds or creates a single playbook for (project, connection,
 // repository, branch, path). Returns the playbook, whether it was created, and
-// an error. Name collisions (globally unique names) are resolved by walking the
+// an error. Name collisions within the project are resolved by walking the
 // deterministic candidate list and retrying on unique-constraint violations.
 func (h *PlaybookHandler) importOnePlaybook(
 	ctx context.Context,
@@ -373,6 +388,14 @@ func (h *PlaybookHandler) importOnePlaybook(
 	}
 	if existing, ok := registered[filePath]; ok && existing.ProjectID == projectID {
 		return existing, false, nil
+	}
+
+	if utf8.RuneCountInString(requestedName) > maxPlaybookName {
+		return nil, false, errPlaybookNameTooLong
+	}
+	if err := ansible.CheckSourceLocationLengths(ansible.SentValue{}, ansible.SentValue{},
+		ansible.SentValue{Attribute: "path", Value: &filePath}); err != nil {
+		return nil, false, err
 	}
 
 	var lastErr error
@@ -404,6 +427,20 @@ func (h *PlaybookHandler) importOnePlaybook(
 	return nil, false, fmt.Errorf("could not find an available name: %w", lastErr)
 }
 
+// discoveredSourceFits answers 422 at a repository or branch that a registered playbook could not
+// store, and reports whether both fit. A bulk import names them once for every row.
+func discoveredSourceFits(c *gin.Context, repository, branch string) bool {
+	refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{Attribute: "repository", Value: &repository},
+		ansible.SentValue{Attribute: "branch", Value: &branch},
+		ansible.SentValue{}))
+	if len(refused) == 0 {
+		return true
+	}
+	jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+	return false
+}
+
 // BulkImportPlaybooks registers many playbooks from one repository in one call.
 // POST /api/v2/organizations/:name/ansible/playbooks/actions/bulk-import
 func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
@@ -423,6 +460,9 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 
 	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, req.ProjectID, true)
 	if dc == nil {
+		return
+	}
+	if !discoveredSourceFits(c, req.Repository, req.Branch) {
 		return
 	}
 
@@ -529,6 +569,9 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 	if dc == nil {
 		return
 	}
+	if !discoveredSourceFits(c, req.Repository, req.Branch) {
+		return
+	}
 
 	if dc.conn.Provider == models.VCSProviderGit {
 		if !validateGitSource(c, dc.conn, req.Repository, req.Branch) {
@@ -558,6 +601,14 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		writeDiscoveryConnectionMissing(c)
 		return
 	}
+	if errors.Is(err, errPlaybookNameTooLong) {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", err.Error())
+		return
+	}
+	if refused := ansible.RefusedFields(err); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refused[0].Field, refused[0].Detail)
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Registering the playbook: %v", err))
 		return
@@ -575,8 +626,8 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 }
 
 // resolveProjectForOrg parses and validates an optional project ID against the
-// org, falling back to the org's first project (the same default the create
-// endpoint uses). Writes the error response and returns false on failure.
+// org, falling back to the organization's default project. Writes the error
+// response and returns false on failure.
 func (h *PlaybookHandler) resolveProjectForOrg(c *gin.Context, org *models.Organization, projectIDStr string) (uuid.UUID, bool) {
 	if projectIDStr != "" {
 		pid, err := uuid.Parse(projectIDStr)
@@ -591,10 +642,9 @@ func (h *PlaybookHandler) resolveProjectForOrg(c *gin.Context, org *models.Organ
 		}
 		return pid, true
 	}
-	projects, _, err := h.projectRepo.ListByOrganization(org.ID, 1, 0)
-	if err != nil || len(projects) == 0 {
+	if org.DefaultProjectID == nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization must have at least one project to create playbooks")
 		return uuid.Nil, false
 	}
-	return projects[0].ID, true
+	return *org.DefaultProjectID, true
 }

@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strconv"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics/metricstest"
+	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -83,14 +86,25 @@ func TestProcessPendingRuns_RoutesAndEnqueuesNothing(t *testing.T) {
 	// The pending list is shared with whatever else the database holds; the runs of this test are
 	// among the first ten only if routed directly, so route them the way processPendingRuns does.
 	runRepo := repository.NewRunRepository(db)
+	metrics := newOrchestratorMetrics(watchdog.New(time.Minute))
+	ctx := context.WithValue(t.Context(), orchestratorMetricsKey{}, metrics)
 	for _, r := range []*models.Run{runRemote, runAgent, runInherit} {
 		reloaded, err := runRepo.GetByID(r.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := routeRun(t.Context(), db, q.Client(), reloaded); err != nil {
+		if err := routeRun(ctx, db, q.Client(), reloaded); err != nil {
 			t.Fatal(err)
 		}
+	}
+	checkOrchestratorMetrics(t, metrics,
+		`stackweaver_orchestrator_runs_considered_total{outcome="stamped"} 3`,
+		"stackweaver_orchestrator_routing_queue_duration_seconds_count 3",
+	)
+	// Every object here is named after sfx.
+	for _, problem := range metricstest.OrchestratorLabels(orchestratorLoops, orchestratorOperations).
+		Problems(metricstest.Scrape(t, metrics.handler), nil, []string{sfx, runRemote.ID, runAgent.ID, runInherit.ID}) {
+		t.Error(problem)
 	}
 	if err := processPendingRuns(t.Context(), db, q, runRepo); err != nil {
 		t.Fatal(err)
@@ -118,6 +132,80 @@ func TestProcessPendingRuns_RoutesAndEnqueuesNothing(t *testing.T) {
 	}
 	if n, _ := q.Client().LLen(t.Context(), "runs").Result(); n != 0 {
 		t.Errorf("%d runs enqueued on the Redis list, want none", n)
+	}
+}
+
+// Two orchestrators that read a run before either wrote its pool count one change: the second finds the
+// pool it would write. A run a launcher took meanwhile keeps its pool.
+func TestRouteRun_CountsOneChangeOnce(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
+	}
+	db, err := dbtest.Open(t, dsn, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	sfx := "routetwo-" + uuid.NewString()[:8]
+	org := &models.Organization{ID: uuid.New(), Name: sfx}
+	hosted := models.NewHostedPool(org.ID)
+	customer := &models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "own", OrganizationScoped: true}
+	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: sfx}
+	ws := &models.Workspace{ProjectID: proj.ID, Name: sfx, ExecutionMode: "agent", AgentPoolID: &customer.ID}
+	runner := &models.Runner{ID: uuid.New(), Kind: models.RunnerKindHosted, HostedGroup: sfx, Name: sfx, Status: models.RunnerStatusOnline}
+	for _, obj := range []any{org, hosted, customer, proj, ws, runner} {
+		if err := db.Create(obj).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting := &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly, AgentPoolID: &hosted.ID}
+	taken := &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly, AgentPoolID: &hosted.ID}
+	for _, r := range []*models.Run{waiting, taken} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.Where("id IN ?", []string{waiting.ID, taken.ID}).Delete(&models.Run{})
+		db.Where("id = ?", runner.ID).Delete(&models.Runner{})
+		db.Where("id = ?", ws.ID).Delete(&models.Workspace{})
+		db.Where("id = ?", proj.ID).Delete(&models.Project{})
+		db.Where("organization_id = ?", org.ID).Delete(&models.AgentPool{})
+		db.Where("id = ?", org.ID).Delete(&models.Organization{})
+	})
+	read := func(id string) *models.Run {
+		run, err := repository.NewRunRepository(db).GetByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	first, second, beforeTheClaim := read(waiting.ID), read(waiting.ID), read(taken.ID)
+	if err := db.Model(taken).Update("runner_id", runner.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	metrics := newOrchestratorMetrics(watchdog.New(time.Minute))
+	ctx := context.WithValue(t.Context(), orchestratorMetricsKey{}, metrics)
+	for _, run := range []*models.Run{first, second, beforeTheClaim} {
+		if err := routeRun(ctx, db, nil, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkOrchestratorMetrics(t, metrics,
+		`stackweaver_orchestrator_runs_considered_total{outcome="stamped"} 1`,
+		`stackweaver_orchestrator_runs_considered_total{outcome="unchanged"} 1`,
+		`stackweaver_orchestrator_runs_considered_total{outcome="not_stamped"} 1`,
+		"stackweaver_orchestrator_routing_queue_duration_seconds_count 1",
+	)
+	if run := read(waiting.ID); run.AgentPoolID == nil || *run.AgentPoolID != customer.ID {
+		t.Errorf("the waiting run is on pool %v, want %s", run.AgentPoolID, customer.ID)
+	}
+	if run := read(taken.ID); run.AgentPoolID == nil || *run.AgentPoolID != hosted.ID {
+		t.Errorf("the run a launcher took is on pool %v, want %s", run.AgentPoolID, hosted.ID)
 	}
 }
 

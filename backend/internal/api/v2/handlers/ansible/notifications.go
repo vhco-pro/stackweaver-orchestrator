@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -263,6 +264,10 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "name is required")
 		return
 	}
+	if utf8.RuneCountInString(req.Name) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
 	nType := models.NotificationType(req.NotificationType)
 	if nType != models.NotificationTypeWebhook && nType != models.NotificationTypeEmail && nType != models.NotificationTypeTeams {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "notification-type must be webhook, email, or teams")
@@ -325,6 +330,10 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 		return
 	}
 	req := body.Data.Attributes
+	if utf8.RuneCountInString(req.Name) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
 	// Only what the request names is written, under the template's lock (#1330).
 	columns := map[string]any{}
 	if req.Name != "" {

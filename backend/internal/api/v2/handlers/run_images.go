@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"regexp"
@@ -16,9 +17,11 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // RunImageAttributes is a run image on the wire (#933, D6, D15).
@@ -317,8 +320,86 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, runImageResource(r))
 }
 
-// Delete removes a run image and clears it from every level that selected it, which then defers
-// to the next level.
+var errRequiredPreparationImage = errors.New("run image required by workspace preparation")
+
+type preparationImageUser struct {
+	ID              string
+	ProjectID       uuid.UUID
+	OrganizationID  uuid.UUID
+	Name            string
+	ProjectName     string
+	PreparationTool string
+	Deleted         bool
+	ProjectDeleted  bool
+}
+
+// preparationImageConflict names only the workspaces the caller may see. Deleted resources
+// also require the permissions used by Recently deleted.
+func (h *RunImageHandler) preparationImageConflict(c *gin.Context, orgID uuid.UUID, blockers []preparationImageUser) (string, error) {
+	ctx := c.Request.Context()
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return "", err
+	}
+	grants, err := h.rbacService.LoadWorkspaceGrants(ctx, user.ID, orgID)
+	if err != nil {
+		return "", err
+	}
+	var live, deleted, inDeletedProjects []string
+	hidden := 0
+	for _, ws := range blockers {
+		if ws.OrganizationID != orgID || !grants.Has(ws.ProjectID, ws.ID, rbac.PermissionWorkspaceRead) {
+			hidden++
+			continue
+		}
+		name := ws.ProjectName + "/" + ws.Name
+		switch {
+		case ws.ProjectDeleted:
+			inDeletedProjects = append(inDeletedProjects, name)
+		case ws.Deleted:
+			deleted = append(deleted, name)
+		default:
+			live = append(live, name)
+		}
+	}
+
+	var details []string
+	if len(live) > 0 {
+		details = append(details, fmt.Sprintf("Choose a replacement preparation image for %s.", strings.Join(live, ", ")))
+	}
+	if len(deleted) > 0 {
+		allowed, err := h.rbacService.CheckOrgManageWorkspaces(ctx, user.ID, orgID)
+		if err != nil {
+			return "", err
+		}
+		if allowed {
+			details = append(details, fmt.Sprintf("Deleted workspaces include %s. Restore them from Recently deleted and choose replacement preparation images, or ask an organization owner to purge them.", strings.Join(deleted, ", ")))
+		} else {
+			hidden += len(deleted)
+		}
+	}
+	if len(inDeletedProjects) > 0 {
+		allowed, err := h.rbacService.CheckOrgManageProjects(ctx, user.ID, orgID)
+		if err != nil {
+			return "", err
+		}
+		if allowed {
+			details = append(details, fmt.Sprintf("Workspaces in deleted projects include %s. Restore their projects from Recently deleted, restore any workspaces that are still deleted, and choose replacement preparation images. An organization owner can also purge the projects.", strings.Join(inDeletedProjects, ", ")))
+		} else {
+			hidden += len(inDeletedProjects)
+		}
+	}
+	if hidden > 0 {
+		noun := "workspaces"
+		if hidden == 1 {
+			noun = "workspace"
+		}
+		details = append(details, fmt.Sprintf("This image is required by %d %s you cannot view here. Ask an organization owner for help.", hidden, noun))
+	}
+	return strings.Join(details, " "), nil
+}
+
+// Delete removes a run image and clears selections that can fall back to another image.
 //
 // DELETE /api/v2/run-images/:id
 func (h *RunImageHandler) Delete(c *gin.Context) {
@@ -326,13 +407,43 @@ func (h *RunImageHandler) Delete(c *gin.Context) {
 	if !ok || !h.access(c, r.OrganizationID, true, "Run image not found") {
 		return
 	}
-	err := h.db.Transaction(func(tx *gorm.DB) error {
+	var blockers []preparationImageUser
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		// Order deletion with workspace preparation edits, including edits that first select this image.
+		var org models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&org, "id = ?", r.OrganizationID).Error; err != nil {
+			return fmt.Errorf("locking the run image organization: %w", err)
+		}
+
+		preparations := tx.Unscoped().Model(&models.Workspace{}).Where("preparation_run_image_id = ?", r.ID)
+		var users []preparationImageUser
+		if err := preparations.Session(&gorm.Session{}).
+			Select(`workspaces.id, workspaces.project_id, projects.organization_id, workspaces.preparation_tool,
+				CASE WHEN workspaces.deleted_at IS NOT NULL THEN COALESCE(workspaces.deleted_name, workspaces.name) ELSE workspaces.name END AS name,
+				CASE WHEN projects.deleted_at IS NOT NULL THEN COALESCE(projects.deleted_name, projects.name) ELSE projects.name END AS project_name,
+				workspaces.deleted_at IS NOT NULL AS deleted, projects.deleted_at IS NOT NULL AS project_deleted`).
+			Joins("JOIN projects ON projects.id = workspaces.project_id").
+			Where("workspaces.preparation_tool <> ''").Order("project_name, name, workspaces.id").
+			Find(&users).Error; err != nil {
+			return fmt.Errorf("checking workspace preparation tools: %w", err)
+		}
+		definitions := preparation.DefaultTable()
+		for _, ws := range users {
+			if definition, ok := definitions.Lookup(ws.PreparationTool); !ok || definition.NeedsOwnSettings() {
+				blockers = append(blockers, ws)
+			}
+		}
+		if len(blockers) != 0 {
+			return errRequiredPreparationImage
+		}
+		if err := preparations.Update("preparation_run_image_id", nil).Error; err != nil {
+			return fmt.Errorf("clearing workspace preparation image selections: %w", err)
+		}
 		for _, clear := range []struct {
 			model  any
 			column string
 		}{
 			{&models.Workspace{}, "run_image_id"},
-			{&models.Workspace{}, "preparation_run_image_id"},
 			{&models.AnsibleJobTemplate{}, "run_image_id"},
 			{&models.AnsibleInventorySource{}, "run_image_id"},
 			{&models.Project{}, "tofu_run_image_id"},
@@ -340,12 +451,21 @@ func (h *RunImageHandler) Delete(c *gin.Context) {
 			{&models.Organization{}, "tofu_run_image_id"},
 			{&models.Organization{}, "ansible_run_image_id"},
 		} {
-			if err := tx.Model(clear.model).Where(clear.column+" = ?", r.ID).Update(clear.column, nil).Error; err != nil {
+			if err := tx.Unscoped().Model(clear.model).Where(clear.column+" = ?", r.ID).Update(clear.column, nil).Error; err != nil {
 				return err
 			}
 		}
 		return tx.Delete(&models.RunImage{}, "id = ?", r.ID).Error
 	})
+	if errors.Is(err, errRequiredPreparationImage) {
+		detail, err := h.preparationImageConflict(c, r.OrganizationID, blockers)
+		if err != nil {
+			apierror.Internal(c, "There was a problem checking access to workspace preparation.", err)
+			return
+		}
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, detail)
+		return
+	}
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return

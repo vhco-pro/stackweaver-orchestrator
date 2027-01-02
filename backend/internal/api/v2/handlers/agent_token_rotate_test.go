@@ -16,6 +16,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,7 @@ func setupAgentRotateFixture(t *testing.T) *agentRotateFixture {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(testUserAuth())
+	router.POST("/api/v2/agent-pools/:id/authentication-tokens", h.Create)
 	router.POST("/api/v2/authentication-tokens/:id/actions/rotate", h.Rotate)
 	router.GET("/api/v2/authentication-tokens/:id", h.ReadByID)
 
@@ -138,6 +140,17 @@ func gracePeriodBody(hours int) map[string]any {
 	return map[string]any{"data": map[string]any{
 		"type": "authentication-tokens", "attributes": map[string]any{"grace-period-hours": hours},
 	}}
+}
+
+func TestAgentTokenCreate_RejectsLongDescription(t *testing.T) {
+	f := setupAgentRotateFixture(t)
+	rec := authzRequest(t, f.router, http.MethodPost, "/api/v2/agent-pools/"+f.pool.ID.String()+"/authentication-tokens", f.owner.ID,
+		map[string]any{"data": map[string]any{
+			"type": "authentication-tokens", "attributes": map[string]any{"description": strings.Repeat("a", 256)},
+		}})
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "description must be at most 255 characters") {
+		t.Errorf("mint = %d (%s), want 422 with the description maximum", rec.Code, rec.Body)
+	}
 }
 
 func TestAgentTokenRotate_GraceWindow(t *testing.T) {

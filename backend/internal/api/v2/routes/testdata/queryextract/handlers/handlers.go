@@ -88,6 +88,12 @@ func (h *Handler) ThroughValue(c *gin.Context) {
 	h.next(c)
 }
 
+// ThroughParameter answers through a variable, which the pass cannot see into.
+func (h *Handler) ThroughParameter(c *gin.Context) {
+	answer := h.next
+	answer(c)
+}
+
 // Recursive calls itself, which the pass must survive.
 func (h *Handler) Recursive(c *gin.Context) {
 	_ = c.Query("depth")

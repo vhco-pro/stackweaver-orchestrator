@@ -1,0 +1,16 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/ansible/workflows/:id/graph",
+  "case": "workflow-changed",
+  "summary": "Somebody else changed the workflow after it was read, and nothing is written.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "the workflow was changed after it was read. Read it again, and then send your change",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -609,6 +610,11 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		return
 	}
 	attrs := req.Data.Attributes
+
+	if utf8.RuneCountInString(derefString(attrs.Name)) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must be at most 255 characters")
+		return
+	}
 
 	start, err := optionalTime("start-date-time", attrs.StartDateTime)
 	if err != nil {

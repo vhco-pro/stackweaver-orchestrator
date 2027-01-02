@@ -115,6 +115,7 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 
 	// Project-scoped inventory with a host, group and dynamic source in org A.
 	inventory, err := inventoryService.CreateInventory(
+		t.Context(),
 		orgA.ID, &projA.ID, "inv-"+sfx, "", models.InventoryTypeStatic, "", models.InventoryVariables{}, nil, "", "", "", ansiblesvc.IdentityChange{},
 	)
 	if err != nil {
@@ -130,6 +131,7 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 	}
 	// The outsider's own inventory + host in org B (they hold write on it).
 	inventoryB, err := inventoryService.CreateInventory(
+		t.Context(),
 		orgB.ID, &projB.ID, "invb-"+sfx, "", models.InventoryTypeStatic, "", models.InventoryVariables{}, nil, "", "", "", ansiblesvc.IdentityChange{},
 	)
 	if err != nil {

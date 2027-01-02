@@ -591,6 +591,7 @@ var wallRegistry = map[string]routeEntry{
 	// --- ansible: workflows ---
 	"/api/v2/organizations/:name/ansible/workflows": orgByName(),
 	"/api/v2/ansible/workflows/:id":                 resource("id", rAnsibleWorkflow),
+	"/api/v2/ansible/workflows/:id/graph":           resource("id", rAnsibleWorkflow),
 	"/api/v2/ansible/workflows/:id/nodes":           resource("id", rAnsibleWorkflow),
 	"/api/v2/ansible/workflows/:id/edges":           resource("id", rAnsibleWorkflow),
 	"/api/v2/ansible/workflow-nodes/:id":            resource("id", rAnsibleWorkflowNode),

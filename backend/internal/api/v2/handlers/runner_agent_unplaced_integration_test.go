@@ -20,6 +20,7 @@ type unplacedRow struct {
 	Status            string
 	RunnerID          *string
 	Attempt           int
+	QueuedAt          *time.Time
 	ErrorMessage      string
 	PlacementIdentity *models.PlacementIdentity `gorm:"serializer:json"`
 }
@@ -27,7 +28,7 @@ type unplacedRow struct {
 func (f *claimRouteFixture) unplacedRow(t *testing.T, table, id string) unplacedRow {
 	t.Helper()
 	var row unplacedRow
-	if err := f.db.Table(table).Select("status", "runner_id", "attempt", "error_message", "placement_identity").Where("id::text = ?", id).Take(&row).Error; err != nil {
+	if err := f.db.Table(table).Select("status", "runner_id", "attempt", "queued_at", "error_message", "placement_identity").Where("id::text = ?", id).Take(&row).Error; err != nil {
 		t.Fatal(err)
 	}
 	return row
@@ -42,6 +43,10 @@ func TestUnplacedJobReturnsToItsPool(t *testing.T) {
 		t.Run(cfg.name, func(t *testing.T) {
 			f := setupClaimRouteFixture(t)
 			id, table, token := f.startCompletion(t, cfg)
+			queued := time.Now().UTC().Truncate(time.Microsecond).Add(-2 * time.Minute)
+			if err := f.db.Table(table).Where("id = ?", id).Update("queued_at", queued).Error; err != nil {
+				t.Fatal(err)
+			}
 			report := runnercontract.JobCompleteRequest{
 				RunnerID: f.runnerA1.ID.String(), Attempt: 1, Phase: cfg.phase, Status: "failed", ExitCode: 1,
 				ImagePull: &pull, Unplaced: true,
@@ -60,6 +65,9 @@ func TestUnplacedJobReturnsToItsPool(t *testing.T) {
 			}
 			if row.Status != "pending" || row.RunnerID != nil || row.Attempt != 1 || row.ErrorMessage != "" || row.PlacementIdentity == nil || row.PlacementIdentity.ImagePull == nil || row.PlacementIdentity.ImagePull.ImagePull != pull || !row.PlacementIdentity.ImagePull.Retrying {
 				t.Fatalf("after the report: %+v, want pending without a runner and with a pull reason", row)
+			}
+			if row.QueuedAt == nil || !row.QueuedAt.After(queued) {
+				t.Errorf("queued_at after requeue = %v, want a timestamp after %v", row.QueuedAt, queued)
 			}
 			var locks int64
 			if err := f.db.Model(&models.StateLock{}).Where("locked_by = ?", id).Count(&locks).Error; err != nil || locks != 0 {

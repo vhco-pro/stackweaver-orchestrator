@@ -4,6 +4,7 @@ package objectstore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ const maxAzureUploadSize = 5000 << 20
 type azureOptions struct {
 	transport *http.Client
 	pageSize  int32
+	observe   storage.ObserveRequest
 }
 
 type azureClient struct {
@@ -70,7 +72,12 @@ func newAzureClient(endpoint, account, key, containerName string, options azureO
 		return nil, &SignInConfigError{message: "STORAGE_AZURE_ENDPOINT must be an HTTPS service address without credentials, a query or a fragment"}
 	}
 	client := azureHTTPClient(options.transport)
-	sdkOptions := &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: client}}
+	// The sign-in uses client itself, so that only the requests to the store count.
+	store := *client
+	if options.observe != nil {
+		store.Transport = storage.ObserveRequests(cmp.Or(store.Transport, http.DefaultTransport), options.observe)
+	}
+	sdkOptions := &azblob.ClientOptions{ClientOptions: azcore.ClientOptions{Transport: &store}}
 	method := "account key"
 	var sdk *azblob.Client
 	if key != "" {

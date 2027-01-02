@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -942,6 +942,8 @@ var (
 const (
 	minNanoCPUs    = 10_000_000
 	minMemoryBytes = 6 << 20
+	// The pool's limit columns store up to 32 characters.
+	maxPoolLimitLength = 32
 )
 
 // checkCPULimit names what is wrong with a cpu-limit, or returns "" for a valid one or empty.
@@ -949,18 +951,19 @@ func checkCPULimit(v string) string {
 	if v == "" {
 		return ""
 	}
-	const detail = "cpu-limit must be a number of cores (0.5, 2) or millicores (500m), at least 0.01 (10m)"
+	const detail = "cpu-limit must be a number of cores (0.5, 2) or millicores (500m), at least 0.01 (10m), within the 64-bit nanocore range"
+	if len(v) > maxPoolLimitLength {
+		return "cpu-limit must be at most 32 characters"
+	}
 	if !cpuLimitPattern.MatchString(v) {
 		return detail
 	}
-	n, err := strconv.ParseFloat(strings.TrimSuffix(v, "m"), 64)
-	if err != nil {
-		return detail
+	num, milli := strings.CutSuffix(v, "m")
+	mult := int64(1e9)
+	if milli {
+		mult = 1e6
 	}
-	if strings.HasSuffix(v, "m") {
-		n /= 1000
-	}
-	if n*1e9 < minNanoCPUs {
+	if !poolLimitFits(num, mult, minNanoCPUs) {
 		return detail
 	}
 	return ""
@@ -971,26 +974,40 @@ func checkMemoryLimit(v string) string {
 	if v == "" {
 		return ""
 	}
-	const detail = "memory-limit must be bytes or a number with Ki, Mi, Gi, Ti, K, M, G or T (512Mi, 2Gi), at least 6Mi"
+	const detail = "memory-limit must be bytes or a number with Ki, Mi, Gi, Ti, K, M, G or T (512Mi, 2Gi), at least 6Mi, within the 64-bit byte range"
+	if len(v) > maxPoolLimitLength {
+		return "memory-limit must be at most 32 characters"
+	}
 	if !memoryLimitPattern.MatchString(v) {
 		return detail
 	}
-	mult := 1.0
+	mult := int64(1)
 	num := v
 	for _, u := range []struct {
 		suffix string
-		mult   float64
+		mult   int64
 	}{{"Ki", 1 << 10}, {"Mi", 1 << 20}, {"Gi", 1 << 30}, {"Ti", 1 << 40}, {"K", 1e3}, {"M", 1e6}, {"G", 1e9}, {"T", 1e12}} {
 		if n, ok := strings.CutSuffix(v, u.suffix); ok {
 			num, mult = n, u.mult
 			break
 		}
 	}
-	n, err := strconv.ParseFloat(num, 64)
-	if err != nil || n*mult < minMemoryBytes {
+	if !poolLimitFits(num, mult, minMemoryBytes) {
 		return detail
 	}
 	return ""
+}
+
+// poolLimitFits uses the same whole units as the container driver. A float cannot distinguish
+// the last valid value from the first value that overflows.
+func poolLimitFits(num string, mult, minimum int64) bool {
+	value, ok := new(big.Rat).SetString(num)
+	if !ok {
+		return false
+	}
+	value.Mul(value, big.NewRat(mult, 1))
+	units := new(big.Int).Quo(value.Num(), value.Denom())
+	return units.IsInt64() && units.Int64() >= minimum
 }
 
 // applyPoolSettings applies the native pool settings of a request, or names the one it refuses.

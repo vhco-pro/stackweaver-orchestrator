@@ -3,9 +3,14 @@
 package terraform
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -13,6 +18,9 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
+
+// changeRequestSubjectLimit is the character limit of ChangeRequest.Subject in PostgreSQL.
+const changeRequestSubjectLimit = 255
 
 // ChangeRequestHandlerV2 serves the change-request endpoints (HCP Terraform's
 // workspace_change_requests): an admin files an action item against one or more workspaces, and the
@@ -101,33 +109,38 @@ func formatChangeRequest(cr *models.ChangeRequest) jsonapi.Resource[ChangeReques
 }
 
 // authWorkspace loads a workspace and checks the caller can read (or write) its change requests.
-func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, missing string) (*models.Workspace, bool) {
+func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, missing string) (*models.Workspace, *models.User) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		crError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return nil, false
+		return nil, nil
 	}
 	ws, err := h.workspaceRepo.GetByID(workspaceID)
 	if err != nil {
 		crError(c, http.StatusNotFound, "Not Found", missing)
-		return nil, false
+		return nil, nil
 	}
 	perm := rbac.PermissionWorkspaceRead
 	if write {
 		perm = rbac.PermissionWorkspaceWrite
 	}
-	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, perm, ws.ProjectID)
+	if h.canAccessWorkspace(c.Request.Context(), user.ID, ws, perm) {
+		return ws, user
+	}
+	apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to access this workspace's change requests", missing)
+	return nil, nil
+}
+
+func (h *ChangeRequestHandlerV2) canAccessWorkspace(ctx context.Context, userID uuid.UUID, ws *models.Workspace, perm rbac.Permission) bool {
+	ok, err := h.rbacService.CheckWorkspacePermission(ctx, userID, ws.ID, perm, ws.ProjectID)
 	if err == nil && ok {
-		return ws, true
+		return true
 	}
 	// CheckWorkspacePermission deliberately has no owners-team bypass, so an org owner with no explicit
 	// grant would be locked out of their own workspace's change requests. Fall back to the org-owner
 	// check, the same workaround CheckVariableSetPermission uses.
-	if owner, oerr := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, ws.Project.OrganizationID); oerr == nil && owner {
-		return ws, true
-	}
-	apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to access this workspace's change requests", missing)
-	return nil, false
+	owner, err := h.rbacService.IsOrgOwner(ctx, userID, ws.Project.OrganizationID)
+	return err == nil && owner
 }
 
 // authOrgManageWorkspaces resolves the :name organization and requires org:manage-workspaces, the
@@ -197,6 +210,11 @@ func (h *ChangeRequestHandlerV2) BulkActions(c *gin.Context) {
 		crError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "action_inputs.subject is required")
 		return
 	}
+	if utf8.RuneCountInString(a.ActionInputs.Subject) > changeRequestSubjectLimit {
+		crError(c, http.StatusUnprocessableEntity, "Invalid Attribute",
+			fmt.Sprintf("action_inputs.subject must be %d characters or fewer", changeRequestSubjectLimit))
+		return
+	}
 	if len(a.TargetIDs) == 0 {
 		crError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "target_ids must contain at least one workspace")
 		return
@@ -239,8 +257,8 @@ func (h *ChangeRequestHandlerV2) BulkActions(c *gin.Context) {
 // ListByWorkspace handles GET /workspaces/:id/change-requests. Archived requests are excluded unless
 // filter[archived]=true, matching TFE's separate sorting of archived requests.
 func (h *ChangeRequestHandlerV2) ListByWorkspace(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), false, "Workspace not found")
-	if !ok {
+	ws, user := h.authWorkspace(c, c.Param("id"), false, "Workspace not found")
+	if ws == nil {
 		return
 	}
 	page, pageSize, offset := paginate(c)
@@ -252,8 +270,17 @@ func (h *ChangeRequestHandlerV2) ListByWorkspace(c *gin.Context) {
 		return
 	}
 	data := make([]jsonapi.Resource[ChangeRequestAttributes], 0, len(crs))
+	var canArchive *bool
 	for i := range crs {
-		data = append(data, formatChangeRequest(&crs[i]))
+		item := formatChangeRequest(&crs[i])
+		if !crs[i].Archived() {
+			if canArchive == nil {
+				canArchive = new(middleware.TokenMayWriteOrg(c, ws.Project.OrganizationID) &&
+					h.canAccessWorkspace(rbac.DescribingChange(c.Request.Context()), user.ID, ws, rbac.PermissionWorkspaceWrite))
+			}
+			item.Attributes.CanArchive = canArchive
+		}
+		data = append(data, item)
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, total))
 }
@@ -286,7 +313,7 @@ func (h *ChangeRequestHandlerV2) loadForCaller(c *gin.Context, write bool) (*mod
 		crError(c, http.StatusNotFound, "Not Found", "Change request not found")
 		return nil, false
 	}
-	if _, ok := h.authWorkspace(c, cr.WorkspaceID, write, "Change request not found"); !ok {
+	if ws, _ := h.authWorkspace(c, cr.WorkspaceID, write, "Change request not found"); ws == nil {
 		return nil, false
 	}
 	return cr, true

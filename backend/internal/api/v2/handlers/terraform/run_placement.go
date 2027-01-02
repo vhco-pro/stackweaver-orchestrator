@@ -50,17 +50,19 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 	}
 	waiting := run.RunnerID == nil && (run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted || run.Status == models.RunStatusApplying)
 	doc.Attributes = placement.WithQueue(h.runRepo.HostedQueueAt, doc.Attributes, run.AgentPoolID, run.CreatedAt, waiting)
-	// The lock does not hold a saved plan that nobody has confirmed.
+	// The lock does not hold a saved plan that nobody has confirmed, and neither does an ended apply.
 	unconfirmed := run.SavePlan && run.SavedPlanConfirmedAt == nil
-	if (waiting || run.Status == models.RunStatusPending) && run.Workspace.Locked && !unconfirmed {
+	var writes bool
+	if (waiting || run.Status == models.RunStatusPending) && !unconfirmed {
 		op, err := h.runRepo.LifecycleOperation(run)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read what the run does")
 			return
 		}
-		if op.WritesState() {
-			doc.Attributes.QueueReason = placement.QueueReasonWorkspaceLocked
-		}
+		writes = op.WritesState()
+	}
+	if writes && run.Workspace.Locked {
+		doc.Attributes.QueueReason = placement.QueueReasonWorkspaceLocked
 	}
 	if run.Status == models.RunStatusPending && doc.Attributes.QueueReason != placement.QueueReasonWorkspaceLocked {
 		positions, err := h.runRepo.WithContext(c.Request.Context()).QueuePositions([]string{run.ID})
@@ -72,6 +74,15 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 			doc.Attributes.QueueReason = placement.QueueReasonWorkspaceQueue
 			doc.Attributes.BlockedByRun = pos.Blocker
 		}
+	}
+	next := writes && doc.Attributes.QueueReason != placement.QueueReasonWorkspaceLocked && doc.Attributes.BlockedByRun == ""
+	if next || run.HoldsState && run.Status != models.RunStatusApplying {
+		hold, err := h.runRepo.EndedApplyHold(c.Request.Context(), run.WorkspaceID)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read what holds the workspace")
+			return
+		}
+		doc.Attributes = placement.WithApplyHold(doc.Attributes, hold)
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, doc)
 }

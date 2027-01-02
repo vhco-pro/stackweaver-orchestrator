@@ -315,6 +315,9 @@ func SetupV2Routes(
 	}
 	// The provider calls the API makes for a connection show in the connection's health.
 	vcsObserver := vcs.NewObserver(repository.NewVCSConnectionHealthRepository(db).RecordCall)
+	if cfg.metrics != nil {
+		vcsObserver.CountCalls(cfg.metrics.VCSRequest)
+	}
 	if githubAppManager != nil {
 		githubAppManager.SetObserver(vcsObserver)
 	}
@@ -358,7 +361,7 @@ func SetupV2Routes(
 
 	// Handlers
 	agentPoolRepo := repository.NewAgentPoolRepository(db)
-	orgHandler := handlers.NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, agentPoolRepo, authService, activityService, rbacService, db)
+	orgHandler := handlers.NewOrganizationHandlerV2(orgRepo, teamRepo, agentPoolRepo, authService, activityService, rbacService, db)
 	orgHandler.SetPlatformAdmin(platformAdmin)
 	usageHandler := handlers.NewUsageHandler(db, orgRepo, platformAdmin)
 	tagBindingRepo := repository.NewTagBindingRepository(db)

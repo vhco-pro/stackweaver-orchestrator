@@ -20,6 +20,7 @@
         "playbook-path": "deploy-app.yml",
         "snapshot-current": false,
         "source-mode": "cached",
+        "update-cache-timeout": 0,
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "",
         "vcs-branch": "main",

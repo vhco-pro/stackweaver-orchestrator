@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -26,12 +27,17 @@ type Attributes struct {
 	Node              string  `json:"node"`
 	// QueueReason says why waiting work on a hosted pool has not started: hosted_capacity_cap or
 	// no_hosted_capacity_in_group (#933, D9, AC56). On any pool it is workspace_locked for a run that
-	// waits for its workspace's unlock (#1450), or workspace_queue while an earlier run has the turn.
+	// waits for its workspace's unlock (#1450), workspace_queue while an earlier run has the turn, or
+	// workspace_apply_ending while an apply that ended may still be at work.
 	// QueueCap and QueueInFlight give the hosted pool's cap (0 for unlimited) and its work in flight, null off a hosted pool.
-	QueueReason   string `json:"queue-reason"`
-	BlockedByRun  string `json:"blocked-by-run,omitempty" doc:"Current run ID when queue-reason is workspace_queue."`
-	QueueCap      *int   `json:"queue-cap"`
-	QueueInFlight *int   `json:"queue-in-flight"`
+	QueueReason  string `json:"queue-reason" doc:"Why the work has not started, or empty. hosted_capacity_cap and no_hosted_capacity_in_group are about the hosted pool. A run waits with workspace_locked for the unlock of its workspace, and with workspace_queue for the run before it. workspace_apply_ending means that a run is over while its apply may still be at work and keeps the workspace busy: blocked-by-run names it, on that run itself and on the run that waits."`
+	BlockedByRun string `json:"blocked-by-run,omitempty" doc:"Current run ID when queue-reason is workspace_queue, and the ended run when it is workspace_apply_ending."`
+	// LauncherSilentSince, BlockedUntil and RecoveryRequired describe an ended apply that keeps the workspace (WithApplyHold).
+	LauncherSilentSince *string `json:"launcher-silent-since,omitempty" format:"date-time" doc:"Last sign of the launcher of the run in blocked-by-run, when that launcher was lost."`
+	BlockedUntil        *string `json:"blocked-until,omitempty" format:"date-time" doc:"When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required."`
+	RecoveryRequired    bool    `json:"recovery-required,omitempty" doc:"True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."`
+	QueueCap            *int    `json:"queue-cap"`
+	QueueInFlight       *int    `json:"queue-in-flight"`
 	// QueuePosition is the item's place in the hosted pool's queue, 1 for the next to start; null
 	// off a hosted pool or once the item is not waiting.
 	QueuePosition *int `json:"queue-position"`
@@ -44,6 +50,19 @@ const QueueReasonWorkspaceLocked = "workspace_locked"
 
 // QueueReasonWorkspaceQueue identifies a run held behind the current run of its workspace.
 const QueueReasonWorkspaceQueue = "workspace_queue"
+
+// QueueReasonApplyEnding identifies a run that is over while its apply may still be at work and keeps the
+// workspace: on that run itself, and on the run that waits for it.
+const QueueReasonApplyEnding = "workspace_apply_ending"
+
+// WithApplyHold adds the ended apply that keeps the workspace busy.
+func WithApplyHold(a Attributes, hold *repository.EndedApplyHold) Attributes {
+	if hold != nil {
+		a.QueueReason, a.BlockedByRun = QueueReasonApplyEnding, hold.RunID
+		a.LauncherSilentSince, a.BlockedUntil, a.RecoveryRequired = jsonapi.FormatTimePtr(hold.SilentSince), jsonapi.FormatTimePtr(hold.Until), hold.RecoveryRequired
+	}
+	return a
+}
 
 // QueueReader reads a pool's queue state with the deployment's default cap, as an item queued at
 // queuedAt sees it (repository.HostedQueueAt).

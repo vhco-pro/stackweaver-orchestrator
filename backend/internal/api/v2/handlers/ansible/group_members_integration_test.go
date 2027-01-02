@@ -73,7 +73,7 @@ func TestGroupAnswerNamesItsHosts(t *testing.T) {
 		})
 	}
 
-	groups, _, err := f.inventories.ListGroups(f.inventory, 100, 0)
+	groups, _, err := f.inventories.ListGroups(t.Context(), f.inventory, 100, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

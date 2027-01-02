@@ -489,6 +489,8 @@ func ansiblePlaybookDocument(w *writeRun, name, connectionID string) map[string]
 			"vcs-branch":     "main",
 			"playbook-path":  "playbooks/site.yml",
 			"source-mode":    "fresh",
+
+			"update-cache-timeout": 300,
 		}),
 		"project", "projects", w.id("projects")),
 		"vcs-connection", "vcs-connections", connectionID)
@@ -517,6 +519,8 @@ func init() {
 						"vcs-branch":    "release",
 						"playbook-path": "playbooks/deploy-app.yml",
 						"source-mode":   "cached",
+
+						"update-cache-timeout": 0,
 					}))
 			},
 		},
@@ -601,6 +605,41 @@ func ansiblePrompts(t *testing.T, w *writeRun) {
 			t.Fatalf("turning the launch prompts on: %v", err)
 		}
 	}
+}
+
+// ansibleGraphDocument is the seeded workflow as it was read with one new step behind another.
+func ansibleGraphDocument(t *testing.T, w *writeRun, gate map[string]any) map[string]any {
+	t.Helper()
+	ansiblePrompts(t, w)
+	data, _ := w.mustSend(t, w.jsonRequest(t, http.MethodGet, w.path("/api/v2/ansible/workflows/:id"), nil))["data"].(map[string]any)
+	attributes, _ := data["attributes"].(map[string]any)
+	relationships, _ := data["relationships"].(map[string]any)
+	list := func(name string) []any {
+		relationship, _ := relationships[name].(map[string]any)
+		data, _ := relationship["data"].([]any)
+		return data
+	}
+	if len(list("nodes")) == 0 {
+		t.Fatalf("the seeded workflow should have steps: %v", relationships)
+	}
+	return map[string]any{"data": map[string]any{
+		"type": "ansible-workflows", "id": w.id("workflows"),
+		"attributes": map[string]any{"graph-revision": attributes["graph-revision"]},
+		"relationships": map[string]any{
+			"nodes": map[string]any{"data": append(list("nodes"), map[string]any{
+				"type": "ansible-workflow-nodes", "lid": "gate",
+				"attributes": gate,
+			})},
+			"edges": map[string]any{"data": append(list("edges"), map[string]any{
+				"type":       "ansible-workflow-edges",
+				"attributes": map[string]any{"condition": "on_success"},
+				"relationships": map[string]any{
+					"source-node": map[string]any{"data": map[string]any{"type": "ansible-workflow-nodes", "id": ansibleSeededNode(t, w)}},
+					"target-node": map[string]any{"data": map[string]any{"type": "ansible-workflow-nodes", "lid": "gate"}},
+				},
+			})},
+		},
+	}}
 }
 
 // ansibleLaunched launches the seeded job template and returns the job, which stays pending:
@@ -1044,6 +1083,15 @@ func init() {
 				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/workflows/:id/launch"),
 					document("ansible-workflow-jobs", map[string]any{"extra-vars": map[string]any{"release": "1.4.2", "canary": true}}))
+			},
+		},
+		writeCase{
+			// The whole graph over the version that was read: the seeded steps, and a new one after the first.
+			route: "PUT /api/v2/ansible/workflows/:id/graph",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPut, w.path("/api/v2/ansible/workflows/:id/graph"), ansibleGraphDocument(t, w, map[string]any{
+					"node-type": "approval", "identifier": "gate", "approval-message": "Continue?", "approval-timeout": 3600,
+				}))
 			},
 		},
 		writeCase{

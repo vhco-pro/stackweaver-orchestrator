@@ -64,7 +64,6 @@ func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.Jo
 		}
 		if err := tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Updates(map[string]any{
 			"status": models.AnsibleJobStatusFailed, "finished_at": now, "error_message": req.ErrorMessage,
-			"hosts_failed": gorm.Expr("CASE WHEN hosts_failed = 0 AND hosts_unreachable = 0 THEN 1 ELSE hosts_failed END"),
 		}).Error; err != nil {
 			return models.JobTypeAnsibleJob, "", err
 		}
@@ -130,7 +129,7 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 			return "", false, err
 		}
 		if err := tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).
-			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil, "placement_identity": requeuedImagePull(req.ImagePull)}).Error; err != nil {
+			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil, "queued_at": time.Now(), "placement_identity": requeuedImagePull(req.ImagePull)}).Error; err != nil {
 			return "", false, err
 		}
 		return models.JobTypeAnsibleJob, true, repository.CloseUsageExecution(tx, []string{models.UsageKindAnsibleJob}, id, req.Attempt)

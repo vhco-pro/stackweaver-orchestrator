@@ -261,6 +261,7 @@ const (
 	stepWorkspaceVCSBranch      = "workspace_vcs_default_branch" //nolint:gosec // G101: a step name, not a credential
 	stepOrphanedWorkItems       = "work_items_without_parent"
 	stepNameIdentityLeaseSeed   = "identity_sweep_lease_seed"
+	stepDefaultProject          = "default_project"
 )
 
 // sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
@@ -276,6 +277,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 		}},
 		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
 		{name: stepNameAutoMigrate, kind: mandatory, run: m.migrateModels},
+		{name: stepDefaultProject, kind: recorded, run: backfillDefaultProjects},
 		// The identity sweep's lease row, which an existing installation already has (#1128, D3).
 		{name: stepNameIdentityLeaseSeed, kind: mandatory, run: models.EnsureIdentitySweepLease},
 		{name: stepLaunchPrompts, kind: recorded, run: enableExistingLaunchPrompts},

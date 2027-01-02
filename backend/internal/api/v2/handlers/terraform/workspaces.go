@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -947,15 +948,25 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 			return jsonapi.Document{}, nil, nil
 		}
 		if !readable {
-			data := h.workspaceResponse(c, workspace)
+			data := h.workspaceResponse(c, workspace, workspace.CreatedAt)
 			data.Attributes.TagNames = []string{}
 			if !h.addReadableCurrentRun(c, user.ID, workspace, data.Relationships) {
 				return jsonapi.Document{}, nil, nil
 			}
 			return jsonapi.Document{Data: data}, nil, nil
 		}
-		doc, _, err := h.readWorkspaceResource(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c), retryProjection)
-		return doc, nil, err
+		doc, ok, err := h.readWorkspaceResource(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c), retryProjection)
+		if !ok || err != nil {
+			return doc, nil, err
+		}
+		hold, err := h.runRepo.EndedApplyHold(ctx, workspace.ID)
+		if err != nil {
+			return jsonapi.Document{}, nil, err
+		}
+		if data, isWorkspace := doc.Data.(*WorkspaceResource); isWorkspace && hold != nil {
+			data.Attributes.EndingApply = &WorkspaceEndingApply{RunID: hold.RunID, LauncherSilentSince: jsonapi.FormatTimePtr(hold.SilentSince), BlockedUntil: jsonapi.FormatTimePtr(hold.Until), RecoveryRequired: hold.RecoveryRequired}
+		}
+		return doc, nil, nil
 	}
 	allowed, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil {
@@ -967,7 +978,7 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		return jsonapi.Document{}, nil, nil
 	}
 	var rows []models.StateVersionOutput
-	version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
+	version, err := currentWorkspaceStateVersion(h.db.WithContext(c.Request.Context()), workspace.ID)
 	if err == nil && version != nil {
 		if err := ensureProcessed(c, h.stateRecoveryService, version, h.db); err != nil {
 			return jsonapi.Document{}, version, err
@@ -981,11 +992,11 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 			return jsonapi.Document{}, nil, nil
 		}
 	}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err != nil {
 		if retryableWorkspaceRead(err) {
 			return jsonapi.Document{}, nil, err
 		}
-		apierror.Internal(c, "Failed to read the workspace outputs", err)
+		apierror.Internal(c, "Reading current state version", err)
 		return jsonapi.Document{}, nil, nil
 	}
 
@@ -999,10 +1010,10 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 	}
 	doc := jsonapi.Document{Data: identity}
 	if readable {
-		if ok, err := h.processWorkspaceState(c, workspace, true, retryProjection); !ok {
+		if ok, err := h.processWorkspaceState(c, workspace, version, true, retryProjection); !ok {
 			return jsonapi.Document{}, nil, err
 		}
-		doc = h.workspaceResponseWithTags(c, workspace)
+		doc = h.workspaceResponseWithTags(c, workspace, workspaceLatestChangeAt(workspace, version))
 	}
 	included, _ := doc.Included.([]any)
 	linkage := make([]jsonapi.ResourceID, 0, len(rows))
@@ -1059,8 +1070,8 @@ func (h *WorkspaceHandlerV2) addCurrentRun(c *gin.Context, relationships *Worksp
 // workspaceResponseWithTags builds the workspace read response, adding the effective-tag-bindings
 // relationship + included resources when ?include=effective-tag-bindings was requested (how the tfe
 // provider resource + data.tfe_workspace read a workspace's effective tags).
-func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace *models.Workspace) jsonapi.Document {
-	return h.workspaceResponseDocument(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c))
+func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace *models.Workspace, latestChangeAt time.Time) jsonapi.Document {
+	return h.workspaceResponseDocument(c, workspace, wsEffectiveTagBindingsRequested(c), assessmentIncludeRequested(c), latestChangeAt)
 }
 
 func (h *WorkspaceHandlerV2) workspaceReadAllowed(c *gin.Context, userID uuid.UUID, workspace *models.Workspace) (bool, error) {
@@ -1070,10 +1081,18 @@ func (h *WorkspaceHandlerV2) workspaceReadAllowed(c *gin.Context, userID uuid.UU
 // readWorkspaceResource reports false when it has no document: the error is returned for the caller to
 // retry or answer, and is nil when the refusal is already written.
 func (h *WorkspaceHandlerV2) readWorkspaceResource(c *gin.Context, workspace *models.Workspace, includeTags, includeAssessment, retryProjection bool) (jsonapi.Document, bool, error) {
-	if ok, err := h.processWorkspaceState(c, workspace, false, retryProjection); !ok {
+	version, err := currentWorkspaceStateVersion(h.db.WithContext(c.Request.Context()), workspace.ID)
+	if err != nil {
+		if retryableWorkspaceRead(err) {
+			return jsonapi.Document{}, false, err
+		}
+		apierror.Internal(c, "Reading current state version", err)
+		return jsonapi.Document{}, false, nil
+	}
+	if ok, err := h.processWorkspaceState(c, workspace, version, false, retryProjection); !ok {
 		return jsonapi.Document{}, false, err
 	}
-	return h.workspaceResponseDocument(c, workspace, includeTags, includeAssessment), true, nil
+	return h.workspaceResponseDocument(c, workspace, includeTags, includeAssessment, workspaceLatestChangeAt(workspace, version)), true, nil
 }
 
 // includedWorkspace omits a workspace the run reader may not read. The run keeps its linkage.
@@ -1107,8 +1126,8 @@ func (h *WorkspaceHandlerV2) includedWorkspace(c *gin.Context, workspaceID strin
 	return doc.Data, ok
 }
 
-func (h *WorkspaceHandlerV2) workspaceResponseDocument(c *gin.Context, workspace *models.Workspace, includeTags, includeAssessment bool) jsonapi.Document {
-	data := h.workspaceResponse(c, workspace)
+func (h *WorkspaceHandlerV2) workspaceResponseDocument(c *gin.Context, workspace *models.Workspace, includeTags, includeAssessment bool, latestChangeAt time.Time) jsonapi.Document {
+	data := h.workspaceResponse(c, workspace, latestChangeAt)
 	resp := jsonapi.Document{Data: data}
 	h.addCurrentRun(c, data.Relationships, workspace.ID)
 	var included []any
@@ -1306,6 +1325,14 @@ func autoQueueOnLink(storedRepository, repository string, requested *bool) *bool
 	return requested
 }
 
+func workingDirectoryTooLong(c *gin.Context, directory string) bool {
+	if utf8.RuneCountInString(directory) <= 500 {
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", "working-directory", "working-directory must be at most 500 characters")
+	return true
+}
+
 // tagsRegexRefused answers 422 when repo names a tags-regex. Such a workspace runs on matching tags
 // and not on branch pushes. No run starts from a tag yet, so storing the setting would leave the
 // workspace planning every branch push it was configured to ignore.
@@ -1394,7 +1421,7 @@ func parseWorkspaceSearch(c *gin.Context) (repository.WorkspaceSearchFilter, boo
 		}
 	}
 	for i := 0; ; i++ {
-		key := strings.TrimSpace(c.Query(fmt.Sprintf("filter[tagged][%d][key]", i)))
+		key := c.Query(fmt.Sprintf("filter[tagged][%d][key]", i))
 		if key == "" {
 			break
 		}
@@ -1699,7 +1726,7 @@ func formatWorkspaceWithConnection(workspace *models.Workspace, storedConn *mode
 		SourceURL:                  workspace.SourceURL,
 		Source:                     "tfe-api",
 		StructuredRunOutputEnabled: workspace.StructuredRunOutputEnabled,
-		LatestChangeAt:             jsonapi.FormatTime(workspace.UpdatedAt),
+		LatestChangeAt:             jsonapi.FormatTime(workspace.CreatedAt),
 		Operations:                 true, // workspace is operational
 		// Every flag but can-force-delete depends on the caller and is set by
 		// workspacePermissionResolver.apply (h.workspaceResponse); they start false so a response
@@ -2060,6 +2087,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	vcsRepository := req.Data.Attributes.VCSRepository
 	vcsBranch := req.Data.Attributes.VCSBranch
 	workingDirectory := req.Data.Attributes.WorkingDirectory
+	if workingDirectoryTooLong(c, workingDirectory) {
+		return
+	}
 	terraformVersion := req.Data.Attributes.TerraformVersion
 	autoQueueRuns := req.Data.Attributes.AutoQueueRuns
 	autoApply := req.Data.Attributes.AutoApply
@@ -2102,28 +2132,11 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		}
 		finalProjectID = *projectID
 	} else {
-		// Try to find default project first, then fall back to first project
-		projects, _, err := h.projectRepo.ListByOrganization(org.ID, 100, 0) // Get all projects to find "default"
-		if err != nil || len(projects) == 0 {
+		if org.DefaultProjectID == nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization must have at least one project to create workspaces")
 			return
 		}
-
-		// Look for project named "default" first
-		var defaultProject *models.Project
-		for _, p := range projects {
-			if p.Name == "default" {
-				defaultProject = &p
-				break
-			}
-		}
-
-		if defaultProject != nil {
-			finalProjectID = defaultProject.ID
-		} else {
-			// Fall back to first project if no "default" project exists
-			finalProjectID = projects[0].ID
-		}
+		finalProjectID = *org.DefaultProjectID
 	}
 
 	if vcsConnectionID == nil && req.Data.Attributes.VCSRepo != nil && req.Data.Attributes.VCSRepo.Identifier != "" {
@@ -2351,7 +2364,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, h.workspaceResponse(c, createdWorkspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusCreated, createdWorkspace, false)
 }
 
 // Update updates a workspace by organization name and workspace name (TFE-compatible)
@@ -2426,7 +2439,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		}
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
 }
 
 func (h *WorkspaceHandlerV2) applyNamedWorkspaceUpdate(c *gin.Context, workspace *models.Workspace, req *UpdateWorkspaceRequestV2, org *models.Organization, before *workspaceTarget) *workspaceUpdate {
@@ -2476,6 +2489,9 @@ func (h *WorkspaceHandlerV2) applyNamedWorkspaceUpdate(c *gin.Context, workspace
 
 	// Update working directory: omitted keeps it, "" clears it.
 	if attrs.WorkingDirectory != nil && workspace.WorkingDirectory != *attrs.WorkingDirectory {
+		if workingDirectoryTooLong(c, *attrs.WorkingDirectory) {
+			return nil
+		}
 		changes["working_directory"] = *attrs.WorkingDirectory
 		workspace.WorkingDirectory = *attrs.WorkingDirectory
 	}
@@ -2973,7 +2989,7 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 	// Reload to get updated workspace
 	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
 }
 
 // lockHolder is the caller as the holder of a workspace's lock.
@@ -3053,7 +3069,7 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 	// Reload to get updated workspace
 	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
 }
 
 // ForceUnlock removes a workspace's lock whoever holds it.
@@ -3111,7 +3127,7 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 	// Reload to get updated workspace
 	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
 }
 
 // GetByID gets a workspace by ID (internal API)
@@ -3193,7 +3209,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
 	}
 
-	jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, workspace))
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, true)
 }
 
 func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace *models.Workspace, req *UpdateWorkspaceRequestV2) *workspaceUpdate {
@@ -3269,6 +3285,9 @@ func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace 
 	// Update working directory: omitted keeps it, "" clears it.
 	if attrs.WorkingDirectory != nil {
 		if workspace.WorkingDirectory != *attrs.WorkingDirectory {
+			if workingDirectoryTooLong(c, *attrs.WorkingDirectory) {
+				return nil
+			}
 			changes["working_directory"] = *attrs.WorkingDirectory
 		}
 		workspace.WorkingDirectory = *attrs.WorkingDirectory
@@ -3402,22 +3421,40 @@ func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace 
 	return &workspaceUpdate{writeAssignment: writeAssignment, decidesVCS: decidesVCS, vcs: vcsUpdate, checkPool: checkPool, changes: changes}
 }
 
-func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, processed, retryProjection bool) (bool, error) {
-	if h.stateRecoveryService == nil {
+func currentWorkspaceStateVersion(db *gorm.DB, workspaceID string) (*models.StateVersion, error) {
+	version, err := repository.NewStateVersionRepository(db).GetLatest(workspaceID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil //nolint:nilnil // A workspace can exist before its first state version.
+	}
+	return version, err
+}
+
+func workspaceLatestChangeAt(workspace *models.Workspace, version *models.StateVersion) time.Time {
+	if version != nil {
+		return version.CreatedAt
+	}
+	return workspace.CreatedAt
+}
+
+func (h *WorkspaceHandlerV2) writeWorkspaceMutationResponse(c *gin.Context, status int, workspace *models.Workspace, withTags bool) {
+	version, err := currentWorkspaceStateVersion(h.db.WithContext(c.Request.Context()), workspace.ID)
+	if err != nil {
+		apierror.Internal(c, "Reading current state version", err)
+		return
+	}
+	latestChangeAt := workspaceLatestChangeAt(workspace, version)
+	if withTags {
+		jsonapi.WriteDoc(c, status, h.workspaceResponseWithTags(c, workspace, latestChangeAt))
+		return
+	}
+	jsonapi.WriteDocument(c, status, h.workspaceResponse(c, workspace, latestChangeAt))
+}
+
+func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, version *models.StateVersion, processed, retryProjection bool) (bool, error) {
+	if h.stateRecoveryService == nil || (!processed && version == nil) {
 		return true, nil
 	}
 	if !processed {
-		version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return true, nil
-		}
-		if err != nil {
-			if retryableWorkspaceRead(err) {
-				return false, err
-			}
-			apierror.Internal(c, "Reading current state version", err)
-			return false, nil
-		}
 		if err := ensureProcessed(c, h.stateRecoveryService, version, h.db); err != nil {
 			if retryProjection && retryableWorkspaceRead(err) {
 				return false, err

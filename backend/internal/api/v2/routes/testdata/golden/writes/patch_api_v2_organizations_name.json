@@ -265,6 +265,12 @@
             "id": "\u003cuuid\u003e",
             "type": "agent-pools"
           }
+        },
+        "default-project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
         }
       },
       "type": "organizations"

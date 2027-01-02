@@ -36,6 +36,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -626,6 +627,7 @@ func TestPush_LaunchesATemplateOncePerPush(t *testing.T) {
 		if err := f.db.Model(on).Update("job_slice_count", 2).Error; err != nil {
 			t.Fatal(err)
 		}
+		dbtest.InventoryHosts(t, f.db, on.InventoryID, 2)
 		head, headErr := second, error(nil)
 		f.handler.playbookHead = func(context.Context, *models.AnsiblePlaybook) (string, error) { return head, headErr }
 		deliver := func(what, commit string, want ...string) {

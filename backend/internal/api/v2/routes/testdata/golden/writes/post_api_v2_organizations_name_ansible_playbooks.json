@@ -10,6 +10,7 @@
           "name": "golden-write-playbook",
           "playbook-path": "playbooks/site.yml",
           "source-mode": "fresh",
+          "update-cache-timeout": 300,
           "vcs-branch": "main",
           "vcs-repository": "stackweaver-demo/ansible-playbooks"
         },
@@ -53,6 +54,11 @@
                 },
                 "source-mode": {
                   "type": "string"
+                },
+                "update-cache-timeout": {
+                  "type": "integer",
+                  "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null means 0.",
+                  "nullable": true
                 },
                 "vcs-branch": {
                   "type": "string"
@@ -140,6 +146,7 @@
         "playbook-path": "playbooks/site.yml",
         "snapshot-current": false,
         "source-mode": "fresh",
+        "update-cache-timeout": 300,
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "stackweaver-demo",
         "vcs-branch": "main",
