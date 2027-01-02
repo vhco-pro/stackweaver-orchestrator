@@ -112,6 +112,7 @@
     "bound_type": "runnercontract.RegisterRequest"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "active_claims": [],
     "capabilities": [

@@ -45,6 +45,7 @@
     "bound_type": "handlers.AnsibleConfigRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

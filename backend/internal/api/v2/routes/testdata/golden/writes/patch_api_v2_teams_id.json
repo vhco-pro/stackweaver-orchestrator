@@ -73,6 +73,7 @@
     "bound_type": "handlers.updateTeamByIDRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

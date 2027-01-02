@@ -121,6 +121,7 @@
     "bound_type": "ansible.CreatePlaybookRequest"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

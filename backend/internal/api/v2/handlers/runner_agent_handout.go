@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -132,6 +133,14 @@ func sensitiveValues(entries []repository.JobSecretEntry) []string {
 	}
 	slices.Sort(values)
 	return slices.Compact(values)
+}
+
+// planSecretEntries are the secret inputs a run's plan was given. Its apply works with those values, also
+// when the workspace has replaced or deleted them since, so the apply's output hides them too. There are
+// none when the plan's record is missing or erased.
+func (h *RunnerAgentHandler) planSecretEntries(ctx context.Context, orgID uuid.UUID, runID string) ([]repository.JobSecretEntry, error) {
+	entries, _, err := repository.ReadRunSecretRecord(ctx, h.db, h.cryptoService, orgID, runID, "plan")
+	return entries, err
 }
 
 // jobKeyStillAuthorizes locks the presented job token's key row FOR SHARE and checks that it still

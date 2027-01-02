@@ -52,6 +52,7 @@
     "bound_type": "handlers.RestoreDeletedResourceRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

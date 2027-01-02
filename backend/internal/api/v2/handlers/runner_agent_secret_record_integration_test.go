@@ -225,6 +225,10 @@ func TestArtifactSecretRecordTracksAnswers(t *testing.T) {
 	if !slices.Contains(answer.SensitiveValues, "apply-only-input") {
 		t.Fatal("the apply's answer does not name its secret input as sensitive")
 	}
+	// The apply works with the values its plan was made with, which the workspace has replaced since.
+	if !slices.Contains(answer.SensitiveValues, "retried-plan-input") || slices.Contains(answer.SensitiveValues, "unmarked-secret") {
+		t.Fatal("the apply's answer does not name exactly its plan's secret inputs as sensitive")
+	}
 	expect(entries, answer.EnvironmentVars["AWS_WEB_IDENTITY_TOKEN"], repository.JobSecret)
 	if slices.ContainsFunc(entries, func(entry repository.JobSecretEntry) bool { return entry.Value == "retried-plan-input" }) {
 		t.Fatal("the apply record includes a value handed out only to the plan")

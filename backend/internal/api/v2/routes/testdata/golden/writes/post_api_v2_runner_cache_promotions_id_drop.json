@@ -22,6 +22,7 @@
     "bound_type": "handlers.DropCachePromotionRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "dropped"
   }

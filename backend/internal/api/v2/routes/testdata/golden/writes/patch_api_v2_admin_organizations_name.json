@@ -69,6 +69,7 @@
     "bound_type": "handlers.AdminOrganizationUpdateRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

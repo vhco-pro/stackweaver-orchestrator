@@ -58,6 +58,7 @@
     "bound_type": "handlers.CreateAPIKeyRequest"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

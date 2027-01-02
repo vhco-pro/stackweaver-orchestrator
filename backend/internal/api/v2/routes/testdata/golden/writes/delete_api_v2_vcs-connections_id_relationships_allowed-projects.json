@@ -36,5 +36,6 @@
     "schema_source": "type",
     "bound_type": "handlers.VCSAllowedProjectsRequest"
   },
-  "status": 204
+  "status": 204,
+  "credential": "api-token"
 }

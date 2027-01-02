@@ -32,6 +32,7 @@
     "bound_type": "runnercontract.JobTokenRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "attempt": 1,
     "contract_version": 1,

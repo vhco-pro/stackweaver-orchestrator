@@ -139,6 +139,7 @@
     "bound_type": "ansible.UpdateInventorySourceRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

@@ -365,6 +365,7 @@
     "bound_type": "runnercontract.JobCompleteRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "status": "completed"
   }

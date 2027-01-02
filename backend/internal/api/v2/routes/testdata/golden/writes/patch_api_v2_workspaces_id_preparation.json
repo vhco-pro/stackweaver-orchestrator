@@ -57,6 +57,7 @@
     "bound_type": "terraform.updateWorkspacePreparationRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

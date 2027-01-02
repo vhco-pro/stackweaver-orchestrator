@@ -258,6 +258,7 @@
     "bound_type": "ansible.UpdateJobTemplateRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

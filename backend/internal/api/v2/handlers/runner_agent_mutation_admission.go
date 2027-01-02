@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -170,7 +171,12 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	// The saved plan holds the run's other variables. The supervisor gets none of them as an input, but hides the
 	// sensitive ones in what it reports, so they are part of what this apply was given.
 	entries := append(runInputSecretEntries(values, environment.inputs), environment.identity...)
-	receipt.SensitiveValues = sensitiveValues(entries)
+	planned, err := h.planSecretEntries(ctx, orgID, run.ID)
+	if err != nil {
+		h.writeMutationPreparationError(c, run, err)
+		return
+	}
+	receipt.SensitiveValues = sensitiveValues(slices.Concat(entries, planned))
 	repo := repository.NewRunRepository(h.db)
 	granted, err := repo.AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,

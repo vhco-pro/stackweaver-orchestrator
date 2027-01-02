@@ -127,6 +127,7 @@
     "bound_type": "handlers.CreateAgentPoolRequestV2"
   },
   "status": 201,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

@@ -82,6 +82,7 @@
     "bound_type": "ansible.UpdateScheduleRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

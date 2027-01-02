@@ -33,5 +33,6 @@
     "schema_source": "type",
     "bound_type": "struct { Data []jsonapi.ResourceID \"json:\\\"data\\\"\" }"
   },
-  "status": 204
+  "status": 204,
+  "credential": "api-token"
 }

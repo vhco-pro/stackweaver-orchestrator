@@ -17,6 +17,7 @@
     "schema_source": "example"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "authenticatorSetupRequired": true,
     "details": {

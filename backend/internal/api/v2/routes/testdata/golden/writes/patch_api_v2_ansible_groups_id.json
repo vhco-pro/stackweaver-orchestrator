@@ -76,6 +76,7 @@
     "bound_type": "ansible.UpdateGroupRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

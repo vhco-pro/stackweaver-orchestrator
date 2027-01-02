@@ -4,5 +4,6 @@
   "request": {
     "takes_none": true
   },
-  "status": 204
+  "status": 204,
+  "credential": "api-token"
 }

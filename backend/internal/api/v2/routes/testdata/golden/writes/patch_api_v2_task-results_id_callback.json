@@ -130,6 +130,7 @@
     "bound_type": "terraform.taskCallbackDocument"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

@@ -147,7 +147,14 @@ func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOve
 	if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "env", Key: "TF_VAR_TFC_PROJECT_NAME", Value: "configured"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	removed := models.Variable{WorkspaceID: run.WorkspaceID, Category: "terraform", Key: "removed_password", Value: "removed-after-plan", Sensitive: true}
+	if err := f.db.Create(&removed).Error; err != nil {
+		t.Fatal(err)
+	}
 	planning := collectPlanInputs(t, router, "plan-job", run.ID)
+	if err := f.db.Delete(&removed).Error; err != nil {
+		t.Fatal(err)
+	}
 	input := planning.StateInput
 	plan := "PK\x03\x04 verified mutation plan"
 	invocation, engine := strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -540,7 +547,7 @@ func testMutationPreparationWithRecord(t *testing.T, names []string, hcl, runOve
 		t.Fatalf("admission answered before committing the hold: %v", err)
 	}
 	if !slices.Contains(receipt.SensitiveValues, "mutation-only") || !slices.Contains(receipt.SensitiveValues, "planned-password") ||
-		slices.Contains(receipt.SensitiveValues, "configured") || slices.Contains(receipt.SensitiveValues, "planned-user") {
+		!slices.Contains(receipt.SensitiveValues, "removed-after-plan") || slices.Contains(receipt.SensitiveValues, "configured") || slices.Contains(receipt.SensitiveValues, "planned-user") {
 		t.Fatal("the receipt does not name exactly its secret inputs as sensitive")
 	}
 	if receipt.EnvironmentVars["SYNTHETIC_PROVIDER_AUTH"] != "mutation-only" {

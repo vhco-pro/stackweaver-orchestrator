@@ -43,6 +43,7 @@
     "bound_type": "handlers.VerifyTOTPRequest"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {

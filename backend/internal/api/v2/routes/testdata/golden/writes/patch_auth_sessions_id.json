@@ -31,6 +31,7 @@
     "schema_source": "example"
   },
   "status": 200,
+  "credential": "other",
   "response": {
     "details": {
       "changeDate": "\u003ctimestamp\u003e",

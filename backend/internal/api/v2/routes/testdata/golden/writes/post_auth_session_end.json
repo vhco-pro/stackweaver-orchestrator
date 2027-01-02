@@ -4,5 +4,6 @@
   "request": {
     "takes_none": true
   },
-  "status": 303
+  "status": 303,
+  "credential": "other"
 }

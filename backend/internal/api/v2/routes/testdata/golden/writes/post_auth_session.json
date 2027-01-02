@@ -48,6 +48,7 @@
     "bound_type": "handlers.createSessionRequest"
   },
   "status": 201,
+  "credential": "other",
   "response": {
     "data": {
       "attributes": {
