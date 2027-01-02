@@ -181,7 +181,6 @@ func TestOrganizationUsage_Readers(t *testing.T) {
 		status            int
 		detail            string
 	}{
-		{name: "nonmember session", path: path, session: f.sessions["outsider"], status: http.StatusForbidden, detail: "You must be a member of this organization"},
 		{name: "another organization's token", path: "/api/v2/organizations/" + f.orgB.Name + "/usage", token: f.tokens["organization"], status: http.StatusNotFound, detail: "resource not found"},
 		{name: "team token", path: path, token: f.tokens["team"], status: http.StatusForbidden},
 		{name: "project key", path: path, token: projectToken, status: http.StatusForbidden},
@@ -194,6 +193,16 @@ func TestOrganizationUsage_Readers(t *testing.T) {
 			usageHTTPStatus(t, usageGET(f, tc.path, tc.token, tc.session), tc.status, tc.detail)
 		})
 	}
+	t.Run("an organization the reader does not belong to answers as one that does not exist", func(t *testing.T) {
+		for _, query := range []string{"", "?month=" + month, "?month=december"} {
+			theirs := usageGET(f, path+query, "", f.sessions["outsider"])
+			missing := usageGET(f, "/api/v2/organizations/missing-"+f.orgA.Name+"/usage"+query, "", f.sessions["outsider"])
+			usageHTTPStatus(t, theirs, http.StatusNotFound, "")
+			if theirs.Code != missing.Code || theirs.Body.String() != missing.Body.String() {
+				t.Errorf("answers with %q differ: %d %s and %d %s", query, theirs.Code, theirs.Body, missing.Code, missing.Body)
+			}
+		}
+	})
 	for _, bad := range []string{"2026-13", "december", "2026-1", ""} {
 		t.Run("invalid month "+bad, func(t *testing.T) {
 			usageHTTPStatus(t, usageGET(f, path+"?month="+bad, "", f.sessions["member"]), http.StatusUnprocessableEntity, "YYYY-MM")

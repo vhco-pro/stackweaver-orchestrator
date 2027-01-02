@@ -37,6 +37,7 @@
             "id": "\u003cuuid\u003e",
             "kind": "job",
             "scheduled-for": null,
+            "started-at": null,
             "status": "pending"
           },
           {
@@ -46,6 +47,7 @@
             "kind": "skipped",
             "reason": "previous_occurrence_queued",
             "scheduled-for": "\u003ctimestamp\u003e",
+            "started-at": null,
             "status": "skipped"
           }
         ],
@@ -107,6 +109,9 @@
                       "type": "string"
                     },
                     "scheduled-for": {
+                      "type": "string"
+                    },
+                    "started-at": {
                       "type": "string"
                     }
                   }
@@ -237,6 +242,7 @@
                 "id": "\u003cuuid\u003e",
                 "kind": "workflow",
                 "scheduled-for": null,
+                "started-at": "\u003ctimestamp\u003e",
                 "status": "running"
               }
             ],

@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -1016,6 +1017,9 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		if !validateGitSource(c, conn, repo, branch) {
 			return nil, errUpdateAnswered
 		}
+		if playbookRunsOtherwise(playbook, columns) && !bound.playbookInventoriesAccepted(c, tx, user.ID, playbook.ID) {
+			return nil, errUpdateAnswered
+		}
 		return columns, nil
 	})
 	switch {
@@ -1039,6 +1043,54 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 	h.maybeRegisterADOWebhook(h.storedVCSConnection(c.Request.Context(), playbook), playbook.VCSRepository)
 
 	jsonapi.WriteDocument(c, http.StatusOK, h.playbookResponse(c.Request.Context(), playbook))
+}
+
+// playbookRunsOtherwise reports whether writing columns changes where the playbook's jobs get what
+// they run: its repository, connection, branch, path or source mode.
+func playbookRunsOtherwise(playbook *models.AnsiblePlaybook, columns map[string]any) bool {
+	changes := func(column string, stored any) bool {
+		value, sent := columns[column]
+		return sent && value != stored
+	}
+	connection, sent := columns["vcs_connection_id"]
+	id, named := connection.(uuid.UUID)
+	if sent && (named != (playbook.VCSConnectionID != nil) || named && id != *playbook.VCSConnectionID) {
+		return true
+	}
+	// Cleared, it is a nil without a type, which is no repository either.
+	sentID, bound := columns["vcs_repository_id"]
+	repositoryID, _ := sentID.(*string)
+	return changes("vcs_repository", playbook.VCSRepository) || changes("vcs_branch", playbook.VCSBranch) ||
+		changes("playbook_path", playbook.PlaybookPath) || changes("source_mode", normalizeSourceMode(playbook.SourceMode)) ||
+		bound && !reflect.DeepEqual(repositoryID, playbook.VCSRepositoryID)
+}
+
+// playbookInventoriesAccepted decides who may change what the playbook runs: its job templates run it on
+// their inventories, so it takes job execute in the project of each that is of another project, as
+// naming the inventory did. What is in the repository is no part of it, nor is a push.
+//
+// It reads through tx, which holds the playbook's row, so a template made on it meanwhile is seen or
+// waits. So does a template given another inventory, and a constructed inventory given another input
+// (PlaybookInventoryProjects). It writes the JSON:API error response and returns false when the caller may not.
+func (h *PlaybookHandler) playbookInventoriesAccepted(c *gin.Context, tx *gorm.DB, userID, playbookID uuid.UUID) bool {
+	ctx := c.Request.Context()
+	projects, err := repository.NewAnsibleJobTemplateRepository(tx).PlaybookInventoryProjects(ctx, playbookID)
+	for i := 0; err == nil && i < len(projects); i++ {
+		var allowed bool
+		allowed, err = h.rbacService.CheckAnsibleResourcePermission(ctx, userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, &projects[i])
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			allowed, err = false, nil // the project is being deleted
+		}
+		if err == nil && !allowed {
+			jsonapi.WriteError(c, http.StatusForbidden, jsonapi.TitleForbidden, playbookInventoriesForbidden)
+			return false
+		}
+	}
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return false
+	}
+	return true
 }
 
 // DeletePlaybook deletes a playbook
@@ -1515,6 +1567,12 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// First, so that no answer about the others tells an inventory the caller may not read from one that
+	// does not exist.
+	if !namedInventoryAccepted(c, h.jobRepo.DB(), h.rbacService, user.ID, org.ID, projectID, inventoryID, "") {
+		return
+	}
+
 	if !h.templateReferentsAccepted(c, user.ID, projectID, &playbookID, &inventoryID, credentialIDs, "Failed to create job template") {
 		return
 	}
@@ -1706,38 +1764,71 @@ func waitingJobsHoldCredentials(tx *gorm.DB, templateID uuid.UUID) (bool, error)
 	return waiting, nil
 }
 
-// mayReadNamed reports whether the caller may read the inventory and the playbook an edit of a
-// template of the project names; one it names not at all is readable, and an inventory that does not
-// exist is not, which the edit answers as it answers one outside the organization. A playbook is
-// one of the template's own project or is refused as a referent, so playbook read is asked there.
-// When it cannot tell, it writes a 500 and ok is false.
-func (h *PlaybookHandler) mayReadNamed(c *gin.Context, userID, projectID uuid.UUID, inventoryID, playbookID *uuid.UUID) (inventory, playbook, ok bool) {
-	inventory, playbook = true, true
-	var err error
-	if inventoryID != nil {
-		// Only what the permission is decided from, not the inventory's hosts and groups.
-		var named models.AnsibleInventory
-		lookupErr := h.jobRepo.DB().WithContext(c.Request.Context()).
-			Select("id", "organization_id", "project_id").First(&named, "id = ?", *inventoryID).Error
-		switch {
-		case errors.Is(lookupErr, gorm.ErrRecordNotFound):
-			inventory = false
-		case lookupErr != nil:
-			err = lookupErr
-		default:
-			inventory, err = inventoryPermission(c, h.rbacService, userID, &named, false)
-		}
+// mayReadPlaybook reports whether the caller may read the playbook an edit of a template of the
+// project names; one it names not at all is readable. A playbook is one of the template's own project
+// or is refused as a referent, so playbook read is asked there. When it cannot tell, it writes a 500
+// and ok is false.
+func (h *PlaybookHandler) mayReadPlaybook(c *gin.Context, userID, projectID uuid.UUID, playbookID *uuid.UUID) (allowed, ok bool) {
+	if playbookID == nil {
+		return true, true
 	}
-	if err == nil && playbookID != nil {
-		playbook, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(), userID, rbac.ResourceTypeAnsiblePlaybook, playbookID.String(), rbac.PermissionAnsiblePlaybookRead, &projectID,
-		)
-	}
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
+		c.Request.Context(), userID, rbac.ResourceTypeAnsiblePlaybook, playbookID.String(), rbac.PermissionAnsiblePlaybookRead, &projectID,
+	)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false, false, false
+		return false, false
 	}
-	return inventory, playbook, true
+	return allowed, true
+}
+
+// runsOtherwise reports whether a job of the template runs something else after an edit than before it, or
+// runs it in another way. Such an edit takes what naming the template's inventory takes
+// (namedInventoryAccepted). The name, the description, when and how often it runs, and how the work is
+// divided are no part of it. The inventory and the credential set are compared by the caller.
+func runsOtherwise(before, after *models.AnsibleJobTemplate) (bool, error) {
+	type run struct {
+		playbook                                                            uuid.UUID
+		limit, tags, skipTags                                               string
+		jobType                                                             models.AnsibleJobType
+		verbosity                                                           int
+		become, diff                                                        bool
+		askJobType, askDiff, askVars, askLimit, askTags, askSkip, askSource bool
+	}
+	of := func(t *models.AnsibleJobTemplate) run {
+		return run{
+			t.PlaybookID, t.Limit, t.Tags, t.SkipTags, t.JobType, t.Verbosity, t.BecomeEnabled, t.DiffMode,
+			t.AskJobTypeOnLaunch, t.AskDiffModeOnLaunch, t.AskVariablesOnLaunch, t.AskLimitOnLaunch, t.AskTagsOnLaunch, t.AskSkipTagsOnLaunch, t.AskSourceModeOnLaunch,
+		}
+	}
+	if of(before) != of(after) || !sameUUID(before.RunImageID, after.RunImageID) || !sameUUID(before.AgentPoolID, after.AgentPoolID) ||
+		!sameUUID(before.IdentityBindingID, after.IdentityBindingID) {
+		return true, nil
+	}
+	// As the job gets them: Ansible tells 1 from 1.0, which are one value to the database.
+	was, err := json.Marshal(before.ExtraVars)
+	if err != nil {
+		return false, fmt.Errorf("comparing job template extra variables: %w", err)
+	}
+	is, err := json.Marshal(after.ExtraVars)
+	if err != nil {
+		return false, fmt.Errorf("comparing job template extra variables: %w", err)
+	}
+	return !bytes.Equal(was, is), nil
+}
+
+// sameCredentials reports whether held is exactly the set ids names.
+func sameCredentials(held []models.AnsibleCredential, ids []uuid.UUID) bool {
+	want := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for i := range held {
+		if !want[held[i].ID] {
+			return false
+		}
+	}
+	return len(held) == len(want)
 }
 
 func sameUUID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
@@ -1753,6 +1844,7 @@ func (h *PlaybookHandler) boundTo(tx *gorm.DB) *PlaybookHandler {
 	b := *h
 	b.templateRepo = repository.NewAnsibleJobTemplateRepository(tx)
 	b.projectRepo = repository.NewProjectRepository(tx)
+	b.rbacService = h.rbacService.On(tx)
 	if h.agentPoolRepo != nil {
 		b.agentPoolRepo = repository.NewAgentPoolRepository(tx)
 	}
@@ -1915,9 +2007,9 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			return
 		}
 	}
-	// Naming an inventory or a playbook is using it, so one the edit newly names takes read on it.
-	// Whether it is new is decided on the locked row.
-	readsInventory, readsPlaybook, ok := h.mayReadNamed(c, user.ID, current.ProjectID, newInventoryID, newPlaybookID)
+	// Naming a playbook is using it, so one the edit newly names takes read on it. Whether it is new is
+	// decided on the locked row, as is what the edit needs for the inventory.
+	readsPlaybook, ok := h.mayReadPlaybook(c, user.ID, current.ProjectID, newPlaybookID)
 	if !ok {
 		return
 	}
@@ -1935,6 +2027,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 
 	updatedTemplate, err := h.templateRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, template *models.AnsibleJobTemplate) (map[string]any, error) {
 		b := h.boundTo(tx)
+		before := *template
 		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
 		beforeTrigger := inventoryTriggerOf(template)
 		beforeRunImage, beforeBecome := template.RunImageID, template.BecomeEnabled
@@ -2118,8 +2211,8 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		}
 		if newInventoryID != nil {
 			// The stored inventory is sent with every update and stays editable around, like the playbook.
-			if *newInventoryID != template.InventoryID && !readsInventory {
-				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "inventory not found")
+			if *newInventoryID != template.InventoryID &&
+				!namedInventoryAccepted(c, tx, b.rbacService, user.ID, template.Project.OrganizationID, template.ProjectID, *newInventoryID, "") {
 				return nil, errUpdateAnswered
 			}
 			template.InventoryID = *newInventoryID
@@ -2183,6 +2276,18 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			}
 			if now != usedWith || !sameExtraVars || (!beforeBecome && template.BecomeEnabled) {
 				refuseCredentialUse(c)
+				return nil, errUpdateAnswered
+			}
+		}
+		// Changing what runs on the inventory the template keeps takes what naming it takes. One the
+		// edit newly names was asked about above.
+		if template.InventoryID == before.InventoryID {
+			otherwise, err := runsOtherwise(&before, template)
+			if err != nil {
+				return nil, err
+			}
+			if (otherwise || (credentialsProvided && !sameCredentials(before.Credentials, credentialIDs))) &&
+				!namedInventoryAccepted(c, tx, b.rbacService, user.ID, template.Project.OrganizationID, template.ProjectID, template.InventoryID, "") {
 				return nil, errUpdateAnswered
 			}
 		}

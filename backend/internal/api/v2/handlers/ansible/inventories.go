@@ -572,7 +572,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	}
 	edits := []ansible.InventoryEdit{launchRefresh}
 	if invType == models.InventoryTypeConstructed {
-		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
+		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID, ProjectID: projectID}, req.Data.Attributes.InputInventoryIDs)
 		if !ok {
 			return
 		}
@@ -1065,7 +1065,8 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 // An input is an inventory the user may read: the constructed inventory receives its hosts, groups and
 // variables. Adding one hands those to everyone who may read the constructed inventory, for as long
 // as it stays an input, also after the person who added it loses their own access. One the user may
-// not read answers as one that does not exist, before anything else about it is said.
+// not read answers as one that does not exist, before anything else about it is said. A job on the
+// constructed inventory runs on those hosts, so an input of another project also takes job execute there.
 //
 // An input the inventory already has is not checked again, so an edit can keep or reorder what someone
 // else put there; it gives the user nothing the inventory did not hold already. Those are returned as
@@ -1098,10 +1099,20 @@ func (h *InventoryHandler) constructedInputs(c *gin.Context, userID uuid.UUID, i
 		if found && has[inputID] {
 			kept = append(kept, inputID)
 		} else if found {
-			if found, err = inventoryPermission(c, h.rbacService, userID, input, false); err != nil {
+			project := uuid.Nil // of an inventory of the whole organization, which has none
+			if inventory.ProjectID != nil {
+				project = *inventory.ProjectID
+			}
+			use, err := mayUseInventories(c, h.rbacService, userID, project, rbac.PermissionAnsibleJobExecute, []models.AnsibleInventory{*input})
+			if err != nil {
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 				return nil, nil, false
 			}
+			if use.read && !use.run {
+				jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to run jobs in the project of input inventory "+raw)
+				return nil, nil, false
+			}
+			found = use.read
 		}
 		if !found {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Input inventory "+raw+" not found in this organization")

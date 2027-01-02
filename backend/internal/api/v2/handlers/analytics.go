@@ -191,6 +191,10 @@ func (h *AnalyticsHandler) GetOrganizationAnalytics(c *gin.Context) {
 	if fail("Failed to aggregate job durations", err) {
 		return
 	}
+	jobDurationsPrev, err := jobRepo.JobDurationsByOrganization(org.ID, prev)
+	if fail("Failed to aggregate previous-period job durations", err) {
+		return
+	}
 	jobDaily, err := jobRepo.JobDailyByOrganization(org.ID, window)
 	if fail("Failed to aggregate daily jobs", err) {
 		return
@@ -248,7 +252,7 @@ func (h *AnalyticsHandler) GetOrganizationAnalytics(c *gin.Context) {
 				Days:  int(window.Until.Sub(window.Since).Hours()/24 + 0.5),
 			},
 			Runs:           outcomePayload(runTotals, runDurations, runTotalsPrev, runDurationsPrev),
-			AnsibleJobs:    outcomePayload(jobTotals, jobDurations, jobTotalsPrev, DurationStatsZero),
+			AnsibleJobs:    outcomePayload(jobTotals, jobDurations, jobTotalsPrev, jobDurationsPrev),
 			Daily:          dailyPayload(runDaily, jobDaily, activityDaily, window),
 			TopWorkspaces:  topWorkspacePayload(topWorkspaces),
 			TopTemplates:   topTemplatePayload(topTemplates),
@@ -385,10 +389,6 @@ func (h *AnalyticsHandler) GetOrganizationExecutions(c *gin.Context) {
 		},
 	})
 }
-
-// DurationStatsZero is the "no previous-period duration was requested" placeholder. Ansible KPI
-// deltas are count-based only, so the previous window's duration percentile is not computed.
-var DurationStatsZero = repository.DurationStats{}
 
 // organizationResources returns the current (not window-bounded) inventory of org assets shown in
 // the resource strip.

@@ -2962,8 +2962,6 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 		return
 	}
 
-	lockedBy := &user.ID
-
 	now := time.Now()
 	locked, err := h.workspaceRepo.WithContext(c.Request.Context()).Lock(workspace.ID, lockHolder(c, user), lockReq.Reason, now)
 	if err != nil {
@@ -2981,15 +2979,7 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already locked")
 		return
 	}
-	workspace.Locked = true
-	workspace.LockedBy = lockedBy
-	workspace.LockedAt = &now
-	workspace.LockedReason = lockReq.Reason
-
-	// Reload to get updated workspace
-	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
-
-	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
+	h.writeReloadedWorkspace(c, workspaceID)
 }
 
 // lockHolder is the caller as the holder of a workspace's lock.
@@ -3053,11 +3043,6 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not locked by you; it was unlocked or locked again meanwhile")
 		return
 	}
-	workspace.Locked = false
-	workspace.LockedBy = nil
-	workspace.LockedAt = nil
-	workspace.LockedReason = ""
-
 	if err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
@@ -3066,10 +3051,7 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 		return
 	}
 
-	// Reload to get updated workspace
-	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
-
-	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
+	h.writeReloadedWorkspace(c, workspaceID)
 }
 
 // ForceUnlock removes a workspace's lock whoever holds it.
@@ -3111,11 +3093,6 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already unlocked")
 		return
 	}
-	workspace.Locked = false
-	workspace.LockedBy = nil
-	workspace.LockedAt = nil
-	workspace.LockedReason = ""
-
 	if err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
@@ -3124,10 +3101,7 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 		return
 	}
 
-	// Reload to get updated workspace
-	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
-
-	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
+	h.writeReloadedWorkspace(c, workspaceID)
 }
 
 // GetByID gets a workspace by ID (internal API)
@@ -3448,6 +3422,20 @@ func (h *WorkspaceHandlerV2) writeWorkspaceMutationResponse(c *gin.Context, stat
 		return
 	}
 	jsonapi.WriteDocument(c, status, h.workspaceResponse(c, workspace, latestChangeAt))
+}
+
+// writeReloadedWorkspace answers a lock change with the workspace as stored, which may be deleted by now.
+func (h *WorkspaceHandlerV2) writeReloadedWorkspace(c *gin.Context, id string) {
+	workspace, err := h.workspaceRepo.GetByID(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		return
+	}
+	if err != nil {
+		apierror.Internal(c, "Reading workspace", err)
+		return
+	}
+	h.writeWorkspaceMutationResponse(c, http.StatusOK, workspace, false)
 }
 
 func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, version *models.StateVersion, processed, retryProjection bool) (bool, error) {

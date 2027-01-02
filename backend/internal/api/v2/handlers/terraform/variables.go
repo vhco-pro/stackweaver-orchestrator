@@ -137,7 +137,7 @@ type CreateVariableRequestV2 struct {
 	Data struct {
 		Type       string `json:"type"` // Must be "vars"
 		Attributes struct {
-			Key string `json:"key"`
+			Key string `json:"key" doc:"Required. An empty key returns 422."`
 			// Value carries no `required` binding (#674): an empty value is legitimate - `KEY=`
 			// is ordinary .env content and TFE accepts it. The HCL combination is rejected in
 			// the handler instead, where a specific reason can be given.

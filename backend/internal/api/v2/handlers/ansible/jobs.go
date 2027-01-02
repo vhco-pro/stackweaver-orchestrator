@@ -604,7 +604,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		agentPoolID = &id
 	}
 
-	projectID, ok := authorizeDirectLaunch(c, h.rbacService, h.jobService, user.ID, org.ID, directLaunchReferents{
+	projectID, named, ok := authorizeDirectLaunch(c, h.rbacService, h.jobService, user.ID, org.ID, directLaunchReferents{
 		playbookID: playbookID, inventoryID: inventoryID, namedProject: namedProject, withCredentials: len(credentialIDs) > 0,
 	})
 	if !ok {
@@ -653,6 +653,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 
 		SourceMode:         req.Data.Attributes.SourceMode,
 		SyncablePlaybookID: syncable,
+		InventoriesChecked: named,
 	}
 
 	job, err := h.jobService.LaunchJob(context.Background(), input)
@@ -759,6 +760,10 @@ func (h *JobHandler) Cancel(c *gin.Context) {
 
 	existingJob, err := h.jobService.GetJob(id)
 	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			apierror.Internal(c, "Could not read job", err)
+			return
+		}
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Job not found")
 		return
 	}
@@ -782,7 +787,11 @@ func (h *JobHandler) Cancel(c *gin.Context) {
 
 	job, err := h.jobService.CancelJob(id)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		if errors.Is(err, ansible.ErrJobNotCancelable) {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+			return
+		}
+		apierror.Internal(c, "Could not cancel job", err)
 		return
 	}
 
@@ -819,9 +828,11 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 
 	// Relaunching an ad hoc job runs an ad hoc command, so it takes what Run Command takes.
 	projectDescription := "the playbook's project"
+	var named []models.AnsibleInventory
 	if existingJob.JobType == models.AnsibleJobTypeAdHoc {
 		projectDescription = "the command's project"
-		if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0, "Job not found") {
+		var ok bool
+		if named, ok = authorizeAdHoc(c, h.rbacService, h.jobService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0, "Job not found"); !ok {
 			return
 		}
 	} else {
@@ -839,6 +850,10 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		}
 		if !hasPermission {
 			apierror.RefuseInProject(c, h.rbacService, user.ID, existingJob.ProjectID, "You don't have permission to relaunch this job", "Job not found")
+			return
+		}
+		var ok bool
+		if named, ok = authorizeRelaunchInventory(c, h.rbacService, h.jobService, user.ID, existingJob); !ok {
 			return
 		}
 	}
@@ -867,7 +882,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 
 	createdBy := &user.ID
 
-	job, err := h.jobService.RelaunchJobWithSyncGrant(context.Background(), id, createdBy, syncable)
+	job, err := h.jobService.RelaunchJobWithSyncGrant(context.Background(), id, createdBy, syncable, named)
 	if freshLaunchRefused(c, err, "") {
 		return
 	}

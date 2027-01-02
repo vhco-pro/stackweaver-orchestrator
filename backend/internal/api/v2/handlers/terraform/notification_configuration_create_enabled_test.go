@@ -40,6 +40,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/notification"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -257,6 +258,43 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 	}
 }
 
+func TestNotificationConfigurationNameLength(t *testing.T) {
+	f := newNotificationConfigFixture(t)
+	const detail = "name must be at most 255 characters"
+	for _, route := range f.routes {
+		t.Run(route.scope, func(t *testing.T) {
+			name := strings.Repeat("é", 255)
+			oversizedCreate := fmt.Sprintf(`"name":%q,"destination-type":"email","email-addresses":["ops@example.com"],"triggers":["run:completed"]`, strings.Repeat("a", 256))
+			code, id, created := createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", map[string]any{
+				"name": name, "destination-type": "email", "email-addresses": []string{"ops@example.com"}, "triggers": []string{"run:completed"},
+			})
+			require.Equal(t, http.StatusCreated, code)
+			*f.configIDs = append(*f.configIDs, id)
+			require.Equal(t, name, created["name"])
+			path := "/api/v2/notification-configurations/" + id
+
+			for _, request := range []struct{ method, path, attributes string }{
+				{http.MethodPost, route.path, oversizedCreate},
+				{http.MethodPatch, path, fmt.Sprintf(`"name":%q`, name+"é")},
+			} {
+				t.Run(request.method, func(t *testing.T) {
+					body := `{"data":{"type":"notification-configurations","attributes":{` + request.attributes + `}}}`
+					req := httptest.NewRequest(request.method, request.path, strings.NewReader(body))
+					req.Header.Set("Content-Type", "application/vnd.api+json")
+					rec := httptest.NewRecorder()
+					f.router.ServeHTTP(rec, req)
+					require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+					require.Contains(t, rec.Body.String(), "/data/attributes/name")
+					require.Contains(t, rec.Body.String(), detail)
+				})
+			}
+			code, _, read := createEnabledRequest(t, f.router, http.MethodGet, path, "notification-configurations", nil)
+			require.Equal(t, http.StatusOK, code)
+			require.Equal(t, name, read["name"])
+		})
+	}
+}
+
 func TestRunEmailRecipientCap(t *testing.T) {
 	f := newNotificationConfigFixture(t)
 
@@ -296,6 +334,34 @@ func TestRunEmailRecipientCap(t *testing.T) {
 			emails, _ := edited["email-addresses"].([]any)
 			if code != http.StatusOK || len(emails) != 1 || emails[0] != "replacement@example.com" {
 				t.Errorf("valid update = %d, %v, want the replacement recipient", code, emails)
+			}
+		})
+	}
+}
+
+func TestNotificationConfigurationRefusesAnUnusableURL(t *testing.T) {
+	f := newNotificationConfigFixture(t)
+	for _, route := range f.routes {
+		t.Run(route.scope, func(t *testing.T) {
+			attrs := map[string]any{"name": "url-" + uuid.NewString()[:8], "destination-type": "generic", "url": "https://example.com/hook"}
+			code, id, _ := createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", attrs)
+			if code != http.StatusCreated {
+				t.Fatalf("create = %d, want 201", code)
+			}
+			*f.configIDs = append(*f.configIDs, id)
+			for _, unusable := range []string{"https://example.com/%zz", "example.com/hook", "ftp://example.com/hook", "https:///hook"} {
+				attrs["url"] = unusable
+				code, refused, _ := createEnabledRequest(t, f.router, http.MethodPost, route.path, "notification-configurations", attrs)
+				if refused != "" {
+					*f.configIDs = append(*f.configIDs, refused)
+				}
+				if code != http.StatusUnprocessableEntity {
+					t.Errorf("create with %q = %d, want 422", unusable, code)
+				}
+				if code, _, _ := createEnabledRequest(t, f.router, http.MethodPatch, "/api/v2/notification-configurations/"+id,
+					"notification-configurations", map[string]any{"url": unusable}); code != http.StatusUnprocessableEntity {
+					t.Errorf("update to %q = %d, want 422", unusable, code)
+				}
 			}
 		})
 	}

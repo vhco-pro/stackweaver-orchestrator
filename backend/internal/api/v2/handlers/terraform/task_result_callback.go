@@ -6,7 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
@@ -25,8 +29,11 @@ import (
 // Contract (TFE run-tasks integration API): JSON:API type `task-results` (TFE also accepts the
 // escaped spelling `task_results`; so do we), attrs `status` restricted to passed|failed|running,
 // optional `message` and `url`, and an optional `outcomes` relationship carrying
-// `task-result-outcomes` documents inline in `included`. `running` is a progress heartbeat: it
+// `task-result-outcomes` documents in `data.relationships.outcomes.data`. `running` is a progress heartbeat: it
 // refreshes the 10-minute no-progress deadline without finalizing anything.
+
+// maxOutcomeIDLength is the width of task_result_outcomes.outcome_id, in characters.
+const maxOutcomeIDLength = 255
 
 // maxOutcomeBodyBytes caps one outcome's markdown body. Documented divergence: TFE allows 5MB per
 // outcome; 1MB is plenty for findings and keeps a hostile callback from bloating the DB.
@@ -41,17 +48,24 @@ type taskCallbackDocument struct {
 			Message string `json:"message"`
 			URL     string `json:"url"`
 		} `json:"attributes"`
+		Relationships struct {
+			Outcomes struct {
+				Data jsonapi.NotNull[[]taskCallbackOutcome] `json:"data" doc:"Replaces the stored outcomes. Send an empty array to clear them. Omit the list to keep them."`
+			} `json:"outcomes"`
+		} `json:"relationships"`
 	} `json:"data"`
-	Included []struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			OutcomeID   string          `json:"outcome-id"`
-			Description string          `json:"description"`
-			Body        string          `json:"body"`
-			URL         string          `json:"url"`
-			Tags        json.RawMessage `json:"tags"`
-		} `json:"attributes"`
-	} `json:"included"`
+	Included []taskCallbackOutcome `json:"included" doc:"Legacy outcome input. Used only when data.relationships.outcomes.data is omitted."`
+}
+
+type taskCallbackOutcome struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		OutcomeID   string          `json:"outcome-id" doc:"Required. An identifier from the task integration, at most 255 characters."`
+		Description string          `json:"description" doc:"Required. A nonempty one-line description of the finding."`
+		Body        string          `json:"body"`
+		URL         string          `json:"url"`
+		Tags        json.RawMessage `json:"tags" doc:"Each tag group is an array of objects with a string label and an optional level."`
+	} `json:"attributes"`
 }
 
 func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
@@ -97,35 +111,135 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 		return
 	}
 
-	var outcomes []*models.TaskResultOutcome
-	// Outcomes replace wholesale on every callback that carries them (last write wins, as TFE).
-	if len(doc.Included) > 0 {
-		outcomes = make([]*models.TaskResultOutcome, 0, len(doc.Included))
-		for _, inc := range doc.Included {
-			if inc.Type != "task-result-outcomes" && inc.Type != "task_result_outcomes" {
-				continue
-			}
-			if len(inc.Attributes.Body) > maxOutcomeBodyBytes {
-				taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "an outcome body exceeds the 1MB limit")
-				return
-			}
-			tags := models.JSONB{}
-			if len(inc.Attributes.Tags) > 0 {
-				if err := json.Unmarshal(inc.Attributes.Tags, &tags); err != nil {
-					taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "outcome tags must be an object of label arrays")
-					return
-				}
-			}
-			outcomes = append(outcomes, &models.TaskResultOutcome{
-				OutcomeID:   inc.Attributes.OutcomeID,
-				Description: inc.Attributes.Description,
-				Body:        inc.Attributes.Body,
-				URL:         inc.Attributes.URL,
-				Tags:        tags,
-			})
+	for _, attribute := range []struct{ name, value string }{
+		{"message", doc.Data.Attributes.Message},
+		{"url", doc.Data.Attributes.URL},
+	} {
+		if hasNUL(attribute.value) {
+			refuseNUL(c, attribute.name)
+			return
 		}
 	}
+
+	relationship := doc.Data.Relationships.Outcomes.Data
+	if relationship.Null {
+		jsonapi.WriteNullRefused(c, "data.relationships.outcomes.data", "send an empty list to clear the outcomes")
+		return
+	}
+	sent := relationship.Value
+	var outcomes []*models.TaskResultOutcome
+	// Older clients put full outcome documents in included. Use it when the relationship is absent.
+	if sent == nil {
+		sent = doc.Included
+	} else {
+		// An explicit empty relationship list clears outcomes.
+		outcomes = make([]*models.TaskResultOutcome, 0, len(sent))
+	}
+	for _, outcome := range sent {
+		if outcome.Type != "task-result-outcomes" && outcome.Type != "task_result_outcomes" {
+			if relationship.Value != nil {
+				taskError(c, http.StatusUnprocessableEntity, "Invalid Type", "outcome type must be task-result-outcomes")
+				return
+			}
+			continue
+		}
+		attrs := outcome.Attributes
+		if strings.TrimSpace(attrs.OutcomeID) == "" {
+			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "outcome-id must be nonempty")
+			return
+		}
+		if utf8.RuneCountInString(attrs.OutcomeID) > maxOutcomeIDLength {
+			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", fmt.Sprintf("outcome-id must be at most %d characters", maxOutcomeIDLength))
+			return
+		}
+		if strings.TrimSpace(attrs.Description) == "" {
+			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "outcome description must be nonempty")
+			return
+		}
+		if len(attrs.Body) > maxOutcomeBodyBytes {
+			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "an outcome body exceeds the 1MB limit")
+			return
+		}
+		tags := models.JSONB{}
+		if len(attrs.Tags) > 0 {
+			if err := json.Unmarshal(attrs.Tags, &tags); err != nil || !validOutcomeTags(tags) {
+				taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "outcome tags must be an object of label arrays")
+				return
+			}
+		}
+		for _, attribute := range []struct {
+			name  string
+			value any
+		}{
+			{"outcome-id", attrs.OutcomeID},
+			{"outcome description", attrs.Description},
+			{"outcome body", attrs.Body},
+			{"outcome url", attrs.URL},
+			{"outcome tags", map[string]any(tags)},
+		} {
+			if hasNUL(attribute.value) {
+				refuseNUL(c, attribute.name)
+				return
+			}
+		}
+		outcomes = append(outcomes, &models.TaskResultOutcome{
+			OutcomeID:   attrs.OutcomeID,
+			Description: attrs.Description,
+			Body:        attrs.Body,
+			URL:         attrs.URL,
+			Tags:        tags,
+		})
+	}
 	h.applyTaskCallback(c, tok, tr, status, doc, outcomes)
+}
+
+// hasNUL reports whether a decoded JSON value holds a NUL character, which PostgreSQL stores in no text
+// and no JSON.
+func hasNUL(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.ContainsRune(v, 0)
+	case []any:
+		return slices.ContainsFunc(v, hasNUL)
+	case map[string]any:
+		for name, member := range v {
+			if hasNUL(name) || hasNUL(member) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func refuseNUL(c *gin.Context, attribute string) {
+	taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", attribute+" must not contain a NUL character")
+}
+
+func validOutcomeTags(tags models.JSONB) bool {
+	if tags == nil {
+		return false
+	}
+	for _, group := range tags {
+		labels, ok := group.([]any)
+		if !ok {
+			return false
+		}
+		for _, label := range labels {
+			tag, ok := label.(map[string]any)
+			if !ok {
+				return false
+			}
+			if _, ok := tag["label"].(string); !ok {
+				return false
+			}
+			if level, present := tag["level"]; present {
+				if _, ok := level.(string); !ok {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // applyTaskCallback stores the verdict and its outcomes in one transaction, which also checks that the

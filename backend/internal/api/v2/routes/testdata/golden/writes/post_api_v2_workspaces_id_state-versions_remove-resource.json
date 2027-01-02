@@ -23,6 +23,10 @@
               "properties": {
                 "address": {
                   "type": "string"
+                },
+                "state-version-id": {
+                  "type": "string",
+                  "description": "The state version the caller looked at. When another version is current, the request is refused with 409."
                 }
               },
               "required": [

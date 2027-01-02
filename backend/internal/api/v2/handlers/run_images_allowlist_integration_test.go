@@ -13,8 +13,10 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -263,5 +265,71 @@ func TestRunImages_DeleteClearsSelectionsOnRestore(t *testing.T) {
 	}
 	if resolved := settings.EffectiveWorkspaceRunImage(&restored); resolved.Level != settings.LevelOrganization || resolved.Value == nil || *resolved.Value != inherited.ID {
 		t.Errorf("restored workspace resolved %s image %v, want organization image %v", resolved.Level, resolved.Value, inherited.ID)
+	}
+}
+
+// Deleting a run image locks what it clears in the order a project removal does, the project and then
+// its workspaces. A removal that holds the project when the deletion starts makes the deletion wait,
+// instead of meeting it in a deadlock that one of them loses with an error.
+func TestRunImages_DeleteWaitsForAProjectRemoval(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	orgs := repository.NewOrganizationRepository(f.db)
+	h := NewRunImageHandler(f.db, orgs, f.authSvc, rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
+	r := platformAdminRouter()
+	r.DELETE("/api/v2/run-images/:id", h.Delete)
+
+	image := &models.RunImage{OrganizationID: f.orgA.ID, Name: "locked", Kind: models.RunImageKindTofu, Image: "registry.example.com/locked:1"}
+	if err := f.db.Create(image).Error; err != nil {
+		t.Fatal(err)
+	}
+	project := &models.Project{OrganizationID: f.orgA.ID, Name: "image-lock-order", TofuRunImageID: &image.ID}
+	if err := f.db.Create(project).Error; err != nil {
+		t.Fatal(err)
+	}
+	ws := &models.Workspace{ProjectID: project.ID, Name: "image-lock-order", RunImageID: &image.ID}
+	if err := f.db.Create(ws).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Unscoped().Where("id = ?", ws.ID).Delete(&models.Workspace{})
+		f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
+		f.db.Where("id = ?", image.ID).Delete(&models.RunImage{})
+	})
+
+	// The first two locks of ProjectRepository.Tombstone: the project, then its workspaces.
+	removal := f.db.Begin()
+	t.Cleanup(func() { removal.Rollback() })
+	var pid int
+	if err := removal.Raw(`SELECT pg_backend_pid()`).Scan(&pid).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := removal.Exec(`SELECT id FROM projects WHERE id = ? FOR UPDATE`, project.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- platformAdminCall(t, r, http.MethodDelete, "/api/v2/run-images/"+image.ID.String(), browserAs(f.owner), "")
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		var waiting int
+		if err := f.db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))`, pid).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the deletion never waited for the project the removal holds")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := removal.Exec(`SELECT id FROM workspaces WHERE project_id = ? ORDER BY id FOR UPDATE`, project.ID).Error; err != nil {
+		t.Errorf("the removal could not lock the project's workspaces: %v", err)
+	}
+	if err := removal.Commit().Error; err != nil {
+		t.Errorf("committing the removal: %v", err)
+	}
+	if rec := <-done; rec.Code != http.StatusNoContent {
+		t.Errorf("deleting the run image = %d %s, want 204 once the removal committed", rec.Code, rec.Body.String())
 	}
 }

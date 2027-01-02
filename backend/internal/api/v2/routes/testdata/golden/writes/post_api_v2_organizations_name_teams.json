@@ -103,6 +103,7 @@
     "data": {
       "attributes": {
         "allow-member-token-management": false,
+        "description": "Recorded by the golden write harness",
         "name": "golden-write-team",
         "organization-access": {
           "access-secret-teams": false,

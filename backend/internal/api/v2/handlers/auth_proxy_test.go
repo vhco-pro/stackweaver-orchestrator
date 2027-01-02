@@ -132,12 +132,9 @@ func TestSessionCookieFIFOEviction(t *testing.T) {
 			if err != nil {
 				t.Fatalf("failed to URL-decode cookie: %v", err)
 			}
-			// Round 25 Wave 6 (item 19 / R25a #3): the cookie format is
-			// `<base64url-hmac>.<json>`. Strip the HMAC prefix before
-			// JSON-decoding.
-			payload, ok := proxy.verifySessionCookie(decoded)
+			payload, ok := proxy.openSessionCookie(decoded)
 			if !ok {
-				t.Fatalf("cookie failed HMAC verification: %s", decoded)
+				t.Fatalf("the cookie does not open: %s", decoded)
 			}
 			// Verify we can parse it back
 			var parsed []sessionEntry
@@ -162,8 +159,8 @@ func TestSessionCookieFIFOEviction(t *testing.T) {
 }
 
 // TestSessionCookieFIFOBudget_EncodedSize pins the Round-16 invariant:
-// the budget guardrail must be measured against the URL-encoded cookie
-// value, not the raw JSON. Gin's `c.SetCookie` runs `url.QueryEscape`
+// the budget guardrail must be measured against the cookie value on the
+// wire, not the raw JSON. Gin's `c.SetCookie` runs `url.QueryEscape`
 // on the value, which inflates JSON by ~25% (every `"`, `,`, `{`, `}`,
 // etc. becomes `%XX`). Pre-fix, a 30-entry cookie passed the in-Go
 // `len(json) <= 2048` check at ~2000 bytes but went out the wire as
@@ -2716,8 +2713,8 @@ func TestDecoySecret_DivergesWithoutShared(t *testing.T) {
 }
 
 // Without STACKWEAVER_DECOY_SECRET, the login UI's cookie key and the decoy-id key are derived
-// from ENCRYPTION_KEY, which every replica of an install shares, so a cookie signed by one replica
-// verifies on another and after a restart, and decoy ids stay stable across replicas.
+// from ENCRYPTION_KEY, which every replica of an install shares, so a cookie sealed by one replica
+// opens on another and after a restart, and decoy ids stay stable across replicas.
 func TestDerivedKeys_SharedEncryptionKeyAcrossReplicas(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer upstream.Close()
@@ -2731,12 +2728,12 @@ func TestDerivedKeys_SharedEncryptionKeyAcrossReplicas(t *testing.T) {
 	defer other.StopDecoyOrgIDsSweeper()
 
 	payload := []byte(`[{"id":"s1"}]`)
-	cookie := a.signSessionCookie(payload) + "." + string(payload)
-	if got, ok := b.verifySessionCookie(cookie); !ok || string(got) != string(payload) {
-		t.Fatalf("a cookie signed by one replica must verify on another with the same ENCRYPTION_KEY")
+	cookie := a.sealSessionCookie(payload)
+	if got, ok := b.openSessionCookie(cookie); !ok || string(got) != string(payload) {
+		t.Fatalf("a cookie sealed by one replica must open on another with the same ENCRYPTION_KEY")
 	}
-	if _, ok := other.verifySessionCookie(cookie); ok {
-		t.Fatalf("a different ENCRYPTION_KEY must not verify the cookie")
+	if _, ok := other.openSessionCookie(cookie); ok {
+		t.Fatalf("a different ENCRYPTION_KEY must not open the cookie")
 	}
 
 	loginName := "ghost@example.com"
@@ -2750,8 +2747,8 @@ func TestDerivedKeys_SharedEncryptionKeyAcrossReplicas(t *testing.T) {
 }
 
 // The all-zero key DEV_INSECURE_KEY=1 hands out is public, so nothing is derived from it: each
-// process keys its login UI cookie at random, and a cookie signed with the key anyone could compute
-// from the zero key does not verify.
+// process keys its login UI cookie at random, and a cookie sealed with the key anyone could compute
+// from the zero key does not open.
 func TestDerivedKeys_InsecureZeroKeyIsNotUsed(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer upstream.Close()
@@ -2767,8 +2764,8 @@ func TestDerivedKeys_InsecureZeroKeyIsNotUsed(t *testing.T) {
 		t.Fatalf("the cookie key must not be derived from the all-zero dev key")
 	}
 	payload := []byte(`[{"id":"s1"}]`)
-	cookie := a.signSessionCookie(payload) + "." + string(payload)
-	if _, ok := b.verifySessionCookie(cookie); ok {
+	cookie := a.sealSessionCookie(payload)
+	if _, ok := b.openSessionCookie(cookie); ok {
 		t.Fatalf("two processes on the all-zero key must not share a cookie key")
 	}
 }
@@ -2785,8 +2782,8 @@ func TestDerivedKeys_ExplicitDecoySecretWins(t *testing.T) {
 	defer b.StopDecoyOrgIDsSweeper()
 
 	payload := []byte(`[]`)
-	if _, ok := b.verifySessionCookie(a.signSessionCookie(payload) + "." + string(payload)); !ok {
-		t.Errorf("replicas sharing STACKWEAVER_DECOY_SECRET must verify each other's cookie whatever their ENCRYPTION_KEY")
+	if _, ok := b.openSessionCookie(a.sealSessionCookie(payload)); !ok {
+		t.Errorf("replicas sharing STACKWEAVER_DECOY_SECRET must open each other's cookie whatever their ENCRYPTION_KEY")
 	}
 }
 

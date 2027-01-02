@@ -50,7 +50,7 @@ func TestSigningWindowUsesOnlyPreviouslyActiveKey(t *testing.T) {
 		return tokens{
 			log: logtoken.Mint("run", cred), state: mintOAuthState(stateGitHubAppInstall, "payload"),
 			artifact: mintArtifactToken("scope"), login: login,
-			session:      proxy.signSessionCookie(cookiePayload) + "." + string(cookiePayload),
+			session:      proxy.sealSessionCookie(cookiePayload),
 			verification: proxy.verificationCheckValue("user", time.Now().Add(time.Minute)),
 		}
 	}
@@ -85,7 +85,7 @@ func TestSigningWindowUsesOnlyPreviouslyActiveKey(t *testing.T) {
 		_, stateOK := verifyOAuthState(stateGitHubAppInstall, values.state)
 		artifactOK := verifyArtifactToken(values.artifact, "scope")
 		_, loginErr := openLoginCode(deriveSigningKeys(keys, loginCodeKeyLabel, nil), entry.Code, values.login, time.Now())
-		_, sessionOK := proxy.verifySessionCookie(values.session)
+		_, sessionOK := proxy.openSessionCookie(values.session)
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 		ctx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 		ctx.Request.AddCookie(&http.Cookie{Name: VerificationCheckCookieName, Value: values.verification})

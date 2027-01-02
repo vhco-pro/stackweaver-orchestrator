@@ -115,3 +115,18 @@ func TestTokensPlatformAdmin(t *testing.T) {
 		t.Errorf("listing marks %v, want %s true and %s false", marks, platformID, plainID)
 	}
 }
+
+// A personal token that has already expired is refused: its secret would never work.
+func TestTokensPastExpiryIsRefused(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	keys := apikey.NewService(repository.NewAPIKeyRepository(f.db), repository.NewOrganizationRepository(f.db),
+		repository.NewProjectRepository(f.db), repository.NewTeamRepository(f.db))
+	router := platformAdminRouter()
+	router.POST("/api/v2/tokens", NewTokenHandlerV2(keys, f.authSvc).Create)
+	for expires, want := range map[string]int{"2000-01-01T00:00:00Z": http.StatusUnprocessableEntity, "2999-01-01T00:00:00Z": http.StatusCreated} {
+		body := `{"data":{"type":"tokens","attributes":{"description":"expiry","expires_at":"` + expires + `"}}}`
+		if rec := platformAdminCall(t, router, http.MethodPost, "/api/v2/tokens", browserAs(f.plain), body); rec.Code != want {
+			t.Errorf("expires_at %s = %d, want %d", expires, rec.Code, want)
+		}
+	}
+}

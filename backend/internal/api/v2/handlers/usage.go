@@ -75,7 +75,8 @@ func (h *UsageHandler) Get(c *gin.Context) {
 			return
 		}
 		if !member {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
+			// The answer for an organization that does not exist.
+			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Not Found")
 			return
 		}
 	case !organizationKeyCanRead(c, org.ID):

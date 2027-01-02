@@ -75,6 +75,7 @@
     "data": {
       "attributes": {
         "allow-member-token-management": true,
+        "description": "Updated by the golden write harness",
         "name": "application-developers",
         "organization-access": {
           "access-secret-teams": false,

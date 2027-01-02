@@ -202,8 +202,9 @@ func TestOrganizationRequestContract(t *testing.T) {
 				ID         string `json:"id"`
 				Type       string `json:"type"`
 				Attributes struct {
-					Name  string `json:"name"`
-					Email string `json:"email"`
+					Name        string `json:"name"`
+					Email       string `json:"email"`
+					Description string `json:"description"`
 				} `json:"attributes"`
 			} `json:"data"`
 		}
@@ -215,6 +216,9 @@ func TestOrganizationRequestContract(t *testing.T) {
 		}
 		if resp.Data.Attributes.Email != "ops-"+sfx+"@test.local" {
 			t.Errorf("response email = %q", resp.Data.Attributes.Email)
+		}
+		if got := resp.Data.Attributes.Description; got != "Platform team" {
+			t.Errorf("create response description = %q, want Platform team", got)
 		}
 
 		var org models.Organization
@@ -291,6 +295,17 @@ func TestOrganizationRequestContract(t *testing.T) {
 		code, body := call(t, http.MethodPatch, orgPath, creator.ID, doc)
 		if code != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (body %s)", code, body)
+		}
+		var resp struct {
+			Data struct {
+				Attributes map[string]any `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatalf("decoding organization update response: %v", err)
+		}
+		if got := resp.Data.Attributes["description"]; got != "Renamed team" {
+			t.Errorf("update response description = %v, want Renamed team", got)
 		}
 
 		if err := db.Where("name = ?", createdName).First(&org).Error; err != nil {

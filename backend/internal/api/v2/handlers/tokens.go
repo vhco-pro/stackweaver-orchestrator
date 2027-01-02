@@ -73,8 +73,13 @@ func (h *TokenHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	// An attribute left unread would change what the caller believes the token can do, so it is refused.
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "description", "expires_at", "platform_admin")
+	if !ok {
+		return
+	}
 	var body CreateTokenRequestV2
-	if !jsonapi.BindDocument(c, &body, "tokens") {
+	if !jsonapi.BindDocument(c, &body, "tokens") || unknown.Refuse(c) {
 		return
 	}
 	req := body.Data.Attributes
@@ -97,7 +102,7 @@ func (h *TokenHandlerV2) Create(c *gin.Context) {
 		}
 		scopes = []string{apikey.PlatformAdminScope}
 	}
-	if tokenDescriptionTooLong(c, req.Description) {
+	if tokenDescriptionTooLong(c, req.Description) || refuseExpired(c, "expires_at", req.ExpiresAt) {
 		return
 	}
 	apiKey, tokenString, err := h.apiKeyService.CreateUserTokenWithScopes(user.ID, req.Description, req.ExpiresAt, scopes)

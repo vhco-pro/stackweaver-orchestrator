@@ -159,7 +159,7 @@ func TestBuildMaterializedOutputs_EncryptedValueNeverLeaksWithoutKey(t *testing.
 // report 1.
 func TestBuildMaterializedResources_ZeroInstanceCountIsReported(t *testing.T) {
 	rows := []models.StateVersionResource{
-		{ID: "wsres-empty", Address: "null_resource.empty", Mode: "managed", Type: "null_resource", Name: "empty", InstanceCount: 0},
+		{ID: "wsres-empty", Address: "null_resource.empty", Mode: "managed", Type: "null_resource", Name: "empty", InstanceCount: 0, StateVersionID: "sv-1"},
 		{ID: "wsres-three", Address: "null_resource.three", Mode: "managed", Type: "null_resource", Name: "three", InstanceCount: 3},
 	}
 	result := buildMaterializedResources(rows)
@@ -177,8 +177,10 @@ func TestBuildMaterializedResources_ZeroInstanceCountIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal attributes: %v", err)
 	}
-	if !strings.Contains(string(body), `"instance-count":0`) {
-		t.Errorf("the document does not carry instance-count 0: %s", body)
+	for _, want := range []string{`"instance-count":0`, `"state-version-id":"sv-1"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("the document does not carry %s: %s", want, body)
+		}
 	}
 }
 

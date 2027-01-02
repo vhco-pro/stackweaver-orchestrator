@@ -1373,7 +1373,7 @@
           "save-plan": false,
           "source": "tfe-api",
           "started-at": "\u003ctimestamp\u003e",
-          "status": "applying",
+          "status": "planning",
           "status-detail": "",
           "status-timestamps": {
             "plan-queueable-at": "\u003ctimestamp\u003e",

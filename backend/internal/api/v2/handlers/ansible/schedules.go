@@ -1033,7 +1033,7 @@ func applyRecentRuns(attrs *ScheduleAttributes, recent *repository.ScheduleRecen
 	for _, run := range recent.Runs {
 		attrs.RecentRuns = append(attrs.RecentRuns, ScheduleRunJSON{
 			Kind: run.Kind, ID: run.ID, Status: run.Status, CreatedAt: jsonapi.FormatTime(run.CreatedAt),
-			ScheduledFor: jsonapi.FormatTimePtr(run.ScheduledFor), FinishedAt: jsonapi.FormatTimePtr(run.FinishedAt),
+			ScheduledFor: jsonapi.FormatTimePtr(run.ScheduledFor), StartedAt: jsonapi.FormatTimePtr(run.StartedAt), FinishedAt: jsonapi.FormatTimePtr(run.FinishedAt),
 			Reason: run.Reason,
 		})
 	}

@@ -158,7 +158,7 @@ func runTaskNameTooLong(c *gin.Context, name string) bool {
 
 func validTaskURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
 
 // authOrg resolves an organization by name and checks run-task access: write requires the

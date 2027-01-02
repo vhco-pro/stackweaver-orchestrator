@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/runners/:id",
+  "case": "launcher-runs-work",
+  "summary": "The launcher is running work. The same status asks for another attempt when its work is changing.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The launcher is running work, or an apply it ran may still be stopping. Drain it, or wait until its runs, jobs and syncs have finished, then delete it. Force-cancel a run whose apply you know has stopped.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

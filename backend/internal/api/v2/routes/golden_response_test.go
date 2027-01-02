@@ -446,6 +446,38 @@ func seedGoldenRunLogs(t *testing.T, h *goldenHarness) {
 	}
 }
 
+// seedGoldenActiveExecutions gives the dashboard and queue recordings live examples in the
+// recorder's private database. The demo seeder itself only writes inert history.
+func seedGoldenActiveExecutions(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var run models.Run
+	if err := db.Where("status = ? AND operation = ?", models.RunStatusCancelled, models.RunOperationPlanOnly).
+		Order("created_at DESC").First(&run).Error; err != nil {
+		t.Fatalf("finding a run for the live operations recording: %v", err)
+	}
+	if err := db.Model(&run).Updates(map[string]any{
+		"status": models.RunStatusPlanning, "completed_at": nil,
+	}).Error; err != nil {
+		t.Fatalf("setting the run to planning for the live operations recording: %v", err)
+	}
+
+	var jobs []models.AnsibleJob
+	if err := db.Where("status = ? AND template_id IS NOT NULL", models.AnsibleJobStatusError).
+		Order("created_at DESC").Limit(2).Find(&jobs).Error; err != nil {
+		t.Fatalf("finding jobs for the queue recording: %v", err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("found %d jobs for the queue recording, want 2", len(jobs))
+	}
+	for _, job := range jobs {
+		if err := db.Model(&job).Updates(map[string]any{
+			"status": models.AnsibleJobStatusRunning, "finished_at": nil, "notified_finished_at": nil, "error_message": "",
+		}).Error; err != nil {
+			t.Fatalf("setting job %s to running for the queue recording: %v", job.ID, err)
+		}
+	}
+}
+
 // The schedules seedUpcomingRecording adds. Their names sort after every seeded schedule name,
 // so :schedule_id still resolves to a seeded one.
 const (
@@ -2060,6 +2092,7 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 func TestGoldenResponses(t *testing.T) {
 	h := setupGoldenHarness(t)
 	seedGoldenRunLogs(t, h)
+	seedGoldenActiveExecutions(t, h.db)
 	observeResponseTypes(t)
 	nullTypes := map[string][]*openapi.Schema{}
 	raw, err := os.ReadFile(filepath.Join(goldenDir, "routes.json"))

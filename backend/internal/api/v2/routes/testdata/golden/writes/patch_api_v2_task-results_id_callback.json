@@ -10,32 +10,36 @@
           "status": "passed",
           "url": "https://tasks.example.com/drift/results/1042"
         },
+        "relationships": {
+          "outcomes": {
+            "data": [
+              {
+                "attributes": {
+                  "body": "## Drift scan\n\n14 resources checked, 0 drifted.",
+                  "description": "All managed resources match their recorded state.",
+                  "outcome-id": "DRIFT-001",
+                  "tags": {
+                    "Severity": [
+                      {
+                        "label": "None"
+                      }
+                    ],
+                    "Status": [
+                      {
+                        "label": "Passed",
+                        "level": "info"
+                      }
+                    ]
+                  },
+                  "url": "https://tasks.example.com/drift/results/1042#DRIFT-001"
+                },
+                "type": "task-result-outcomes"
+              }
+            ]
+          }
+        },
         "type": "task-results"
-      },
-      "included": [
-        {
-          "attributes": {
-            "body": "## Drift scan\n\n14 resources checked, 0 drifted.",
-            "description": "All managed resources match their recorded state.",
-            "outcome-id": "DRIFT-001",
-            "tags": {
-              "Severity": [
-                {
-                  "label": "None"
-                }
-              ],
-              "Status": [
-                {
-                  "label": "Passed",
-                  "level": "info"
-                }
-              ]
-            },
-            "url": "https://tasks.example.com/drift/results/1042#DRIFT-001"
-          },
-          "type": "task-result-outcomes"
-        }
-      ]
+      }
     },
     "schema": {
       "type": "object",
@@ -61,6 +65,78 @@
               "type": "string",
               "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
             },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "outcomes": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Replaces the stored outcomes. Send an empty array to clear them. Omit the list to keep them.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "body": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string",
+                                "description": "Required. A nonempty one-line description of the finding."
+                              },
+                              "outcome-id": {
+                                "type": "string",
+                                "description": "Required. An identifier from the task integration, at most 255 characters."
+                              },
+                              "tags": {
+                                "type": "object",
+                                "description": "Each tag group is an array of objects with a string label and an optional level.",
+                                "properties": {
+                                  "Severity": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "Status": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string"
+                                        },
+                                        "level": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "type": {
               "type": "string"
             }
@@ -68,6 +144,7 @@
         },
         "included": {
           "type": "array",
+          "description": "Legacy outcome input. Used only when data.relationships.outcomes.data is omitted.",
           "items": {
             "type": "object",
             "properties": {
@@ -78,40 +155,15 @@
                     "type": "string"
                   },
                   "description": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. A nonempty one-line description of the finding."
                   },
                   "outcome-id": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. An identifier from the task integration, at most 255 characters."
                   },
                   "tags": {
-                    "type": "object",
-                    "properties": {
-                      "Severity": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            }
-                          }
-                        }
-                      },
-                      "Status": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "type": "string"
-                            },
-                            "level": {
-                              "type": "string"
-                            }
-                          }
-                        }
-                      }
-                    }
+                    "description": "Each tag group is an array of objects with a string label and an optional level."
                   },
                   "url": {
                     "type": "string"

@@ -88,20 +88,11 @@ type comparisonResource struct {
 	template *models.AnsibleJobTemplate
 }
 
+// matches reports whether a push that changed paths is for the resource. The files decide about a
+// workspace only, as in Dispatcher.Push.
 func (r comparisonResource) matches(paths []string) bool {
-	if !NeedsFileList(r.value) {
-		return true
-	}
-	files := Files{Paths: paths, Complete: true}
-	switch resource := r.value.(type) {
-	case *models.Workspace:
-		return WorkspaceAffected(resource, files)
-	case *models.AnsiblePlaybook:
-		return PlaybookAffected(resource, files)
-	case *models.AnsibleInventory:
-		return InventoryAffected(resource, files)
-	}
-	return false
+	workspace, ok := r.value.(*models.Workspace)
+	return !ok || !NeedsFileList(workspace) || WorkspaceAffected(workspace, Files{Paths: paths, Complete: true})
 }
 
 // lockComparisonResource reads only rows of this organization. An inventory's sync lock precedes

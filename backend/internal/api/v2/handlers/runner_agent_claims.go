@@ -86,9 +86,21 @@ type startedClaim struct {
 	queuedAt, claimedAt *time.Time
 }
 
-// startExpectedClaim stores the claim and its SQL effects. The caller records queue time after
-// its outermost transaction commits.
+// startExpectedClaim stores the claim, its usage record and its SQL effects. The caller records queue
+// time after its outermost transaction commits.
 func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, runnerID uuid.UUID, req runnercontract.JobStartRequest) (startedClaim, error) {
+	return h.claimExpected(ctx, id, runnerID, req, repository.OpenUsageExecution)
+}
+
+// claimForFailure is startExpectedClaim for a report that the start failed: an offer the launcher never
+// started is claimed only to be ended, which is no execution and leaves no usage record.
+func (h *RunnerAgentHandler) claimForFailure(ctx context.Context, id string, runnerID uuid.UUID, req runnercontract.JobStartRequest) (startedClaim, error) {
+	return h.claimExpected(ctx, id, runnerID, req, func(*gorm.DB, string, string, int, uuid.UUID, uuid.UUID) error { return nil })
+}
+
+func (h *RunnerAgentHandler) claimExpected(ctx context.Context, id string, runnerID uuid.UUID, req runnercontract.JobStartRequest,
+	openUsage func(tx *gorm.DB, kind, workID string, attempt int, organizationID, runnerID uuid.UUID) error,
+) (startedClaim, error) {
 	kind := models.JobTypeAnsibleJob
 	var jobID uuid.UUID
 	switch {
@@ -199,7 +211,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		default:
 			return repository.ErrInvalidClaim
 		}
-		if err := repository.OpenUsageExecution(tx, usageKind, id, result.Attempt, organizationID, runnerID); err != nil {
+		if err := openUsage(tx, usageKind, id, result.Attempt, organizationID, runnerID); err != nil {
 			return err
 		}
 		keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)

@@ -280,6 +280,7 @@ func setupErrorEnvelopeOn(t *testing.T, db *gorm.DB) *errorEnvelopeFixture {
 	router.GET("/ansible/schedules/:schedule_id", scheduleHandler.Get)
 	jobHandler := NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, authService, rbacService)
 	router.GET("/ansible/jobs/:id", jobHandler.Get)
+	router.POST("/ansible/jobs/:id/actions/cancel", jobHandler.Cancel)
 	router.GET("/organizations/:name/ansible/jobs", jobHandler.ListByOrganization)
 	router.GET("/ansible/schedules/:schedule_id/upcoming-runs", scheduleHandler.UpcomingRuns)
 	router.GET("/organizations/:name/ansible/schedules/upcoming-runs", scheduleHandler.ListUpcomingRuns)

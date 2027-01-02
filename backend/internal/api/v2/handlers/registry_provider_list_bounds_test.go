@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,8 +30,9 @@ import (
 
 type providerListPage struct {
 	Meta struct {
-		Limit      int `json:"limit"`
-		NextOffset int `json:"next_offset"`
+		Limit      int    `json:"limit"`
+		NextOffset int    `json:"next_offset"`
+		NextURL    string `json:"next_url"`
 	} `json:"meta"`
 	Providers []struct {
 		Name string `json:"name"`
@@ -182,6 +185,88 @@ func TestRegistryProviderListPagingHidesPrivateProviders(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRegistryProviderNextURLKeepsFilters: following next_url walks the same filtered set, so a page
+// neither repeats a provider nor skips one.
+func TestRegistryProviderNextURLKeepsFilters(t *testing.T) {
+	db := setupTestDBForProvider(t)
+	prefix := "nexturl" + uuid.NewString()[:8]
+	var orgs []*models.Organization
+	t.Cleanup(func() {
+		for _, org := range orgs {
+			db.Exec("DELETE FROM provider_versions WHERE provider_id IN (SELECT id FROM providers WHERE organization_id = ?)", org.ID)
+			db.Exec("DELETE FROM providers WHERE organization_id = ?", org.ID)
+			db.Exec("DELETE FROM organizations WHERE id = ?", org.ID)
+		}
+	})
+	acme := setupTestOrgForProvider(t, db)
+	orgs = append(orgs, acme)
+	ops := setupTestOrgForProvider(t, db)
+	orgs = append(orgs, ops)
+	newest := time.Now()
+	for i, p := range []struct {
+		org      *models.Organization
+		name     string
+		verified bool
+	}{{ops, "c", false}, {acme, "v", true}, {acme, "a", false}, {acme, "b", false}} {
+		row := &models.Provider{
+			ID: uuid.New(), OrganizationID: p.org.ID, Name: prefix + "-" + p.name, Description: prefix + " a&b",
+			RegistryName: "public", Namespace: p.org.Name, Verified: p.verified, CreatedAt: newest.Add(-time.Duration(i) * time.Minute),
+		}
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("creating a provider: %v", err)
+		}
+		if err := db.Create(&models.ProviderVersion{ProviderID: row.ID, Version: "1.0.0", Protocols: "5.0"}).Error; err != nil {
+			t.Fatalf("creating a provider version: %v", err)
+		}
+	}
+	router := providerListRouter(t, db)
+	for _, path := range []string{
+		fmt.Sprintf("/v1/providers/search?q=%s&namespace=%s&verified=false&limit=1", prefix, acme.Name),
+		fmt.Sprintf("/v1/providers/search?q=%s&namespace=%s&verified=false&limit=1", url.QueryEscape(prefix+" a&b"), acme.Name),
+		fmt.Sprintf("/v1/providers/%s?verified=false&limit=1", acme.Name),
+	} {
+		var got []string
+		for next := path; next != "" && len(got) < 5; {
+			page := getProviderPage(t, router, next, "")
+			for _, p := range page.Providers {
+				got = append(got, p.Name)
+			}
+			next = page.Meta.NextURL
+		}
+		if want := []string{prefix + "-a", prefix + "-b"}; !slices.Equal(got, want) {
+			t.Errorf("%s: walked %v, want %v", path, got, want)
+		}
+	}
+}
+
+// TestRegistryProviderSearchIsLiteral: an underscore in the query is a character, not a wildcard.
+func TestRegistryProviderSearchIsLiteral(t *testing.T) {
+	db := setupTestDBForProvider(t)
+	var org *models.Organization
+	t.Cleanup(func() {
+		if org != nil {
+			db.Exec("DELETE FROM provider_versions WHERE provider_id IN (SELECT id FROM providers WHERE organization_id = ?)", org.ID)
+			db.Exec("DELETE FROM providers WHERE organization_id = ?", org.ID)
+			db.Exec("DELETE FROM organizations WHERE id = ?", org.ID)
+		}
+	})
+	org = setupTestOrgForProvider(t, db)
+	prefix := "literal" + uuid.NewString()[:8]
+	for _, name := range []string{prefix + "_net", prefix + "-net"} {
+		p := &models.Provider{ID: uuid.New(), OrganizationID: org.ID, Name: name, RegistryName: "public", Namespace: org.Name}
+		if err := db.Create(p).Error; err != nil {
+			t.Fatalf("creating a provider: %v", err)
+		}
+		if err := db.Create(&models.ProviderVersion{ProviderID: p.ID, Version: "1.0.0", Protocols: "5.0"}).Error; err != nil {
+			t.Fatalf("creating a provider version: %v", err)
+		}
+	}
+	page := getProviderPage(t, providerListRouter(t, db), "/v1/providers/search?q="+prefix+"_net", "")
+	if len(page.Providers) != 1 || page.Providers[0].Name != prefix+"_net" {
+		t.Errorf("found %v, want only the name with the underscore", page.Providers)
+	}
 }
 
 // TestRegistryModuleListPagingHidesOtherOrganizations: modules are private to their organization, so

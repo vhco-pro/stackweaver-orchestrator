@@ -541,6 +541,8 @@ type StateVersionResourceAttributes struct {
 	Provider      string `json:"provider"`
 	Module        string `json:"module"`
 	InstanceCount int    `json:"instance-count"`
+	// StateVersionID is the state version that holds the resource, for a request to remove it.
+	StateVersionID string `json:"state-version-id"`
 }
 
 // StateVersionOutputAttributes is one materialized output. Value carries the JSON shape Terraform produced. Type is TFE's short name (outputShortType), which

@@ -13,6 +13,7 @@
             "organization_id": "\u003cuuid\u003e",
             "organization_name": "demo",
             "platform": "ansible",
+            "queued": false,
             "started_at": "\u003ctimestamp\u003e",
             "status": "running"
           },
@@ -23,6 +24,7 @@
             "organization_id": "\u003cuuid\u003e",
             "organization_name": "demo",
             "platform": "ansible",
+            "queued": false,
             "started_at": "\u003ctimestamp\u003e",
             "status": "running"
           },
@@ -33,8 +35,9 @@
             "organization_id": "\u003cuuid\u003e",
             "organization_name": "demo",
             "platform": "terraform",
+            "queued": false,
             "started_at": "\u003ctimestamp\u003e",
-            "status": "applying"
+            "status": "planning"
           }
         ],
         "truncated": false

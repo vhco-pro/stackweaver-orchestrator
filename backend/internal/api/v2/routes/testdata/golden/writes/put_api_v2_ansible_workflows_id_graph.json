@@ -6,7 +6,7 @@
     "body": {
       "data": {
         "attributes": {
-          "graph-revision": "44e1d2876edcb066bfe21d3186573fa555d8336a715e34aaa4c1e2549f01c454"
+          "graph-revision": "\u003crevision\u003e"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
@@ -356,6 +356,7 @@
     "bound_type": "ansible.ReplaceWorkflowGraphRequest"
   },
   "status": 200,
+  "credential": "api-token",
   "response": {
     "data": {
       "attributes": {

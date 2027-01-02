@@ -78,7 +78,7 @@ func TestRunTaskValidators(t *testing.T) {
 	if !validEnforcementLevel("advisory") || !validEnforcementLevel("mandatory") || validEnforcementLevel("blocking") {
 		t.Fatal("enforcement level validation wrong")
 	}
-	if validTaskURL("ftp://x") || validTaskURL("not a url") || !validTaskURL("https://tasks.example.com/hook") {
+	if validTaskURL("ftp://x") || validTaskURL("not a url") || validTaskURL("https://:443/hook") || !validTaskURL("https://tasks.example.com/hook") {
 		t.Fatal("url validation wrong")
 	}
 }

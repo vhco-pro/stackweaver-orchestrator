@@ -25,8 +25,8 @@ type OrgMembershipAttributes struct {
 	Name      string  `json:"name"`
 }
 
-// OrgMembershipRelationships: teams starts empty and is filled by the list/show handlers once
-// the user's teams are fetched - the typed equivalent of the map mutation they used to do.
+// OrgMembershipRelationships starts with an empty teams relationship until the caller's visible
+// teams for that membership are known.
 type OrgMembershipRelationships struct {
 	Organization jsonapi.Relationship     `json:"organization"`
 	User         jsonapi.Relationship     `json:"user"`
@@ -112,6 +112,7 @@ type TeamPermissions struct {
 // TeamAttributes is the teams attribute block. SSOTeamID is a pointer: present as null.
 type TeamAttributes struct {
 	Name                       string                           `json:"name"`
+	Description                string                           `json:"description"`
 	Visibility                 string                           `json:"visibility"`
 	UsersCount                 int                              `json:"users-count"`
 	AllowMemberTokenManagement bool                             `json:"allow-member-token-management"`
@@ -724,6 +725,8 @@ type DashboardExecution struct {
 	Detail           string `json:"detail"`
 	Status           string `json:"status"`
 	StartedAt        string `json:"started_at"`
+	// Queued is a confirmed apply that no launcher claimed yet. Its status is applying all the same.
+	Queued bool `json:"queued"`
 }
 
 // DashboardOperationsAttributes carries the live list and whether it was cut short.

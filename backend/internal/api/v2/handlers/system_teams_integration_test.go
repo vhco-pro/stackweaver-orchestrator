@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -176,6 +177,8 @@ func setupSystemTeams(t *testing.T) *systemTeamsFixture {
 	f.router.PATCH("/api/v2/teams/:id", teamH.UpdateByID)
 	f.router.GET("/api/v2/teams/:id", teamH.GetByID)
 	f.router.GET("/api/v2/organizations/:name/teams", teamH.List)
+	f.router.POST("/api/v2/organizations/:name/organization-memberships", memberH.Create)
+	f.router.PATCH("/api/v2/organization-memberships/:id", memberH.Update)
 	f.router.DELETE("/api/v2/organization-memberships/:id", memberH.Delete)
 	f.router.DELETE("/api/v2/teams/:id/relationships/organization-memberships", teamMemberH.RemoveOrganizationMemberships)
 	f.router.DELETE("/api/v2/teams/:id/relationships/users", teamMemberH.RemoveUsers)
@@ -295,6 +298,173 @@ func TestSystemTeams_OnlyAnOwnerChangesTheOwnersTeam(t *testing.T) {
 	f.call(t, "owner", http.MethodPatch, byID, body, http.StatusOK)
 }
 
+func TestOrganizationMembershipUpdate_ReturnsVisibleTeams(t *testing.T) {
+	f := setupSystemTeams(t)
+	secretTeam := f.teams["viewers"]
+	if err := f.db.Model(secretTeam).Update("visibility", "secret").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&models.TeamMember{TeamID: secretTeam.ID, UserID: f.users["dev"].ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := f.members["dev"].ID.String()
+	body := `{"data":{"type":"organization-memberships","id":"` + id + `","attributes":{"role":"member"}}}`
+	for _, tc := range []struct {
+		caller string
+		want   map[string]bool
+	}{
+		{"owner", map[string]bool{f.teams["devs"].ID.String(): true, secretTeam.ID.String(): true}},
+		{"manager", map[string]bool{f.teams["devs"].ID.String(): true}},
+	} {
+		t.Run(tc.caller, func(t *testing.T) {
+			code, raw := storedAsSentCall(t, f.router, http.MethodPatch, "/api/v2/organization-memberships/"+id, f.users[tc.caller].ID, body)
+			if code != http.StatusOK {
+				t.Fatalf("updating membership returned %d, want 200 (%s)", code, raw)
+			}
+			var response struct {
+				Data OrgMembershipResource `json:"data"`
+			}
+			if err := json.Unmarshal(raw, &response); err != nil {
+				t.Fatal(err)
+			}
+			if response.Data.Relationships == nil {
+				t.Fatal("membership response has no relationships")
+			}
+			teams := response.Data.Relationships.Teams.Data
+			got := make(map[string]bool)
+			for _, team := range teams {
+				got[team.ID] = team.Type == "teams"
+			}
+			if len(teams) != len(tc.want) || !maps.Equal(got, tc.want) {
+				t.Errorf("membership teams = %v, want %v", teams, tc.want)
+			}
+		})
+	}
+}
+
+func TestOrganizationMembershipUpdate_ReadsTeamsFromOneSnapshot(t *testing.T) {
+	f := setupSystemTeams(t)
+	team := f.teams["viewers"]
+	dev := f.users["dev"]
+	const callback = "test:change_team_after_reading_visibility"
+	changed := false
+	queries := f.db.Callback().Query()
+	if err := queries.After("gorm:query").Register(callback, func(read *gorm.DB) {
+		if changed || read.Statement.Table != "teams" || !strings.Contains(read.Statement.SQL.String(), "LOWER(TRIM(visibility))") {
+			return
+		}
+		changed = true
+		// Commit on a separate connection after the visibility read and before the assignment read.
+		err := f.db.WithContext(t.Context()).Transaction(func(write *gorm.DB) error {
+			if err := write.Model(team).Update("visibility", "secret").Error; err != nil {
+				return err
+			}
+			return write.Create(&models.TeamMember{TeamID: team.ID, UserID: dev.ID}).Error
+		})
+		if err != nil {
+			_ = read.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := queries.Remove(callback); err != nil {
+			t.Error(err)
+		}
+	})
+
+	id := f.members["dev"].ID.String()
+	body := `{"data":{"type":"organization-memberships","id":"` + id + `"}}`
+	patch := func(caller string) []jsonapi.ResourceID {
+		t.Helper()
+		code, raw := storedAsSentCall(t, f.router, http.MethodPatch, "/api/v2/organization-memberships/"+id, f.users[caller].ID, body)
+		if code != http.StatusOK {
+			t.Fatalf("updating membership returned %d, want 200 (%s)", code, raw)
+		}
+		var response struct {
+			Data OrgMembershipResource `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			t.Fatal(err)
+		}
+		if response.Data.Relationships == nil {
+			t.Fatal("membership response has no relationships")
+		}
+		return response.Data.Relationships.Teams.Data
+	}
+	visible := jsonapi.ResourceID{ID: f.teams["devs"].ID.String(), Type: "teams"}
+	if got := patch("manager"); !slices.Equal(got, []jsonapi.ResourceID{visible}) {
+		t.Errorf("manager's membership teams = %v, want only the existing visible team %v", got, visible)
+	}
+	if !changed {
+		t.Fatal("the assignment change did not run")
+	}
+	secret := jsonapi.ResourceID{ID: team.ID.String(), Type: "teams"}
+	if got := patch("owner"); !slices.Contains(got, secret) {
+		t.Errorf("owner's membership teams = %v, want the newly assigned team %v", got, secret)
+	}
+}
+
+// An owner removes the member and adds them again while the update reads: the old identifier is gone,
+// so the answer must not carry it beside the teams of the new membership.
+func TestOrganizationMembershipUpdate_RemovedMeanwhile(t *testing.T) {
+	f := setupSystemTeams(t)
+	old := f.members["dev"]
+	const callback = "test:replace_membership_before_the_snapshot"
+	changed := false
+	queries := f.db.Callback().Query()
+	if err := queries.After("gorm:query").Register(callback, func(read *gorm.DB) {
+		if changed || read.Statement.Table != "organizations" {
+			return
+		}
+		changed = true
+		if err := f.db.Delete(&models.OrganizationMember{}, "id = ?", old.ID).Error; err != nil {
+			_ = read.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := queries.Remove(callback); err != nil {
+			t.Error(err)
+		}
+	})
+
+	body := `{"data":{"type":"organization-memberships","id":"` + old.ID.String() + `"}}`
+	code, raw := storedAsSentCall(t, f.router, http.MethodPatch, "/api/v2/organization-memberships/"+old.ID.String(), f.users["owner"].ID, body)
+	if !changed {
+		t.Fatal("the membership was not removed during the request")
+	}
+	if code != http.StatusNotFound {
+		t.Errorf("updating a membership removed meanwhile = %d, want 404 (%s)", code, raw)
+	}
+}
+
+func TestTeamWrites_ReturnStoredDescription(t *testing.T) {
+	f := setupSystemTeams(t)
+	createPath := "/api/v2/organizations/" + f.org.Name + "/teams"
+	check := func(method, path, body string, status int, description string) string {
+		t.Helper()
+		code, raw := storedAsSentCall(t, f.router, method, path, f.users["owner"].ID, body)
+		if code != status {
+			t.Fatalf("%s %s returned %d, want %d (%s)", method, path, code, status, raw)
+		}
+		var response struct {
+			Data jsonapi.Resource[map[string]any] `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &response); err != nil {
+			t.Fatal(err)
+		}
+		if got := response.Data.Attributes["description"]; got != description {
+			t.Errorf("%s %s description = %v, want %q", method, path, got, description)
+		}
+		return response.Data.ID
+	}
+	id := check(http.MethodPost, createPath, `{"data":{"type":"teams","attributes":{"name":"release","description":"Release team"}}}`, http.StatusCreated, "Release team")
+	check(http.MethodPatch, "/api/v2/teams/"+id, `{"data":{"type":"teams","attributes":{"description":"Release engineering"}}}`, http.StatusOK, "Release engineering")
+	check(http.MethodGet, "/api/v2/teams/"+id, "", http.StatusOK, "Release engineering")
+}
+
 func TestOrganizationMembershipDelete_EndsTheMembersTeams(t *testing.T) {
 	f := setupSystemTeams(t)
 	dev := f.users["dev"].ID
@@ -334,6 +504,29 @@ func TestOrganizationMembershipDelete_EndsTheMembersTeams(t *testing.T) {
 	}
 	if n := f.teamRows(t, "dev"); n != 1 {
 		t.Errorf("the removed member has %d team rows, want the other organization's one", n)
+	}
+}
+
+func TestOrganizationMembershipCreate_RejectsMalformedInvitationEmail(t *testing.T) {
+	f := setupSystemTeams(t)
+	local := "invite-" + uuid.NewString()
+	for _, email := range []string{local + ".example.test", local + "@", "Invitee <" + local + "@example.test>"} {
+		users := f.db.Model(&models.User{}).Select("id").Where("email = ?", email)
+		t.Cleanup(func() {
+			if err := f.db.Where("organization_id = ? AND user_id IN (?)", f.org.ID, users).Delete(&models.OrganizationMember{}).Error; err != nil {
+				t.Errorf("removing test invitation: %v", err)
+			}
+			if err := f.db.Where("email = ?", email).Delete(&models.User{}).Error; err != nil {
+				t.Errorf("removing test invitee: %v", err)
+			}
+		})
+		body := storedAsSentDocument(t, "organization-memberships", map[string]any{"email": email})
+		path := "/api/v2/organizations/" + f.org.Name + "/organization-memberships"
+		f.call(t, "owner", http.MethodPost, path, body, http.StatusUnprocessableEntity)
+		var count int64
+		if err := f.db.Model(&models.User{}).Where("email = ?", email).Count(&count).Error; err != nil || count != 0 {
+			t.Errorf("invitee rows for %q = %d, want 0 (error: %v)", email, count, err)
+		}
 	}
 }
 

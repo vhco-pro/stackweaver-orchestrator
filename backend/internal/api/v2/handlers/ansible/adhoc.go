@@ -189,7 +189,8 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		}
 	}
 
-	if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, projectID, inventory, attrs.CredentialID != "", "Inventory not found") {
+	named, ok := authorizeAdHoc(c, h.rbacService, h.jobService, user.ID, projectID, inventory, attrs.CredentialID != "", "Inventory not found")
+	if !ok {
 		return
 	}
 
@@ -268,6 +269,8 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		DiffMode:      attrs.DiffMode.Value,
 		ExtraVars:     models.JobExtraVars(attrs.ExtraVars),
 		CreatedBy:     &user.ID,
+
+		InventoriesChecked: named,
 	})
 	// The service holds the project, the credentials, the pool, the limit, the arguments and the
 	// extra variables to its own rules, since it is what a relaunch goes through too, with no

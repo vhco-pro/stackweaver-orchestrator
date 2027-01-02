@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "d0ceaf5c08c1ad741d75f6e6fbee790253343b79dd02d6987158a2a35f2096cb",
+  "fingerprint": "845d2a5ed70c27194c2d5ff62bf87b47c7bda486e26ca89144992f99f1fa4831",
   "operations": [
     {
       "key": "delete-api-v2-admin-terraform-versions-id",
@@ -22486,8 +22486,7 @@
           {
             "flag": "key",
             "pointer": "/data/attributes/key",
-            "type": "string",
-            "required": true
+            "type": "string"
           },
           {
             "flag": "sensitive",
@@ -24199,8 +24198,7 @@
           {
             "flag": "key",
             "pointer": "/data/attributes/key",
-            "type": "string",
-            "required": true
+            "type": "string"
           },
           {
             "flag": "sensitive",
@@ -25131,6 +25129,11 @@
             "pointer": "/data/attributes/address",
             "type": "string",
             "required": true
+          },
+          {
+            "flag": "state-version-id",
+            "pointer": "/data/attributes/state-version-id",
+            "type": "string"
           }
         ],
         "constants": [
@@ -25277,8 +25280,7 @@
           {
             "flag": "key",
             "pointer": "/data/attributes/key",
-            "type": "string",
-            "required": true
+            "type": "string"
           },
           {
             "flag": "sensitive",
@@ -25303,6 +25305,63 @@
           "workspace",
           "vars",
           "create"
+        ],
+        "flags": {
+          "id": "id"
+        }
+      }
+    },
+    {
+      "key": "put-api-v2-ansible-workflows-id-graph",
+      "method": "PUT",
+      "path": "/api/v2/ansible/workflows/{id}/graph",
+      "summary": "PUT /api/v2/ansible/workflows/:id/graph",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-workflows-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "write",
+      "request": {
+        "media-type": "application/vnd.api+json",
+        "schema": {
+          "$ref": "#/schemas/put-api-v2-ansible-workflows-id-graph-request"
+        },
+        "schema-source": "type",
+        "fields": [
+          {
+            "flag": "graph-revision",
+            "pointer": "/data/attributes/graph-revision",
+            "type": "string"
+          }
+        ],
+        "constants": [
+          {
+            "pointer": "/data/type",
+            "value": "ansible-workflows"
+          }
+        ]
+      },
+      "cli": {
+        "command": [
+          "ansible",
+          "workflow",
+          "graph",
+          "update"
         ],
         "flags": {
           "id": "id"
@@ -25589,11 +25648,6 @@
       "method": "GET",
       "path": "/api/v2/ansible/playbooks/{id}/snapshot-file",
       "reason": "no recorded success"
-    },
-    {
-      "method": "PUT",
-      "path": "/api/v2/ansible/workflows/{id}/graph",
-      "reason": "the write recording does not identify its credential"
     },
     {
       "method": "GET",
@@ -31530,6 +31584,9 @@
                   "permissions": {
                     "type": "object",
                     "properties": {
+                      "can-approve": {
+                        "type": "boolean"
+                      },
                       "can-cancel": {
                         "type": "boolean"
                       },
@@ -31732,6 +31789,9 @@
                 "permissions": {
                   "type": "object",
                   "properties": {
+                    "can-approve": {
+                      "type": "boolean"
+                    },
                     "can-cancel": {
                       "type": "boolean"
                     },
@@ -31845,6 +31905,9 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "approval-message": {
+                    "type": "string"
+                  },
                   "denied": {
                     "type": "boolean"
                   },
@@ -31883,9 +31946,13 @@
                   "status-reason": {
                     "type": "string"
                   },
+                  "sync-status": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "withheld-artifact-names": {
                     "type": "array",
-                    "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
+                    "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB, on an approval or an inventory sync too, which then passes none of them on). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
                     "items": {
                       "type": "object",
                       "properties": {
@@ -31907,6 +31974,23 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "job-template": {
                     "type": "object",
                     "properties": {
@@ -33046,6 +33130,9 @@
                       },
                       "platform": {
                         "type": "string"
+                      },
+                      "queued": {
+                        "type": "boolean"
                       },
                       "started_at": {
                         "type": "string",
@@ -38036,6 +38123,9 @@
                   "deletion-retention-days": {
                     "type": "integer"
                   },
+                  "description": {
+                    "type": "string"
+                  },
                   "email": {
                     "type": "string"
                   },
@@ -38333,6 +38423,9 @@
                 },
                 "deletion-retention-days": {
                   "type": "integer"
+                },
+                "description": {
+                  "type": "string"
                 },
                 "email": {
                   "type": "string"
@@ -44917,6 +45010,11 @@
                         "format": "date-time",
                         "nullable": true
                       },
+                      "started-at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                      },
                       "status": {
                         "type": "string"
                       }
@@ -48021,7 +48119,8 @@
                   "type": "boolean"
                 },
                 "key": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. An empty key returns 422."
                 },
                 "sensitive": {
                   "type": "boolean"
@@ -48029,10 +48128,7 @@
                 "value": {
                   "type": "string"
                 }
-              },
-              "required": [
-                "key"
-              ]
+              }
             },
             "type": {
               "type": "string"
@@ -49768,7 +49864,8 @@
                   "type": "boolean"
                 },
                 "key": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. An empty key returns 422."
                 },
                 "sensitive": {
                   "type": "boolean"
@@ -49776,10 +49873,7 @@
                 "value": {
                   "type": "string"
                 }
-              },
-              "required": [
-                "key"
-              ]
+              }
             },
             "type": {
               "type": "string"
@@ -50136,6 +50230,10 @@
               "properties": {
                 "address": {
                   "type": "string"
+                },
+                "state-version-id": {
+                  "type": "string",
+                  "description": "The state version the caller looked at. When another version is current, the request is refused with 409."
                 }
               },
               "required": [
@@ -50302,7 +50400,8 @@
                   "type": "boolean"
                 },
                 "key": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. An empty key returns 422."
                 },
                 "sensitive": {
                   "type": "boolean"
@@ -50310,10 +50409,7 @@
                 "value": {
                   "type": "string"
                 }
-              },
-              "required": [
-                "key"
-              ]
+              }
             },
             "type": {
               "type": "string"
@@ -50943,6 +51039,239 @@
           }
         }
       }
+    },
+    "put-api-v2-ansible-workflows-id-graph-request": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "graph-revision": {
+                  "type": "string",
+                  "description": "Required. The graph-revision of the workflow as it was read. One that is no longer stored returns 409 and changes nothing."
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "description": "A nonempty ID must identify the workflow selected by the URL."
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "edges": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Required. At most 2,000 links. A stored link that is not listed is deleted.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "condition": {
+                                "type": "string",
+                                "description": "One of on_success, on_failure and always. Omission means on_success."
+                              }
+                            }
+                          },
+                          "relationships": {
+                            "type": "object",
+                            "properties": {
+                              "source-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "lid": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "target-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "lid": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string",
+                            "description": "Send ansible-workflow-edges."
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "nodes": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Required. At most 500 steps. A stored step that is not listed is deleted.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "all-parents-must-converge": {
+                                "type": "boolean"
+                              },
+                              "approval-message": {
+                                "type": "string"
+                              },
+                              "approval-timeout": {
+                                "type": "integer"
+                              },
+                              "extra-vars": {
+                                "type": "string"
+                              },
+                              "identifier": {
+                                "type": "string",
+                                "description": "Required. A blank identifier returns 422."
+                              },
+                              "limit": {
+                                "type": "string"
+                              },
+                              "node-type": {
+                                "type": "string",
+                                "description": "Required. Omission returns 422. Use job_template, inventory_sync or approval."
+                              },
+                              "position-x": {
+                                "type": "number"
+                              },
+                              "position-y": {
+                                "type": "number"
+                              },
+                              "skip-tags": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "type": "string"
+                              },
+                              "verbosity": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "id": {
+                            "type": "string",
+                            "description": "The ID of a stored step. Send id or lid, not both."
+                          },
+                          "lid": {
+                            "type": "string",
+                            "description": "A name of your choice for a new step, which links in the same request use."
+                          },
+                          "relationships": {
+                            "type": "object",
+                            "properties": {
+                              "credential": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "inventory": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "inventory-source": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "job-template": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string",
+                            "description": "Send ansible-workflow-nodes."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string",
+              "description": "Send ansible-workflows. A missing or different type returns 400."
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
     },
     "put-api-v2-organizations-name-ansible-config-request": {
       "type": "object",
@@ -53742,6 +54071,10 @@
                           "type": "string",
                           "format": "date-time"
                         },
+                        "started-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
                         "status": {
                           "type": "string"
                         }
@@ -54147,6 +54480,10 @@
                         "type": "string"
                       },
                       "scheduled-for": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "started-at": {
                         "type": "string",
                         "format": "date-time"
                       },
@@ -55725,6 +56062,9 @@
                   "allow-member-token-management": {
                     "type": "boolean"
                   },
+                  "description": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -55965,6 +56305,9 @@
               "properties": {
                 "allow-member-token-management": {
                   "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
                 },
                 "name": {
                   "type": "string"

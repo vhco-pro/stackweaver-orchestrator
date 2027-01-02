@@ -64,6 +64,7 @@
         "limit": "",
         "name": "patch-and-verify #\u003cunix-time\u003e",
         "permissions": {
+          "can-approve": true,
           "can-cancel": true,
           "can-relaunch": false
         },

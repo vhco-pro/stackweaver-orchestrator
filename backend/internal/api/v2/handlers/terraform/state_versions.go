@@ -117,7 +117,8 @@ type RemoveResourceRequest struct {
 	Data *struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Address string `json:"address" binding:"required"`
+			Address        string `json:"address" binding:"required"`
+			StateVersionID string `json:"state-version-id,omitempty" doc:"The state version the caller looked at. When another version is current, the request is refused with 409."`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
@@ -636,6 +637,8 @@ func buildMaterializedResources(rows []models.StateVersionResource) []jsonapi.Re
 				Provider:      r.Provider,
 				Module:        r.Module,
 				InstanceCount: r.InstanceCount,
+
+				StateVersionID: r.StateVersionID,
 			},
 		})
 	}
@@ -975,6 +978,11 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		apierror.Internal(c, "Failed to create state version", errors.New("state storage unavailable"))
 		return
 	}
+	// A state beyond the profile could be stored but never downloaded again.
+	capacity := h.stateService.PublicationCapacity()
+	if apierror.StatePublication(c, capacity.RefuseOversized(workspace.StatePublicationProfile, int64(len(raw)))) {
+		return
+	}
 	// The object is written first, under a key of its own: a failed write then leaves no version row
 	// and does not raise the workspace's state generation.
 	staged, err := h.stateService.StageState(ctx, workspaceID, raw)
@@ -988,6 +996,10 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	err = h.stateService.PublishStaged(ctx, staged, func(tx *gorm.DB) (bool, error) {
 		fresh, err := repository.NewWorkspaceRepository(tx).GetByID(workspaceID)
 		if err != nil {
+			return false, err
+		}
+		// Somebody may have chosen a smaller profile meanwhile.
+		if err := capacity.RefuseOversized(fresh.StatePublicationProfile, int64(len(raw))); err != nil {
 			return false, err
 		}
 		lock, err := repository.NewStateLockRepository(tx).GetByWorkspace(workspaceID)
@@ -1024,6 +1036,9 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	})
 	switch {
 	case apierror.StateMutationConflict(c, err), apierror.StateUnreadable(c, compareErr):
+		return
+	case errors.Is(err, state.ErrPublicationSize):
+		apierror.StatePublication(c, err)
 		return
 	case errors.Is(err, repository.ErrStateSerialRegression):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "incoming state serial is older than the current state version")
@@ -1155,7 +1170,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	version, err := h.stateService.RemoveResource(ctx, workspaceID, workspace.ProjectID, req.Address)
+	version, err := h.stateService.RemoveResource(ctx, workspaceID, workspace.ProjectID, req.Address, req.StateVersionID)
 	if err != nil {
 		if apierror.StateMutationConflict(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 			return
@@ -1171,7 +1186,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		}
 
 		var locked *repository.StateLockedError
-		if errors.As(err, &locked) || errors.Is(err, repository.ErrWorkspaceLockedByRun) {
+		if errors.As(err, &locked) || errors.Is(err, repository.ErrWorkspaceLockedByRun) || errors.Is(err, state.ErrStateChanged) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 			return
 		}

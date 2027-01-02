@@ -5,6 +5,7 @@ package jsonapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,9 +20,11 @@ import (
 type UnknownMembers struct{ pointer string }
 
 // ReadUnknownMembers reads the request body, leaves it to be bound, and looks in it for a member that is
-// neither data, one of type, id and attributes in it, nor one of the named attributes. A body that is not
-// such a document has none: binding it says what is wrong. It writes the answer and returns false when the
-// body cannot be read.
+// neither one a JSON:API resource document may have nor one of the named attributes. None of these endpoints
+// reads a relationship, so a document that names one is refused too. Names match as binding
+// matches them, whatever their case. A body that is not such a document has none: binding it says what is
+// wrong. It writes the answer and returns false when the body cannot be read or holds more than one
+// document, because binding reads only the first.
 func ReadUnknownMembers(c *gin.Context, attributes ...string) (UnknownMembers, bool) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -33,39 +36,56 @@ func ReadUnknownMembers(c *gin.Context, attributes ...string) (UnknownMembers, b
 		return UnknownMembers{}, false
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	return UnknownMembers{pointer: firstUnknown(body, attributes)}, true
+
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	var document json.RawMessage
+	if decoder.Decode(&document) != nil {
+		return UnknownMembers{}, true
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		WriteError(c, http.StatusBadRequest, TitleBadRequest, "The request body must hold one JSON document")
+		return UnknownMembers{}, false
+	}
+	return UnknownMembers{pointer: firstUnknown(document, attributes)}, true
 }
 
-func firstUnknown(body []byte, attributes []string) string {
-	var document, data, values map[string]json.RawMessage
-	unknown := func(members map[string]json.RawMessage, prefix string, known ...string) string {
-		var names []string
-		for name := range members {
-			if !slices.Contains(known, name) {
-				names = append(names, name)
+func firstUnknown(document json.RawMessage, attributes []string) string {
+	return unknownMember(document, "/", []string{"data", "included", "jsonapi", "links", "meta"}, func(_ string, data json.RawMessage) string {
+		return unknownMember(data, "/data/", []string{"attributes", "id", "lid", "links", "meta", "relationships", "type"}, func(name string, values json.RawMessage) string {
+			if name == "relationships" {
+				return unknownMember(values, "/data/relationships/", nil, nil)
 			}
-		}
-		if len(names) == 0 {
+			return unknownMember(values, "/data/attributes/", attributes, nil)
+		})
+	})
+}
+
+// unknownMember returns the pointer of the first member of object that is not known, or what inside finds
+// in the members that hold the next level: the first known one and relationships. It reads every occurrence of a
+// repeated name, because binding does.
+func unknownMember(object json.RawMessage, prefix string, known []string, inside func(string, json.RawMessage) string) string {
+	decoder := json.NewDecoder(bytes.NewReader(object))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return ""
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		var value json.RawMessage
+		if err != nil || !ok || decoder.Decode(&value) != nil {
 			return ""
 		}
-		return prefix + strings.NewReplacer("~", "~0", "/", "~1").Replace(slices.Min(names))
+		i := slices.IndexFunc(known, func(k string) bool { return strings.EqualFold(k, name) })
+		if i < 0 {
+			return prefix + strings.NewReplacer("~", "~0", "/", "~1").Replace(name)
+		}
+		if inside != nil && (i == 0 || known[i] == "relationships") {
+			if pointer := inside(known[i], value); pointer != "" {
+				return pointer
+			}
+		}
 	}
-	if json.Unmarshal(body, &document) != nil {
-		return ""
-	}
-	if pointer := unknown(document, "/", "data", "jsonapi"); pointer != "" {
-		return pointer
-	}
-	if json.Unmarshal(document["data"], &data) != nil {
-		return ""
-	}
-	if pointer := unknown(data, "/data/", "type", "id", "attributes"); pointer != "" {
-		return pointer
-	}
-	if json.Unmarshal(data["attributes"], &values) != nil {
-		return ""
-	}
-	return unknown(values, "/data/attributes/", attributes...)
+	return ""
 }
 
 // Refuse answers 422 at the first unknown member and returns true, or returns false when there is none.

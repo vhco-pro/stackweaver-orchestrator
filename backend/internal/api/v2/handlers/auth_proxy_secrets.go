@@ -16,6 +16,8 @@ import (
 const (
 	decoyKeyLabel         = "stackweaver-auth-proxy-decoy-ids-v1"
 	sessionCookieKeyLabel = "stackweaver-auth-proxy-session-cookie-v1"
+	// sessionCookieSealLabel derives the encryption key of the sign-in cookie from the cookie key.
+	sessionCookieSealLabel = "stackweaver-auth-proxy-session-cookie-seal-v1"
 )
 
 // deriveSigningKeys domain-separates token keys. In local development the

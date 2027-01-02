@@ -323,7 +323,7 @@ func TestCredentialUse_TemplateBecomeAndWaitingJobs(t *testing.T) {
 }
 
 // TestTemplateEdit_NamesWhatTheCallerMayRead: an inventory or a playbook the caller may not read is
-// answered as one that does not exist, and the one the template already names is never checked.
+// answered as one that does not exist, and sending the one the template already names asks nothing.
 func TestTemplateEdit_NamesWhatTheCallerMayRead(t *testing.T) {
 	f := setupCredentialUse(t)
 	template := "/api/v2/ansible/job-templates/" + f.template.String()
@@ -355,16 +355,17 @@ func TestTemplateEdit_NamesWhatTheCallerMayRead(t *testing.T) {
 	if got := inventoryOf(t); got != f.inventoryID {
 		t.Errorf("the refused edit left inventory %s", got)
 	}
-	f.grant(t, nil, map[uuid.UUID]string{f.projectID: "write", f.sibling: "read"})
+	f.grant(t, nil, map[uuid.UUID]string{f.projectID: "write", f.sibling: "write"})
 	code, body = patch(map[string]string{"inventory": sibling})
-	assertStatus(t, "an inventory the caller may read", code, body, http.StatusOK)
+	assertStatus(t, "an inventory the caller may run jobs on", code, body, http.StatusOK)
 
 	// The stored one is sent with every save and is not checked again.
 	f.grant(t, nil, map[uuid.UUID]string{f.projectID: "write"})
 	code, body = patch(map[string]string{"inventory": sibling})
 	assertStatus(t, "the inventory the template already names", code, body, http.StatusOK)
 
-	// Template write without playbook read.
+	// Template write without playbook read, on an inventory that stands in no one's way.
+	f.exec(t, "UPDATE ansible_job_templates SET inventory_id = ? WHERE id = ?", f.inventory, f.template)
 	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleJobTemplates: true}, nil)
 	code, body = patch(map[string]string{"playbook": f.playbook2})
 	assertBadRequest(t, code, body, "playbook not found in the template's project")

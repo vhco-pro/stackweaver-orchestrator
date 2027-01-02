@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -17,6 +18,7 @@ import (
 	teamsync "github.com/michielvha/stackweaver/backend/internal/services/team_sync"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/redis/go-redis/v9"
 )
 
 // Team sync at the IdP check. When a session request carries an IdP intent, the proxy reads that
@@ -41,6 +43,8 @@ type teamSyncState struct {
 	provision func(ctx context.Context, subject, email, name string) (*models.User, error)
 	// alwaysAsserted holds the providers whose missing group claim means no groups.
 	alwaysAsserted map[string]bool
+	// kept holds the answer of a user who still has to verify their email address; nil keeps none.
+	kept *redis.Client
 }
 
 // EnableTeamSync makes the session routes apply each IdP sign-in's groups answer through sync.
@@ -230,19 +234,32 @@ func (p *AuthProxy) beginIntentSync(c *gin.Context, reqBody map[string]any) *int
 // carried the intent check, and it answers an error when any submitted check fails. The answer goes
 // to the user the session's verified factors name, never to one the request names. A nil receiver
 // does nothing.
-func (s *intentSync) finish(c *gin.Context, sessionID string) {
+//
+// It returns the key under which the answer is kept when the user still has to verify their email
+// address, for the session's cookie entry (applyKeptGroups), and "" otherwise.
+func (s *intentSync) finish(c *gin.Context, sessionID string) (groupsKey string) {
 	if s == nil || !s.read || sessionID == "" {
-		return
+		return ""
 	}
 	p := s.p
-	if err := s.apply(c.Request.Context(), sessionID); err != nil {
+	factors, err := s.apply(c.Request.Context(), sessionID)
+	if errors.Is(err, errEmailNotVerified) {
+		s.signIn.ZitadelOrgID = factors.User.OrganizationID
+		err = s.budget.stage(c.Request.Context(), func(ctx context.Context) error {
+			var err error
+			groupsKey, err = p.teamSync.keepGroups(ctx, keptGroups{SessionID: sessionID, ZitadelUserID: factors.User.ID, SignIn: s.signIn})
+			return err
+		})
+	}
+	if err != nil {
 		p.warnf("auth proxy: team sync did not apply the answer of this sign-in: %s", syncFailure(err))
 	}
+	return groupsKey
 }
 
-func (s *intentSync) apply(ctx context.Context, sessionID string) error {
+// apply applies the answer to the user of the session, and returns the session's factors.
+func (s *intentSync) apply(ctx context.Context, sessionID string) (factors sessionFactors, err error) {
 	p := s.p
-	var factors sessionFactors
 	if err := s.budget.stage(ctx, func(ctx context.Context) error {
 		var ok bool
 		if factors, ok = p.fetchSessionFactors(ctx, sessionID); !ok {
@@ -250,10 +267,10 @@ func (s *intentSync) apply(ctx context.Context, sessionID string) error {
 		}
 		return nil
 	}); err != nil {
-		return err
+		return factors, err
 	}
 	if factors.User.ID == "" || factors.Intent.VerifiedAt == "" {
-		return failure.New("the session shows no user with a verified identity provider sign-in")
+		return factors, failure.New("the session shows no user with a verified identity provider sign-in")
 	}
 
 	var email, name string
@@ -286,8 +303,11 @@ func (s *intentSync) apply(ctx context.Context, sessionID string) error {
 		if got.User.State != "USER_STATE_ACTIVE" {
 			return failure.New("the user is not active")
 		}
-		if got.User.Human == nil || !got.User.Human.Email.IsVerified {
-			return failure.New("the user's email address is not verified")
+		if got.User.Human == nil {
+			return failure.New("the user is not a person")
+		}
+		if !got.User.Human.Email.IsVerified {
+			return errEmailNotVerified
 		}
 		email, name = got.User.Human.Email.Email, got.User.Human.Profile.DisplayName
 		if name == "" {
@@ -295,7 +315,7 @@ func (s *intentSync) apply(ctx context.Context, sessionID string) error {
 		}
 		return nil
 	}); err != nil {
-		return err
+		return factors, err
 	}
 
 	var user *models.User
@@ -304,12 +324,12 @@ func (s *intentSync) apply(ctx context.Context, sessionID string) error {
 		user, err = p.teamSync.provision(ctx, factors.User.ID, email, name)
 		return err
 	}); err != nil {
-		return failure.Wrap("getting or creating the user", err)
+		return factors, failure.Wrap("getting or creating the user", err)
 	}
 
 	s.signIn.UserID = user.ID
 	s.signIn.ZitadelOrgID = factors.User.OrganizationID
-	return s.budget.stage(ctx, func(ctx context.Context) error {
+	return factors, s.budget.stage(ctx, func(ctx context.Context) error {
 		res, err := p.teamSync.sync.Apply(ctx, s.signIn)
 		if err == nil {
 			logger.Debugf("auth proxy: team sync outcome for user %s: %s", user.ID, res.Outcome)

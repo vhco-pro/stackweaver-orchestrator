@@ -124,3 +124,66 @@ func TestRemoveOrganizationMemberships_IgnoresForeignOrgMembershipID(t *testing.
 		t.Errorf("the valid member was not removed in a mixed batch (batch abandoned early)")
 	}
 }
+
+// Adding a batch in which one membership or address is gone adds nobody.
+func TestAddTeamMembers_StaleEntryAddsNobody(t *testing.T) {
+	db := setupAuthzTestDB(t)
+	s := uuid.NewString()[:8]
+	org := &models.Organization{ID: uuid.New(), Name: "madd-" + s}
+	owner := &models.User{ID: uuid.New(), ZitadelSubject: "madd-own-" + s, Email: "madd-own-" + s + "@test.local"}
+	user := &models.User{ID: uuid.New(), ZitadelSubject: "madd-user-" + s, Email: "madd-user-" + s + "@test.local"}
+	owners := &models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: models.TeamNameOwners}
+	dev := &models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: "madd-dev-" + s}
+	member := &models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: user.ID}
+	t.Cleanup(func() {
+		db.Where("team_id IN ?", []uuid.UUID{owners.ID, dev.ID}).Delete(&models.TeamMember{})
+		db.Where("organization_id = ?", org.ID).Delete(&models.OrganizationMember{})
+		db.Where("id IN ?", []uuid.UUID{owners.ID, dev.ID}).Delete(&models.Team{})
+		db.Where("id = ?", org.ID).Delete(&models.Organization{})
+		db.Where("id IN ?", []uuid.UUID{owner.ID, user.ID}).Delete(&models.User{})
+	})
+	for _, row := range []any{
+		org, owner, user, owners, dev, member,
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: owner.ID},
+		&models.TeamMember{ID: uuid.New(), TeamID: owners.ID, UserID: owner.ID},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seeding %T: %v", row, err)
+		}
+	}
+	teamRepo, orgRepo := repository.NewTeamRepository(db), repository.NewOrganizationRepository(db)
+	h := NewTeamMemberHandlerV2(teamRepo, orgRepo, auth.NewService(repository.NewUserRepository(db)),
+		rbac.NewServiceWithTeams(orgRepo, teamRepo, repository.NewProjectRepository(db)))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(testUserAuth())
+	router.POST("/api/v2/teams/:id/relationships/organization-memberships", h.AddOrganizationMemberships)
+	router.POST("/api/v2/teams/:id/relationships/users", h.AddUsers)
+
+	for _, tc := range []struct {
+		kind, valid, gone string
+		refused           int
+	}{
+		{"organization-memberships", member.ID.String(), uuid.NewString(), http.StatusNotFound},
+		{"users", user.Email, "gone-" + s + "@test.local", http.StatusUnprocessableEntity},
+	} {
+		path := "/api/v2/teams/" + dev.ID.String() + "/relationships/" + tc.kind
+		batch := func(ids ...string) map[string]any {
+			var data []map[string]string
+			for _, id := range ids {
+				data = append(data, map[string]string{"type": tc.kind, "id": id})
+			}
+			return map[string]any{"data": data}
+		}
+		if rec := authzRequest(t, router, http.MethodPost, path, owner.ID, batch(tc.valid, tc.gone)); rec.Code != tc.refused {
+			t.Errorf("%s: a batch with a stale entry = %d, want %d: %s", tc.kind, rec.Code, tc.refused, rec.Body.String())
+		}
+		if in, err := teamRepo.IsMember(dev.ID, user.ID); err != nil || in {
+			t.Errorf("%s: the refused batch added a member (%v, err %v)", tc.kind, in, err)
+		}
+		if rec := authzRequest(t, router, http.MethodPost, path, owner.ID, batch(tc.valid)); rec.Code != http.StatusNoContent {
+			t.Errorf("%s: the valid entry alone = %d, want 204", tc.kind, rec.Code)
+		}
+		db.Where("team_id = ?", dev.ID).Delete(&models.TeamMember{})
+	}
+}

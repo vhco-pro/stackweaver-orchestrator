@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -77,6 +78,71 @@ func inventoryPermission(c *gin.Context, rbacService *rbac.Service, userID uuid.
 	}
 }
 
+// inventoryUse is what a caller may do with an inventory a request names.
+type inventoryUse struct {
+	read bool // read it, and every input of a constructed one
+	run  bool // run on it, and on every such input
+}
+
+// mayUseInventories decides who may name an inventory for something of the project that runs on it.
+// The caller needs read of it and execute, job execute or for an ad hoc command ad hoc execute, in its
+// project when that is not projectID. An inventory of the whole organization is usable by whoever
+// may read it. The inputs of a constructed inventory are named with it, since its hosts are theirs.
+// named is the inventory and those inputs (ansible.InventoriesNamedOn).
+//
+// It asks this of a write that names an inventory or changes what runs on one, and of a launch without
+// a template. A launch of what is stored asks nothing here: whoever connected it held the right. A
+// relaunch is such a launch only while the connection is there (authorizeRelaunchInventory).
+func mayUseInventories(c *gin.Context, rbacService *rbac.Service, userID, projectID uuid.UUID, execute rbac.Permission, named []models.AnsibleInventory) (inventoryUse, error) {
+	use := inventoryUse{read: true, run: true}
+	for i := range named {
+		inventory := &named[i]
+		read, err := inventoryPermission(c, rbacService, userID, inventory, false)
+		run := true
+		if err == nil && inventory.ProjectID != nil && *inventory.ProjectID != projectID {
+			run, err = rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID, rbac.ResourceTypeAnsibleJob, "", execute, inventory.ProjectID)
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			read, run, err = false, false, nil // its project was deleted
+		}
+		if err != nil {
+			return inventoryUse{}, err
+		}
+		use.read, use.run = use.read && read, use.run && run
+	}
+	return use, nil
+}
+
+const inventoryProjectForbidden = "You don't have permission to run jobs in the inventory's project"
+
+const playbookInventoriesForbidden = "Changing what this playbook runs requires permission to run jobs in the project of every inventory its job templates use"
+
+// namedInventoryAccepted is mayUseInventories for a write that saves the inventory in something of
+// the project, read through db. One the caller may not read answers as one that does not exist.
+// pointer is where the request names it, or empty when it does not.
+//
+// It writes the JSON:API error response and returns false when the caller may not.
+func namedInventoryAccepted(c *gin.Context, db *gorm.DB, rbacService *rbac.Service, userID, organizationID, projectID, inventoryID uuid.UUID, pointer string) bool {
+	var use inventoryUse
+	named, err := ansible.InventoriesNamedOn(c.Request.Context(), db, organizationID, inventoryID)
+	if err == nil {
+		use, err = mayUseInventories(c, rbacService, userID, projectID, rbac.PermissionAnsibleJobExecute, named)
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = nil
+	}
+	switch {
+	case err != nil:
+		apierror.Internal(c, "Failed to check permissions", err)
+	case !use.read:
+		jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest, jsonapi.PointedDetail{Pointer: pointer, Detail: "inventory not found"})
+	case !use.run:
+		jsonapi.WritePointedErrors(c, http.StatusForbidden, jsonapi.TitleForbidden, jsonapi.PointedDetail{Pointer: pointer, Detail: inventoryProjectForbidden})
+	default:
+		return true
+	}
+	return false
+}
+
 // checkNodeSourcePermission applies the same inventory write check as direct sync.
 func (h *WorkflowHandler) checkNodeSourcePermission(c *gin.Context, userID, organizationID, sourceID uuid.UUID) (bool, error) {
 	inventory, err := h.workflowRepo.GetNodeSourceInventory(c.Request.Context(), organizationID, sourceID)
@@ -141,42 +207,43 @@ func refuseCredentialUse(c *gin.Context) {
 }
 
 // authorizeAdHoc gates a caller who runs an ad hoc command, new or relaunched: ad hoc execute in the
-// project the job runs under and in the inventory's own project, inventory read, and credential use
-// when the command names a credential.
+// project the job runs under and in the inventory's own project, inventory read, both for each input
+// of a constructed inventory too, and credential use when the command names a credential.
 //
-// It writes the JSON:API error response and returns false when the caller may not. To a caller outside the
-// organization the object the route names does not exist, which is answered with missing.
+// It writes the JSON:API error response and returns false when the caller may not, and the inventories it
+// decided on when the caller may (LaunchAdHocInput.InventoriesChecked). To a caller outside the organization
+// the object the route names does not exist, which is answered with missing.
 func authorizeAdHoc(
 	c *gin.Context,
-	authService *auth.Service,
 	rbacService *rbac.Service,
+	jobService *ansible.JobService,
 	userID, projectID uuid.UUID,
 	inventory *models.AnsibleInventory,
 	withCredential bool,
 	missing string,
-) bool {
-	projects := []uuid.UUID{projectID}
-	if inventory.ProjectID != nil && *inventory.ProjectID != projectID {
-		projects = append(projects, *inventory.ProjectID)
-	}
-	for i := range projects {
-		// Ad hoc execute is AWX's adhoc_role, distinct from template execute.
-		allowed, err := rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(), userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleAdHocExecute, &projects[i],
-		)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return false
-		}
-		if !allowed {
-			apierror.RefuseInOrganization(c, rbacService, userID, inventory.OrganizationID, "You don't have permission to run ad hoc commands in this project", missing)
-			return false
+) ([]models.AnsibleInventory, bool) {
+	// Ad hoc execute is AWX's adhoc_role, distinct from template execute.
+	const execute = rbac.PermissionAnsibleAdHocExecute
+	var use inventoryUse
+	var named []models.AnsibleInventory
+	allowed, err := rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID, rbac.ResourceTypeAnsibleJob, "", execute, &projectID)
+	if err == nil {
+		if named, err = jobService.InventoriesNamed(c.Request.Context(), inventory.OrganizationID, inventory.ID); err == nil {
+			use, err = mayUseInventories(c, rbacService, userID, projectID, execute, named)
 		}
 	}
-	if !authorizeInventoryResource(c, authService, rbacService, inventory, false, missing) {
-		return false
+	switch {
+	case err != nil:
+		apierror.Internal(c, "Failed to check permissions", err)
+		return nil, false
+	case !allowed || !use.run:
+		apierror.RefuseInOrganization(c, rbacService, userID, inventory.OrganizationID, "You don't have permission to run ad hoc commands in this project", missing)
+		return nil, false
+	case !use.read:
+		apierror.RefuseInOrganization(c, rbacService, userID, inventory.OrganizationID, "You do not have permission to access this inventory", missing)
+		return nil, false
 	}
-	return !withCredential || authorizeCredentialUse(c, rbacService, userID, &projectID)
+	return named, !withCredential || authorizeCredentialUse(c, rbacService, userID, &projectID)
 }
 
 // directLaunchReferents is what a launch without a template names.
@@ -192,8 +259,7 @@ type directLaunchReferents struct {
 // playbook that does not exist; job template write and job execute, because the caller composes the
 // job as a template's author does; the project the request names, which must be the playbook's;
 // read of the inventory, else it answers as one that does not exist, and job execute in the
-// inventory's project when that is another one, as authorizeAdHoc requires ad hoc execute in both;
-// and credential use when the launch names credentials.
+// inventory's project when that is another one (mayUseInventories); and credential use when the launch names credentials.
 //
 // Every check is CheckAnsibleResourcePermission or CheckOrgReadAnsible, which know three kinds of key.
 // A team's key is judged as the team. A project-scoped key needs the right in its scope and from
@@ -201,27 +267,28 @@ type directLaunchReferents struct {
 // the org wall admitted is judged as its owner. A refused scope is never made up for by the owner.
 //
 // It writes the JSON:API error response and returns false when the caller may not, and the
-// playbook's project, which the job runs in, when the caller may.
+// playbook's project, which the job runs in, and the inventories it decided on
+// (LaunchJobInput.InventoriesChecked) when the caller may.
 func authorizeDirectLaunch(
 	c *gin.Context,
 	rbacService *rbac.Service,
 	jobService *ansible.JobService,
 	userID, orgID uuid.UUID,
 	launch directLaunchReferents,
-) (uuid.UUID, bool) {
+) (uuid.UUID, []models.AnsibleInventory, bool) {
 	ctx := c.Request.Context()
-	failed := func(err error) (uuid.UUID, bool) {
+	failed := func(err error) (uuid.UUID, []models.AnsibleInventory, bool) {
 		apierror.Internal(c, "Failed to check permissions", err)
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	refused := func(status int, title, detail string) (uuid.UUID, bool) {
+	refused := func(status int, title, detail string) (uuid.UUID, []models.AnsibleInventory, bool) {
 		jsonapi.WriteError(c, status, title, detail)
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	playbookNotFound := func() (uuid.UUID, bool) {
+	playbookNotFound := func() (uuid.UUID, []models.AnsibleInventory, bool) {
 		return refused(http.StatusNotFound, "Not Found", "Playbook not found")
 	}
-	inventoryNotFound := func() (uuid.UUID, bool) {
+	inventoryNotFound := func() (uuid.UUID, []models.AnsibleInventory, bool) {
 		return refused(http.StatusNotFound, "Not Found", "Inventory not found")
 	}
 
@@ -262,37 +329,63 @@ func authorizeDirectLaunch(
 		return refused(http.StatusBadRequest, jsonapi.TitleBadRequest, "The playbook does not belong to the project the request names")
 	}
 
-	inventory, err := jobService.InventoryInOrganization(ctx, orgID, launch.inventoryID)
+	named, err := jobService.InventoriesNamed(ctx, orgID, launch.inventoryID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return inventoryNotFound()
 	}
 	if err != nil {
 		return failed(err)
 	}
-	mayRead, err = inventoryPermission(c, rbacService, userID, inventory, false)
+	use, err := mayUseInventories(c, rbacService, userID, projectID, rbac.PermissionAnsibleJobExecute, named)
 	if err != nil {
 		return failed(err)
 	}
-	if !mayRead {
+	if !use.read {
 		return inventoryNotFound()
 	}
-	if inventory.ProjectID != nil && *inventory.ProjectID != projectID {
-		// A job shows the hosts and the variables of its inventory in its output.
-		allowed, err := rbacService.CheckAnsibleResourcePermission(
-			ctx, userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, inventory.ProjectID,
-		)
-		if err != nil {
-			return failed(err)
-		}
-		if !allowed {
-			return refused(http.StatusForbidden, "Forbidden", "You don't have permission to run jobs in the inventory's project")
-		}
+	if !use.run {
+		return refused(http.StatusForbidden, "Forbidden", inventoryProjectForbidden)
 	}
 
 	if launch.withCredentials && !authorizeCredentialUse(c, rbacService, userID, &projectID) {
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	return projectID, true
+	return projectID, named, true
+}
+
+// authorizeRelaunchInventory gates the inventory of a relaunched playbook job. The relaunch runs the
+// playbook as it is now. While the job's template still runs that playbook on that inventory, an edit of
+// either needs the right to run jobs there, and the relaunch asks nothing. Otherwise an inventory of
+// another project, or a constructed one with such an input, is held to what a direct launch asks of it.
+//
+// It writes the JSON:API error response and returns false when the caller may not, and the inventories it
+// decided on, nil when it asked nothing, when the caller may (LaunchJobInput.InventoriesChecked).
+func authorizeRelaunchInventory(c *gin.Context, rbacService *rbac.Service, jobService *ansible.JobService, userID uuid.UUID, job *models.AnsibleJob) ([]models.AnsibleInventory, bool) {
+	if job.PlaybookID == nil {
+		return nil, true // there is nothing left to run, which the launch answers
+	}
+	if t := job.Template; t != nil && t.InventoryID == job.InventoryID && t.PlaybookID == *job.PlaybookID {
+		return nil, true
+	}
+	named, err := jobService.InventoriesNamed(c.Request.Context(), job.Inventory.OrganizationID, job.InventoryID)
+	var use inventoryUse
+	if err == nil {
+		elsewhere := slices.DeleteFunc(slices.Clone(named), func(i models.AnsibleInventory) bool {
+			return i.ProjectID == nil || *i.ProjectID == job.ProjectID
+		})
+		use, err = mayUseInventories(c, rbacService, userID, job.ProjectID, rbac.PermissionAnsibleJobExecute, elsewhere)
+	}
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound), err == nil && !use.read:
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+	case err != nil:
+		apierror.Internal(c, "Failed to check permissions", err)
+	case !use.run:
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", inventoryProjectForbidden)
+	default:
+		return named, true
+	}
+	return nil, false
 }
 
 // authorizeLaunchVariables gates the variables a caller launches a job template or a workflow with. A

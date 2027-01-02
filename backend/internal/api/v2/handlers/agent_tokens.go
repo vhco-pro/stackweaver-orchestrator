@@ -126,9 +126,16 @@ func (h *AgentTokenHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "description")
+	if !ok {
+		return
+	}
 	var req agentTokenCreateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonAPIError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if unknown.Refuse(c) {
 		return
 	}
 	description := strings.TrimSpace(req.Data.Attributes.Description)
@@ -261,9 +268,16 @@ func (h *AgentTokenHandlerV2) Rotate(c *gin.Context) {
 		jsonAPIError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
+	unknown, ok := jsonapi.ReadUnknownMembers(c, "grace-period-hours")
+	if !ok {
+		return
+	}
 	grace, err := rotateGrace(c)
 	if err != nil {
 		jsonAPIError(c, http.StatusUnprocessableEntity, "Invalid Attribute", err.Error())
+		return
+	}
+	if unknown.Refuse(c) {
 		return
 	}
 

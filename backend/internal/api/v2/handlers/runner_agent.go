@@ -664,17 +664,15 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		}
 	}
 
-	if h.pauseRegistration {
-		if err := h.runnerRepo.ReleaseUpgradeReservations(c.Request.Context(), runnerID); err != nil {
-			logger.Warnf("releasing unstarted upgrade reservations for runner %s: %v", runnerID, err)
-		}
-	} else if h.db != nil {
-		// Before the offers, and also for a launcher that takes nothing now: the work it has no place
-		// for is another launcher's to run.
-		if err := repository.ReleaseUnclaimedReservations(h.db.WithContext(c.Request.Context()), runnerID, unclaimedAfter); err != nil {
-			logger.Warnf("heartbeat of runner %s: %v", runnerID, err)
-		}
+	// A runner asked to drain is offered nothing and told so (D11).
+	draining := runner.DrainRequestedAt != nil
+	// Before the offers, and also for a launcher that takes nothing now: the work it has no place for is
+	// another launcher's to run. A draining one starts nothing more, so all of it goes at once.
+	age := unclaimedAfter
+	if draining {
+		age = 0
 	}
+	h.releaseUnstarted(c.Request.Context(), runnerID, age)
 
 	// Find pending jobs for this runner's pool
 	pendingJobs := []PendingJob{}
@@ -683,8 +681,6 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 	// it cannot place jobs, and work reserved for it then waits although another launcher is free.
 	availableCapacity := req.AvailableCapacity
 
-	// A runner asked to drain is offered nothing and told so (D11).
-	draining := runner.DrainRequestedAt != nil
 	if draining || h.pauseRegistration {
 		availableCapacity = 0
 	}
@@ -728,7 +724,18 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 				if err := h.runnerRepo.UpdateHeartbeat(runnerID, status, req.CurrentJobs); err != nil {
 					logger.Warnf("heartbeat of runner %s after its wait: %v", runnerID, err)
 				}
-				pendingJobs = offers()
+				// A drain accepted during the wait holds for the work that arrived with it.
+				if asked, err := h.runnerRepo.DrainRequested(c.Request.Context(), runnerID); err != nil {
+					logger.Warnf("heartbeat of runner %s after its wait: %v", runnerID, err)
+				} else {
+					draining = asked
+				}
+				if draining {
+					h.releaseUnstarted(c.Request.Context(), runnerID, 0)
+					h.wakeCallersPool(c)
+				} else {
+					pendingJobs = offers()
+				}
 			} else {
 				forget()
 			}
@@ -761,6 +768,20 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// releaseUnstarted returns to the pool the work reserved for the runner for at least age that it has not
+// started. During an upgrade pause everything unstarted goes. A failure leaves it to the monitor.
+func (h *RunnerAgentHandler) releaseUnstarted(ctx context.Context, runnerID uuid.UUID, age time.Duration) {
+	var err error
+	if h.pauseRegistration {
+		err = h.runnerRepo.ReleaseUpgradeReservations(ctx, runnerID)
+	} else if h.db != nil {
+		err = repository.ReleaseUnclaimedReservations(h.db.WithContext(ctx), runnerID, age)
+	}
+	if err != nil {
+		logger.Warnf("releasing the unstarted work of runner %s: %v", runnerID, err)
+	}
 }
 
 // lostPeerWindow bounds how long after a runner was last heard from its leftovers are reaped: a
@@ -1569,7 +1590,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		}) {
 			return repository.ErrClaimConflict
 		}
-		claim, err := scoped.startExpectedClaim(c.Request.Context(), id, runner.ID, expected)
+		claim, err := scoped.claimForFailure(c.Request.Context(), id, runner.ID, expected)
 		if err != nil {
 			return err
 		}
@@ -2090,6 +2111,10 @@ func (h *RunnerAgentHandler) Deregister(c *gin.Context) {
 		}
 		return
 	}
+
+	// Offline now, so nothing more is reserved for it: what it had not started is another launcher's.
+	h.releaseUnstarted(c.Request.Context(), runnerID, 0)
+	h.wakeCallersPool(c)
 
 	response.Status(c, http.StatusOK, "deregistered")
 }
@@ -2796,7 +2821,8 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		run.PlanOutput = stored.PlanOutput
 	}
 
-	tfVersion, err := repository.NewRunRepository(h.db).EngineVersionForRun(c.Request.Context(), &run)
+	runs := repository.NewRunRepository(h.db)
+	tfVersion, err := runs.EngineVersionForRun(c.Request.Context(), &run)
 	if err != nil {
 		logger.Warnf("Reading the OpenTofu version of run %s: %v", runID, err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -2828,6 +2854,15 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		Plan:             plan,
 		ProviderLock:     assignment,
 		Mirror:           h.jobMirror(),
+	}
+	if !applying {
+		operation, err := runs.LifecycleOperation(&run)
+		if err != nil {
+			logger.Errorf("Reading the lifecycle operation of run %s: %v", runID, err)
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		response.PlanOnly = operation == models.RunOperationPlanOnly
 	}
 	if !applying && (len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly) {
 		response.PlanOptions = &runnercontract.TofuPlanOptions{

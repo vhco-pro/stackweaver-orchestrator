@@ -6,7 +6,10 @@ package terraform
 
 import (
 	"bytes"
+	"crypto/md5" //nolint:gosec // The TFE state API requires this checksum.
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -135,5 +138,46 @@ func TestCurrentStateVersionStaysReadableWithoutItsIndex(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A state that the workspace's profile cannot serve is refused before it becomes the current one.
+func TestStateUpload_BeyondTheProfileIsRefused(t *testing.T) {
+	for name, ready := range map[string]bool{"profile ready": true, "profile not ready": false} {
+		t.Run(name, func(t *testing.T) { testOversizedUpload(t, ready) })
+	}
+}
+
+func testOversizedUpload(t *testing.T, ready bool) {
+	t.Helper()
+	f := setupStateVersionContract(t)
+	svc := state.NewService(repository.NewStateVersionRepository(f.db), nil, repository.NewWorkspaceRepository(f.db), f.store,
+		state.NewMaterializer(repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db), nil), nil)
+	capacity, err := state.NewPublicationCapacity(state.PublicationBudget{MemoryBytes: 32 << 30, ScratchBytes: 2 << 30, Operations: 1},
+		[]runnercontract.PublicationProfile{{Name: runnercontract.PublicationStandard, Qualification: "test"}},
+		func(runnercontract.PublicationProfile) bool { return ready })
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetPublicationCapacity(capacity)
+	f.router = stateVersionContractRouterWithService(f.db, f.store, svc)
+	f.lockBy(t, &f.owner.ID)
+
+	raw := `{"version":4,"serial":1,"lineage":"large","outputs":{"region":{"value":"` + strings.Repeat("x", 16<<20) + `","type":"string"}},"resources":[]}`
+	sum := md5.Sum([]byte(raw)) //nolint:gosec // The TFE state API requires this checksum.
+	doc := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"serial":1,"md5":"%x","state":%q}}}`, sum, base64.StdEncoding.EncodeToString([]byte(raw)))
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, path, doc); code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("upload beyond the profile: HTTP %d %.200s, want 413", code, body)
+	}
+	var versions int64
+	if err := f.db.Model(&models.StateVersion{}).Where("workspace_id = ?", f.workspace.ID).Count(&versions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if versions != 0 {
+		t.Errorf("the refused upload left %d versions", versions)
+	}
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", "")); code != http.StatusCreated {
+		t.Errorf("upload within the profile: HTTP %d %s, want 201", code, body)
 	}
 }

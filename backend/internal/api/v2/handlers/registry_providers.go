@@ -149,7 +149,7 @@ func (h *RegistryProviderHandler) ListProviders(c *gin.Context) {
 
 	if offset+limit < int(total) {
 		response.Meta.NextOffset = offset + limit
-		response.Meta.NextURL = c.Request.URL.Path + "?limit=" + strconv.Itoa(limit) + "&offset=" + strconv.Itoa(offset+limit)
+		response.Meta.NextURL = c.Request.URL.Path + "?" + pageQuery(offset+limit, limit, "", verified).Encode()
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -198,7 +198,12 @@ func (h *RegistryProviderHandler) SearchProviders(c *gin.Context) {
 
 	if offset+limit < int(total) {
 		response.Meta.NextOffset = offset + limit
-		response.Meta.NextURL = c.Request.URL.Path + "?q=" + query + "&limit=" + strconv.Itoa(limit) + "&offset=" + strconv.Itoa(offset+limit)
+		next := pageQuery(offset+limit, limit, "", verified)
+		next.Set("q", query)
+		if namespace != "" {
+			next.Set("namespace", namespace)
+		}
+		response.Meta.NextURL = c.Request.URL.Path + "?" + next.Encode()
 	}
 
 	c.JSON(http.StatusOK, response)

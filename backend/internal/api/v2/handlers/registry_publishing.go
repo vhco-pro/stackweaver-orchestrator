@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -173,6 +174,14 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		return
 	}
 	req := body.Data.Attributes
+	if utf8.RuneCountInString(req.Provider) > 50 {
+		jsonapi.WriteAttributeError(c, "Invalid Attribute", "provider", "provider must be at most 50 characters")
+		return
+	}
+	if utf8.RuneCountInString(req.Name) > 255 {
+		jsonapi.WriteAttributeError(c, "Invalid Attribute", "name", "name must be at most 255 characters")
+		return
+	}
 
 	// A sent auto_publish_tags is stored as sent. When the key is absent the module publishes from
 	// tags exactly when it has a VCS connection to publish from, which is the rule the create
@@ -249,8 +258,8 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		return
 	}
 
-	// If VCS-connected, try to fetch and publish the latest version from GitHub
-	if !genericGit && req.VCSConnectionID != nil && req.VCSRepository != "" && h.githubAppManager != nil && h.githubAppManager.IsEnabled() {
+	// A module that publishes from tags starts with the latest one GitHub has.
+	if autoPublishTags && !genericGit && req.VCSConnectionID != nil && req.VCSRepository != "" && h.githubAppManager != nil && h.githubAppManager.IsEnabled() {
 		// Get VCS connection
 		vcsConn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(*req.VCSConnectionID, org.ID)
 		if err == nil && vcsConn.InstallationID != "" {

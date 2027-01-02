@@ -317,6 +317,7 @@ func (h *DashboardHandler) GetOperations(c *gin.Context) {
 			Detail:           execution.Detail,
 			Status:           execution.Status,
 			StartedAt:        jsonapi.FormatTime(execution.StartedAt),
+			Queued:           execution.Queued,
 		})
 	}
 

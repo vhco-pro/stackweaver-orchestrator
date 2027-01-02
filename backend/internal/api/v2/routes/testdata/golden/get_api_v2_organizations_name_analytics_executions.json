@@ -414,7 +414,7 @@
             "name": "staging-cluster",
             "outcome": "other",
             "platform": "terraform",
-            "status": "applying",
+            "status": "planning",
             "workspace_name": "staging-cluster"
           },
           {

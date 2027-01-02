@@ -954,6 +954,9 @@ func deliveryGitHubRepositoryID(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
+// githubPushCommitLimit is how many commits GitHub lists in a push delivery at most.
+const githubPushCommitLimit = 2048
+
 // handleBranchPushEvent handles GitHub branch push events for workspace runs
 // TFE-compatible: Creates plan runs (and apply runs if auto-apply enabled) when code is pushed to the default branch
 func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payload []byte) {
@@ -1028,7 +1031,8 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	logger.Infof("Changed files in push: %v", files.Paths)
 	// A push that rewrites the branch, or moves it without a new commit, does not list the files that
 	// differ from before. Without a list it reaches every workspace on the branch, as in Terraform Enterprise.
-	files.Complete = !pushEvent.Forced && len(pushEvent.Commits) > 0
+	// A list at GitHub's limit may leave commits out, so it is not complete either.
+	files.Complete = !pushEvent.Forced && len(pushEvent.Commits) > 0 && len(pushEvent.Commits) < githubPushCommitLimit
 
 	repositoryID := deliveryGitHubRepositoryID(pushEvent.Repository.ID)
 	change := vcsdispatch.PushChange{

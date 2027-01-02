@@ -160,6 +160,7 @@ func formatWorkflowJob(job *models.AnsibleWorkflowJob, view workflowRunView) jso
 		Permissions: WorkflowJobPermissions{
 			CanCancel:   view.execute && active && job.CancelRequestedAt == nil,
 			CanRelaunch: view.execute && !active,
+			CanApprove:  view.execute && job.Status == models.WorkflowRunRunning && job.CancelRequestedAt == nil,
 		},
 	}
 	if view.readVariables {
@@ -192,14 +193,102 @@ func jsonOrNull(column []byte) json.RawMessage {
 	return column
 }
 
-func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob) jsonapi.Resource[WorkflowNodeJobAttributes] {
+// workflowStepWork is the work behind the steps of a run, as far as it still exists.
+type workflowStepWork struct {
+	syncs map[string]models.WorkItem
+	jobs  map[uuid.UUID]bool // those of steps whose first job was deleted
+}
+
+// keepReadableInventories takes the inventory out of each sync whose history the caller may not read, so
+// that a step names no inventory the caller cannot open.
+func (h *WorkflowHandler) keepReadableInventories(c *gin.Context, syncs map[string]models.WorkItem) error {
+	if len(syncs) == 0 {
+		return nil
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return fmt.Errorf("reading the caller: %w", err)
+	}
+	inventories := repository.NewAnsibleInventoryRepository(h.workflowRepo.DB())
+	readable := map[uuid.UUID]bool{}
+	for id, item := range syncs {
+		if item.InventoryID == nil {
+			continue
+		}
+		allowed, checked := readable[*item.InventoryID]
+		if !checked {
+			inventory, err := inventories.GetByID(*item.InventoryID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return fmt.Errorf("reading the inventory: %w", err)
+			}
+			if err == nil {
+				if allowed, err = mayReadInventorySyncs(c, h.rbacService, user.ID, inventory); err != nil {
+					return fmt.Errorf("checking read on the inventory: %w", err)
+				}
+			}
+			readable[*item.InventoryID] = allowed
+		}
+		if !allowed {
+			item.InventoryID = nil
+			syncs[id] = item
+		}
+	}
+	return nil
+}
+
+// stepWork reads the work behind the steps.
+func (h *WorkflowHandler) stepWork(ctx context.Context, steps []models.AnsibleWorkflowNodeJob) (workflowStepWork, error) {
+	work := workflowStepWork{syncs: map[string]models.WorkItem{}, jobs: map[uuid.UUID]bool{}}
+	var syncs []string
+	var launched []uuid.UUID
+	for i := range steps {
+		if steps[i].WorkItemID != nil {
+			syncs = append(syncs, *steps[i].WorkItemID)
+		}
+		if steps[i].AnsibleJobID == nil {
+			launched = append(launched, steps[i].LaunchedJobIDs...)
+		}
+	}
+	if len(syncs) > 0 {
+		items, err := repository.NewWorkItemRepository(h.workflowRepo.DB()).ListByIDs(ctx, syncs)
+		if err != nil {
+			return work, fmt.Errorf("reading the syncs of the steps: %w", err)
+		}
+		for i := range items {
+			work.syncs[items[i].ID] = items[i]
+		}
+	}
+	if len(launched) > 0 {
+		jobs, err := repository.NewAnsibleJobRepository(h.workflowRepo.DB()).ListByIDs(launched)
+		if err != nil {
+			return work, fmt.Errorf("reading the jobs of the steps: %w", err)
+		}
+		for i := range jobs {
+			work.jobs[jobs[i].ID] = true
+		}
+	}
+	return work, nil
+}
+
+// jobOf is the job a step links: its first, or when that was deleted the first slice that is left.
+func (w workflowStepWork) jobOf(step *models.AnsibleWorkflowNodeJob) *uuid.UUID {
+	if step.AnsibleJobID != nil {
+		return step.AnsibleJobID
+	}
+	if i := slices.IndexFunc(step.LaunchedJobIDs, func(id uuid.UUID) bool { return w.jobs[id] }); i >= 0 {
+		return &step.LaunchedJobIDs[i]
+	}
+	return nil
+}
+
+func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob, work workflowStepWork) jsonapi.Resource[WorkflowNodeJobAttributes] {
 	step := nodeJob.Step()
 	var rels WorkflowNodeJobRelationships
 	if nodeJob.NodeID != nil {
 		rels.Node = jsonapi.ToOne(nodeJob.NodeID.String(), "ansible-workflow-nodes")
 	}
-	if nodeJob.AnsibleJobID != nil {
-		r := jsonapi.ToOne(nodeJob.AnsibleJobID.String(), "ansible-jobs")
+	if job := work.jobOf(nodeJob); job != nil {
+		r := jsonapi.ToOne(job.String(), "ansible-jobs")
 		rels.Job = &r
 	}
 	if step.JobTemplateID != nil {
@@ -210,17 +299,29 @@ func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob) jsonapi.Resou
 		r := jsonapi.ToOne(*nodeJob.WorkItemID, "work-items")
 		rels.WorkItem = &r
 	}
+	var syncStatus *string
+	if nodeJob.WorkItemID != nil {
+		if item, ok := work.syncs[*nodeJob.WorkItemID]; ok {
+			syncStatus = &item.Status
+			if item.InventoryID != nil {
+				r := jsonapi.ToOne(item.InventoryID.String(), "ansible-inventories")
+				rels.Inventory = &r
+			}
+		}
+	}
 	return jsonapi.Resource[WorkflowNodeJobAttributes]{
 		ID:   nodeJob.ID.String(),
 		Type: "ansible-workflow-node-jobs",
 		Attributes: WorkflowNodeJobAttributes{
-			Status:       nodeJob.Status,
-			NodeType:     step.NodeType,
-			Identifier:   step.Identifier,
-			StartedAt:    jsonapi.FormatTimePtr(nodeJob.StartedAt),
-			FinishedAt:   jsonapi.FormatTimePtr(nodeJob.FinishedAt),
-			Denied:       nodeJob.Denied,
-			StatusReason: nodeJob.StatusReason,
+			Status:          nodeJob.Status,
+			NodeType:        step.NodeType,
+			Identifier:      step.Identifier,
+			StartedAt:       jsonapi.FormatTimePtr(nodeJob.StartedAt),
+			FinishedAt:      jsonapi.FormatTimePtr(nodeJob.FinishedAt),
+			Denied:          nodeJob.Denied,
+			StatusReason:    nodeJob.StatusReason,
+			ApprovalMessage: step.ApprovalMessage,
+			SyncStatus:      syncStatus,
 
 			ReceivedArtifactNames: append([]string{}, nodeJob.ReceivedArtifactNames.Names...),
 			WithheldArtifactNames: append([]models.WithheldArtifactName{}, nodeJob.WithheldArtifactNames.Names...),
@@ -470,9 +571,18 @@ func (h *WorkflowHandler) GetWorkflowJob(c *gin.Context) {
 	if !ok {
 		return
 	}
+	work, err := h.stepWork(c.Request.Context(), wfJob.NodeJobs)
+	if err != nil {
+		apierror.Internal(c, "Failed to read the steps of the workflow run", err)
+		return
+	}
+	if err := h.keepReadableInventories(c, work.syncs); err != nil {
+		apierror.Internal(c, "Failed to check the inventories of the workflow run", err)
+		return
+	}
 	nodes := make([]jsonapi.Resource[WorkflowNodeJobAttributes], 0, len(wfJob.NodeJobs))
 	for i := range wfJob.NodeJobs {
-		nodes = append(nodes, formatWorkflowNodeJob(&wfJob.NodeJobs[i]))
+		nodes = append(nodes, formatWorkflowNodeJob(&wfJob.NodeJobs[i], work))
 	}
 	jsonapi.WriteDoc(c, http.StatusOK, jsonapi.Document{Data: run[0], Included: nodes})
 }

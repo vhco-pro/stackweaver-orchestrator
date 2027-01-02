@@ -173,6 +173,10 @@ func normaliseRequest(v any) any {
 		out := make(map[string]any, len(t))
 		for k, val := range t {
 			out[k] = normaliseRequest(val)
+			// The version of a workflow's graph is calculated over its ids, here as in a response.
+			if s, ok := val.(string); ok && k == "graph-revision" && len(s) == 64 {
+				out[k] = "<revision>"
+			}
 		}
 		return out
 	case []any:
