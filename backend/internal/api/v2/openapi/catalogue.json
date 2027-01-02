@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "fe106e32741dc8de691a9d4dc722ed32dfab7720286c4a69d9a49fadfbf90674",
+  "fingerprint": "d0ceaf5c08c1ad741d75f6e6fbee790253343b79dd02d6987158a2a35f2096cb",
   "operations": [
     {
       "key": "delete-api-v2-admin-terraform-versions-id",
@@ -8755,7 +8755,7 @@
           "in": "query",
           "type": "string",
           "required": false,
-          "description": "Keeps workspaces whose latest run has any of these comma-separated statuses. An unknown status returns 400."
+          "description": "Keeps workspaces whose current run has any of these comma-separated statuses. An unknown status returns 400."
         },
         {
           "name": "filter[project][id]",
@@ -8769,7 +8769,7 @@
           "in": "query",
           "type": "string",
           "required": false,
-          "description": "Keeps workspaces whose latest run puts them in needs_attention, on_hold, running, errored or success. An unknown group returns 400."
+          "description": "Keeps workspaces whose current run puts them in needs_attention, on_hold, running, errored or success. The needs_attention group also includes workspaces that have a saved plan awaiting confirmation. An unknown group returns 400."
         },
         {
           "name": "filter[tagged][{i}][key]",
@@ -8777,7 +8777,7 @@
           "type": "string",
           "required": false,
           "indexed": true,
-          "description": "The key of a tag the result must carry. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second."
+          "description": "The exact key of a tag the result must carry, including any surrounding spaces. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second."
         },
         {
           "name": "filter[tagged][{i}][match-empty]",
@@ -11345,7 +11345,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-workspaces-id-change-requests-1d148b"
+          "$ref": "#/schemas/workspace-change-requests-collection"
         }
       },
       "pagination": [
@@ -12746,6 +12746,11 @@
             "type": "string"
           },
           {
+            "flag": "aws-session-token",
+            "pointer": "/data/attributes/aws-session-token",
+            "type": "string"
+          },
+          {
             "flag": "azure-client-id",
             "pointer": "/data/attributes/azure-client-id",
             "type": "string"
@@ -12753,6 +12758,11 @@
           {
             "flag": "azure-client-secret",
             "pointer": "/data/attributes/azure-client-secret",
+            "type": "string"
+          },
+          {
+            "flag": "azure-cloud-environment",
+            "pointer": "/data/attributes/azure-cloud-environment",
             "type": "string"
           },
           {
@@ -12808,6 +12818,11 @@
           {
             "flag": "ssh-become-user",
             "pointer": "/data/attributes/ssh-become-user",
+            "type": "string"
+          },
+          {
+            "flag": "ssh-certificate",
+            "pointer": "/data/attributes/ssh-certificate",
             "type": "string"
           },
           {
@@ -13724,6 +13739,11 @@
             "flag": "source-mode",
             "pointer": "/data/attributes/source-mode",
             "type": "string"
+          },
+          {
+            "flag": "update-cache-timeout",
+            "pointer": "/data/attributes/update-cache-timeout",
+            "type": "integer"
           },
           {
             "flag": "vcs-branch",
@@ -16913,6 +16933,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -16955,7 +16981,8 @@
           "update"
         ],
         "flags": {
-          "id": "id"
+          "id": "id",
+          "include": "include"
         }
       }
     },
@@ -19998,6 +20025,11 @@
             "type": "string"
           },
           {
+            "flag": "aws-session-token",
+            "pointer": "/data/attributes/aws-session-token",
+            "type": "string"
+          },
+          {
             "flag": "azure-client-id",
             "pointer": "/data/attributes/azure-client-id",
             "type": "string"
@@ -20005,6 +20037,11 @@
           {
             "flag": "azure-client-secret",
             "pointer": "/data/attributes/azure-client-secret",
+            "type": "string"
+          },
+          {
+            "flag": "azure-cloud-environment",
+            "pointer": "/data/attributes/azure-cloud-environment",
             "type": "string"
           },
           {
@@ -20067,6 +20104,11 @@
           {
             "flag": "ssh-become-user",
             "pointer": "/data/attributes/ssh-become-user",
+            "type": "string"
+          },
+          {
+            "flag": "ssh-certificate",
+            "pointer": "/data/attributes/ssh-certificate",
             "type": "string"
           },
           {
@@ -20853,6 +20895,11 @@
             "flag": "source-mode",
             "pointer": "/data/attributes/source-mode",
             "type": "string"
+          },
+          {
+            "flag": "update-cache-timeout",
+            "pointer": "/data/attributes/update-cache-timeout",
+            "type": "integer"
           },
           {
             "flag": "vcs-branch",
@@ -22725,6 +22772,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -22954,6 +23007,7 @@
           "create"
         ],
         "flags": {
+          "include": "include",
           "name": "org"
         }
       }
@@ -24432,6 +24486,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -24453,7 +24513,8 @@
           "force-unlock"
         ],
         "flags": {
-          "id": "id"
+          "id": "id",
+          "include": "include"
         }
       }
     },
@@ -24468,6 +24529,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -24502,7 +24569,8 @@
           "lock"
         ],
         "flags": {
-          "id": "id"
+          "id": "id",
+          "include": "include"
         }
       }
     },
@@ -24551,6 +24619,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -24572,7 +24646,8 @@
           "unlock"
         ],
         "flags": {
-          "id": "id"
+          "id": "id",
+          "include": "include"
         }
       }
     },
@@ -25514,6 +25589,11 @@
       "method": "GET",
       "path": "/api/v2/ansible/playbooks/{id}/snapshot-file",
       "reason": "no recorded success"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/ansible/workflows/{id}/graph",
+      "reason": "the write recording does not identify its credential"
     },
     {
       "method": "GET",
@@ -26506,6 +26586,10 @@
                   "registry-storage-limit": {
                     "type": "integer"
                   },
+                  "storage-incomplete": {
+                    "type": "boolean",
+                    "description": "Present and true when some objects still need sizing."
+                  },
                   "storage-over-quota": {
                     "type": "boolean"
                   },
@@ -26610,6 +26694,10 @@
                 },
                 "registry-storage-limit": {
                   "type": "integer"
+                },
+                "storage-incomplete": {
+                  "type": "boolean",
+                  "description": "Present and true when some objects still need sizing."
                 },
                 "storage-over-quota": {
                   "type": "boolean"
@@ -27854,6 +27942,9 @@
                   "azure-client-id": {
                     "type": "string"
                   },
+                  "azure-cloud-environment": {
+                    "type": "string"
+                  },
                   "azure-subscription-id": {
                     "type": "string"
                   },
@@ -27875,6 +27966,9 @@
                   },
                   "description": {
                     "type": "string"
+                  },
+                  "has-aws-session-token": {
+                    "type": "boolean"
                   },
                   "has-become-password": {
                     "type": "boolean"
@@ -27911,6 +28005,9 @@
                     }
                   },
                   "ssh-become-user": {
+                    "type": "string"
+                  },
+                  "ssh-certificate": {
                     "type": "string"
                   },
                   "ssh-port": {
@@ -28052,6 +28149,9 @@
                 "azure-client-id": {
                   "type": "string"
                 },
+                "azure-cloud-environment": {
+                  "type": "string"
+                },
                 "azure-subscription-id": {
                   "type": "string"
                 },
@@ -28073,6 +28173,9 @@
                 },
                 "description": {
                   "type": "string"
+                },
+                "has-aws-session-token": {
+                  "type": "boolean"
                 },
                 "has-become-password": {
                   "type": "boolean"
@@ -28103,6 +28206,9 @@
                   }
                 },
                 "ssh-become-user": {
+                  "type": "string"
+                },
+                "ssh-certificate": {
                   "type": "string"
                 },
                 "ssh-port": {
@@ -29999,7 +30105,7 @@
                   },
                   "source-mode": {
                     "type": "string",
-                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
+                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then, or the snapshot while it is within the playbook's update-cache-timeout. source-commit is the commit in every case. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                   },
                   "source-repository": {
                     "type": "string"
@@ -30430,7 +30536,7 @@
                 },
                 "source-mode": {
                   "type": "string",
-                  "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
+                  "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then, or the snapshot while it is within the playbook's update-cache-timeout. source-commit is the commit in every case. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                 },
                 "source-repository": {
                   "type": "string"
@@ -31004,6 +31110,9 @@
                   "source-mode": {
                     "type": "string"
                   },
+                  "update-cache-timeout": {
+                    "type": "integer"
+                  },
                   "updated-at": {
                     "type": "string",
                     "format": "date-time"
@@ -31190,6 +31299,9 @@
                 "sync-image-pull": {
                   "type": "string",
                   "description": "Image reference and reason while the playbook sync waits for its image."
+                },
+                "update-cache-timeout": {
+                  "type": "integer"
                 },
                 "updated-at": {
                   "type": "string",
@@ -32294,11 +32406,25 @@
                 "extra-vars": {
                   "type": "string"
                 },
+                "graph-revision": {
+                  "type": "string"
+                },
                 "limit": {
                   "type": "string"
                 },
                 "name": {
                   "type": "string"
+                },
+                "permissions": {
+                  "type": "object",
+                  "properties": {
+                    "can-launch": {
+                      "type": "boolean"
+                    },
+                    "can-update": {
+                      "type": "boolean"
+                    }
+                  }
                 },
                 "survey-enabled": {
                   "type": "boolean"
@@ -32323,7 +32449,83 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "additionalProperties": true
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "condition": {
+                                "type": "string"
+                              },
+                              "created-at": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "relationships": {
+                            "type": "object",
+                            "properties": {
+                              "source-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                      },
+                                      "type": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "target-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                      },
+                                      "type": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "workflow": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                      },
+                                      "type": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   }
@@ -35664,50 +35866,6 @@
         }
       }
     },
-    "get-api-v2-workspaces-id-change-requests-1d148b": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "get-api-v2-workspaces-id-configuration-versions-940185": {
       "type": "object",
       "properties": {
@@ -38062,7 +38220,25 @@
               },
               "relationships": {
                 "type": "object",
-                "additionalProperties": true
+                "properties": {
+                  "default-project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               },
               "type": {
                 "type": "string"
@@ -38709,12 +38885,22 @@
                   "type": "string",
                   "nullable": true
                 },
+                "aws-session-token": {
+                  "type": "string",
+                  "description": "The session token of a temporary AWS key. Absent or null keeps the stored one, and an empty string removes it. A credential that holds one refuses another access key without this attribute.",
+                  "nullable": true
+                },
                 "azure-client-id": {
                   "type": "string",
                   "nullable": true
                 },
                 "azure-client-secret": {
                   "type": "string",
+                  "nullable": true
+                },
+                "azure-cloud-environment": {
+                  "type": "string",
+                  "description": "The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Absent or null keeps the stored one, and an empty string clears it.",
                   "nullable": true
                 },
                 "azure-subscription-id": {
@@ -38761,6 +38947,11 @@
                 },
                 "ssh-become-user": {
                   "type": "string",
+                  "nullable": true
+                },
+                "ssh-certificate": {
+                  "type": "string",
+                  "description": "The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Absent or null keeps the stored one, and an empty string removes it. One that was signed for another key is refused.",
                   "nullable": true
                 },
                 "ssh-passphrase": {
@@ -39524,10 +39715,12 @@
                 },
                 "schedule-cron": {
                   "type": "string",
+                  "description": "Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead.",
                   "nullable": true
                 },
                 "schedule-enabled": {
                   "type": "boolean",
+                  "description": "Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead.",
                   "nullable": true
                 },
                 "skip-tags": {
@@ -39741,6 +39934,11 @@
                 },
                 "source-mode": {
                   "type": "string",
+                  "nullable": true
+                },
+                "update-cache-timeout": {
+                  "type": "integer",
+                  "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null leaves the stored value.",
                   "nullable": true
                 },
                 "vcs-branch": {
@@ -43611,7 +43809,14 @@
                   "type": "integer"
                 },
                 "blocked-by-run": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Current run ID when queue-reason is workspace_queue, and the ended run when it is workspace_apply_ending."
+                },
+                "blocked-until": {
+                  "type": "string",
+                  "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                  "format": "date-time",
+                  "nullable": true
                 },
                 "driver": {
                   "type": "string"
@@ -43633,6 +43838,12 @@
                   "type": "string",
                   "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                 },
+                "launcher-silent-since": {
+                  "type": "string",
+                  "description": "Last sign of the launcher of the run in blocked-by-run, when that launcher was lost.",
+                  "format": "date-time",
+                  "nullable": true
+                },
                 "node": {
                   "type": "string"
                 },
@@ -43652,7 +43863,12 @@
                   "nullable": true
                 },
                 "queue-reason": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Why the work has not started, or empty. hosted_capacity_cap and no_hosted_capacity_in_group are about the hosted pool. A run waits with workspace_locked for the unlock of its workspace, and with workspace_queue for the run before it. workspace_apply_ending means that a run is over while its apply may still be at work and keeps the workspace busy: blocked-by-run names it, on that run itself and on the run that waits."
+                },
+                "recovery-required": {
+                  "type": "boolean",
+                  "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
                 }
               }
             },
@@ -45481,11 +45697,19 @@
                 "aws-secret-access-key": {
                   "type": "string"
                 },
+                "aws-session-token": {
+                  "type": "string",
+                  "description": "The session token of a temporary AWS key. Only a credential of type aws may have one, together with the key it was issued with. It is never returned."
+                },
                 "azure-client-id": {
                   "type": "string"
                 },
                 "azure-client-secret": {
                   "type": "string"
+                },
+                "azure-cloud-environment": {
+                  "type": "string",
+                  "description": "The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Only a credential of type azure may name one. Empty leaves AZURE_CLOUD_ENVIRONMENT unset."
                 },
                 "azure-subscription-id": {
                   "type": "string"
@@ -45526,6 +45750,10 @@
                 },
                 "ssh-become-user": {
                   "type": "string"
+                },
+                "ssh-certificate": {
+                  "type": "string",
+                  "description": "The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Only a credential of type ssh or machine-ssh may have one. One that was signed for another key is refused."
                 },
                 "ssh-passphrase": {
                   "type": "string"
@@ -46041,10 +46269,12 @@
                   "nullable": true
                 },
                 "schedule-cron": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead."
                 },
                 "schedule-enabled": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead."
                 },
                 "skip-tags": {
                   "type": "string"
@@ -46569,6 +46799,11 @@
                 },
                 "source-mode": {
                   "type": "string"
+                },
+                "update-cache-timeout": {
+                  "type": "integer",
+                  "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null means 0.",
+                  "nullable": true
                 },
                 "vcs-branch": {
                   "type": "string"
@@ -52538,117 +52773,838 @@
         "included": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "attributes": {
+            "oneOf": [
+              {
                 "type": "object",
                 "properties": {
-                  "actions": {
+                  "attributes": {
                     "type": "object",
                     "properties": {
-                      "is-overridable": {
-                        "type": "boolean"
-                      }
-                    }
-                  },
-                  "created-at": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "permissions": {
-                    "type": "object",
-                    "properties": {
-                      "can-override": {
-                        "type": "boolean"
+                      "actions": {
+                        "type": "object",
+                        "properties": {
+                          "is-overridable": {
+                            "type": "boolean"
+                          }
+                        }
                       },
-                      "can-override-policy": {
-                        "type": "boolean"
+                      "created-at": {
+                        "type": "string",
+                        "format": "date-time"
                       },
-                      "can-override-tasks": {
-                        "type": "boolean"
-                      }
-                    }
-                  },
-                  "stage": {
-                    "type": "string"
-                  },
-                  "status": {
-                    "type": "string"
-                  },
-                  "status-timestamps": {
-                    "type": "object",
-                    "properties": {
-                      "passed-at": {
+                      "permissions": {
+                        "type": "object",
+                        "properties": {
+                          "can-override": {
+                            "type": "boolean"
+                          },
+                          "can-override-policy": {
+                            "type": "boolean"
+                          },
+                          "can-override-tasks": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "stage": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "status-timestamps": {
+                        "type": "object",
+                        "properties": {
+                          "passed-at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      },
+                      "updated-at": {
                         "type": "string",
                         "format": "date-time"
                       }
                     }
                   },
-                  "updated-at": {
-                    "type": "string",
-                    "format": "date-time"
-                  }
-                }
-              },
-              "id": {
-                "type": "string"
-              },
-              "relationships": {
-                "type": "object",
-                "properties": {
-                  "policy-evaluations": {
-                    "type": "object",
-                    "properties": {
-                      "data": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "additionalProperties": true
-                        }
-                      }
-                    }
+                  "id": {
+                    "type": "string"
                   },
-                  "run": {
+                  "relationships": {
                     "type": "object",
                     "properties": {
-                      "data": {
+                      "policy-evaluations": {
                         "type": "object",
                         "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "type": {
-                            "type": "string"
+                          "data": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": true
+                            }
                           }
                         }
-                      }
-                    }
-                  },
-                  "task-results": {
-                    "type": "object",
-                    "properties": {
-                      "data": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "type": "string"
+                      },
+                      "run": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "task-results": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
                             }
                           }
                         }
                       }
                     }
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "task-stages"
+                    ]
                   }
-                }
+                },
+                "required": [
+                  "attributes",
+                  "id",
+                  "type"
+                ]
               },
-              "type": {
-                "type": "string"
+              {
+                "type": "object",
+                "properties": {
+                  "attributes": {
+                    "type": "object",
+                    "properties": {
+                      "execution-details": {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "generated-configuration": {
+                        "type": "boolean"
+                      },
+                      "has-changes": {
+                        "type": "boolean"
+                      },
+                      "log-read-url": {
+                        "type": "string"
+                      },
+                      "plan-json": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "resource-additions": {
+                        "type": "integer"
+                      },
+                      "resource-changes": {
+                        "type": "integer"
+                      },
+                      "resource-destructions": {
+                        "type": "integer"
+                      },
+                      "resource-imports": {
+                        "type": "integer"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "status-timestamps": {
+                        "type": "object",
+                        "properties": {
+                          "canceled-at": {
+                            "type": "string"
+                          },
+                          "errored-at": {
+                            "type": "string"
+                          },
+                          "finished-at": {
+                            "type": "string"
+                          },
+                          "force-canceled-at": {
+                            "type": "string"
+                          },
+                          "pending-at": {
+                            "type": "string"
+                          },
+                          "queued-at": {
+                            "type": "string"
+                          },
+                          "started-at": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "links": {
+                    "type": "object",
+                    "properties": {
+                      "json-output": {
+                        "type": "string"
+                      },
+                      "self": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "type": "object",
+                    "properties": {
+                      "state-versions": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "links": {}
+                        }
+                      }
+                    }
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "plans"
+                    ]
+                  }
+                },
+                "required": [
+                  "attributes",
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "attributes": {
+                    "type": "object",
+                    "properties": {
+                      "apply-resources": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string"
+                            },
+                            "address": {
+                              "type": "string"
+                            },
+                            "created_at": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "string"
+                            },
+                            "error_message": {
+                              "type": "string"
+                            },
+                            "resource_id": {
+                              "type": "string"
+                            },
+                            "resource_index": {
+                              "type": "integer",
+                              "nullable": true
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "execution-details": {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "log-read-url": {
+                        "type": "string"
+                      },
+                      "resource-additions": {
+                        "type": "integer"
+                      },
+                      "resource-changes": {
+                        "type": "integer"
+                      },
+                      "resource-destructions": {
+                        "type": "integer"
+                      },
+                      "resource-imports": {
+                        "type": "integer"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "status-timestamps": {
+                        "type": "object",
+                        "properties": {
+                          "canceled-at": {
+                            "type": "string"
+                          },
+                          "errored-at": {
+                            "type": "string"
+                          },
+                          "finished-at": {
+                            "type": "string"
+                          },
+                          "force-canceled-at": {
+                            "type": "string"
+                          },
+                          "pending-at": {
+                            "type": "string"
+                          },
+                          "queued-at": {
+                            "type": "string"
+                          },
+                          "started-at": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "links": {
+                    "type": "object",
+                    "properties": {
+                      "self": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "type": "object",
+                    "properties": {
+                      "state-versions": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "links": {}
+                        }
+                      }
+                    }
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "applies"
+                    ]
+                  }
+                },
+                "required": [
+                  "attributes",
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "attributes": {
+                    "type": "object",
+                    "properties": {
+                      "actions": {
+                        "type": "object",
+                        "properties": {
+                          "is-destroyable": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "agent-pool-id": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "allow-destroy-plan": {
+                        "type": "boolean"
+                      },
+                      "assessments-enabled": {
+                        "type": "boolean"
+                      },
+                      "auto-apply": {
+                        "type": "boolean"
+                      },
+                      "auto-apply-policy": {
+                        "type": "string"
+                      },
+                      "auto-apply-run-trigger": {
+                        "type": "boolean"
+                      },
+                      "auto-destroy-activity-duration": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "auto-destroy-at": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "auto-queue-runs": {
+                        "type": "boolean"
+                      },
+                      "created-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "ending-apply": {
+                        "type": "object",
+                        "description": "The run that is over while its apply may still be at work and keeps the workspace busy. Omitted when there is none, and always in a list.",
+                        "nullable": true,
+                        "properties": {
+                          "blocked-until": {
+                            "type": "string",
+                            "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "launcher-silent-since": {
+                            "type": "string",
+                            "description": "Last sign of the run's launcher, when that launcher was lost.",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "recovery-required": {
+                            "type": "boolean",
+                            "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
+                          },
+                          "run-id": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "environment": {
+                        "type": "string"
+                      },
+                      "execution-mode": {
+                        "type": "string"
+                      },
+                      "execution-overwritten": {
+                        "type": "boolean"
+                      },
+                      "file-triggers-enabled": {
+                        "type": "boolean"
+                      },
+                      "force-delete": {
+                        "type": "boolean"
+                      },
+                      "global-remote-state": {
+                        "type": "boolean"
+                      },
+                      "identity-binding-id": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "last-assessment-result-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "latest-change-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "locked": {
+                        "type": "boolean"
+                      },
+                      "locked-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "locked-reason": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "operations": {
+                        "type": "boolean"
+                      },
+                      "permissions": {
+                        "type": "object",
+                        "properties": {
+                          "can-destroy": {
+                            "type": "boolean"
+                          },
+                          "can-force-delete": {
+                            "type": "boolean"
+                          },
+                          "can-force-unlock": {
+                            "type": "boolean"
+                          },
+                          "can-lock": {
+                            "type": "boolean"
+                          },
+                          "can-manage-team-access": {
+                            "type": "boolean"
+                          },
+                          "can-move": {
+                            "type": "boolean"
+                          },
+                          "can-queue-apply": {
+                            "type": "boolean"
+                          },
+                          "can-queue-destroy": {
+                            "type": "boolean"
+                          },
+                          "can-queue-run": {
+                            "type": "boolean"
+                          },
+                          "can-read-settings": {
+                            "type": "boolean"
+                          },
+                          "can-unlock": {
+                            "type": "boolean"
+                          },
+                          "can-update": {
+                            "type": "boolean"
+                          },
+                          "can-update-variable": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "plan-expiry-hours": {
+                        "type": "integer"
+                      },
+                      "provider-lock-mode": {
+                        "type": "string"
+                      },
+                      "queue-all-runs": {
+                        "type": "boolean"
+                      },
+                      "resource-count": {
+                        "type": "integer"
+                      },
+                      "run-image-id": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "setting-overwrites": {
+                        "type": "object",
+                        "properties": {
+                          "agent-pool": {
+                            "type": "boolean"
+                          },
+                          "execution-mode": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "speculative-enabled": {
+                        "type": "boolean"
+                      },
+                      "structured-run-output-enabled": {
+                        "type": "boolean"
+                      },
+                      "tag-names": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      },
+                      "terraform-version": {
+                        "type": "string"
+                      },
+                      "trigger-patterns": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      },
+                      "trigger-prefixes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      },
+                      "updated-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "vcs-account-name": {
+                        "type": "string"
+                      },
+                      "vcs-branch": {
+                        "type": "string"
+                      },
+                      "vcs-connection-id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "vcs-repo": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "display-identifier": {
+                            "type": "string"
+                          },
+                          "github-app-installation-id": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "ingress-submodules": {
+                            "type": "boolean"
+                          },
+                          "oauth-token-id": {
+                            "type": "string"
+                          },
+                          "repository-http-url": {
+                            "type": "string"
+                          },
+                          "service-provider": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "boolean"
+                          },
+                          "tags-regex": {
+                            "type": "string"
+                          },
+                          "webhook-url": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "vcs-repository-current": {
+                        "type": "string"
+                      },
+                      "vcs-status": {
+                        "type": "string"
+                      },
+                      "working-directory": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "relationships": {
+                    "type": "object",
+                    "properties": {
+                      "agent-pool": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "nullable": true,
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "current-assessment-result": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "nullable": true,
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "current-run": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "locked-by": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "links": {
+                            "type": "object",
+                            "properties": {
+                              "related": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "organization": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "project": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "ssh-key": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "links": {
+                            "type": "object",
+                            "properties": {
+                              "related": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "workspaces"
+                    ]
+                  }
+                },
+                "required": [
+                  "attributes",
+                  "id",
+                  "type"
+                ]
               }
-            }
+            ]
           }
         }
       }
@@ -57349,6 +58305,112 @@
         }
       }
     },
+    "workspace-change-requests-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "archived-at": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "archived-by": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "can-archive": {
+                    "type": "boolean"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "created-by": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "workspace-inputs-collection": {
       "type": "object",
       "properties": {
@@ -58416,6 +59478,32 @@
                 },
                 "description": {
                   "type": "string"
+                },
+                "ending-apply": {
+                  "type": "object",
+                  "description": "The run that is over while its apply may still be at work and keeps the workspace busy. Omitted when there is none, and always in a list.",
+                  "nullable": true,
+                  "properties": {
+                    "blocked-until": {
+                      "type": "string",
+                      "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "launcher-silent-since": {
+                      "type": "string",
+                      "description": "Last sign of the run's launcher, when that launcher was lost.",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "recovery-required": {
+                      "type": "boolean",
+                      "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
+                    },
+                    "run-id": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "environment": {
                   "type": "string"

@@ -125,13 +125,13 @@ func TestWorkItemArtifacts_FileSyncCredential(t *testing.T) {
 		files map[string]string
 	}{
 		{
-			ansible.CreateCredentialInput{Type: models.CredentialTypeAWSAccessKey, AWSAccessKeyID: "marker-key", AWSSecretAccessKey: "marker-secret"},
-			[]string{"AWS_ACCESS_KEY_ID=marker-key", "AWS_SECRET_ACCESS_KEY=marker-secret"},
+			ansible.CreateCredentialInput{Type: models.CredentialTypeAWSAccessKey, AWSAccessKeyID: "marker-key", AWSSecretAccessKey: "marker-secret", AWSSessionToken: "marker-token"},
+			[]string{"AWS_ACCESS_KEY_ID=marker-key", "AWS_SECRET_ACCESS_KEY=marker-secret", "AWS_SECURITY_TOKEN=marker-token", "AWS_SESSION_TOKEN=marker-token"},
 			nil,
 		},
 		{
-			ansible.CreateCredentialInput{Type: models.CredentialTypeAzure, AzureClientID: "marker-client", AzureClientSecret: "marker-secret", AzureTenantID: "marker-tenant", AzureSubscriptionID: "marker-subscription"},
-			[]string{"AZURE_CLIENT_ID=marker-client", "AZURE_CLIENT_SECRET=marker-secret", "AZURE_SECRET=marker-secret", "AZURE_SUBSCRIPTION_ID=marker-subscription", "AZURE_TENANT=marker-tenant"},
+			ansible.CreateCredentialInput{Type: models.CredentialTypeAzure, AzureClientID: "marker-client", AzureClientSecret: "marker-secret", AzureTenantID: "marker-tenant", AzureSubscriptionID: "marker-subscription", AzureCloudEnvironment: "AzureUSGovernment"},
+			[]string{"AZURE_CLIENT_ID=marker-client", "AZURE_CLIENT_SECRET=marker-secret", "AZURE_CLOUD_ENVIRONMENT=AzureUSGovernment", "AZURE_SECRET=marker-secret", "AZURE_SUBSCRIPTION_ID=marker-subscription", "AZURE_TENANT=marker-tenant"},
 			nil,
 		},
 		{

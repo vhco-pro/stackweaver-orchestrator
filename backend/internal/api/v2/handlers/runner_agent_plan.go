@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -145,7 +146,8 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 		writeRunnerPlanError(c, err)
 		return
 	}
-	if found && artifact.Attempt == attempt {
+	newObject := !found || artifact.Attempt != attempt
+	if !newObject {
 		if artifact.SizeBytes != int64(len(plan)) || !bytes.Equal(artifact.Digest, sum[:]) ||
 			artifact.InvocationSHA256 != invocation || artifact.EngineSHA256 != engine ||
 			artifact.ModulesSizeBytes != modulesSize || !bytes.Equal(artifact.ModulesDigest, modulesDigest) {
@@ -173,14 +175,19 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 		credentialID = key.ID
 	}
 	selected, err := repo.FinalizeRunnerPlanArtifact(ctx, run, credentialID, &artifact)
+	refused := errors.Is(err, repository.ErrClaimConflict) || errors.Is(err, repository.ErrClaimForbidden) ||
+		errors.Is(err, gorm.ErrRecordNotFound)
+	// Only discard our new object after a definite refusal or when another upload won.
+	// An unknown commit outcome may already have bound the object to the run.
+	if newObject && (refused || (err == nil && selected.ID != artifact.ID)) {
+		h.disposeUnusedRunnerPlan(ctx, &artifact)
+	}
 	if err != nil {
+		if refused {
+			h.disposeRefusedPlanModules(ctx, repo, run.ID, attempt, err)
+		}
 		writeRunnerPlanError(c, err)
 		return
-	}
-	if selected.ID != artifact.ID {
-		if err := h.storageClient.Delete(ctx, artifact.ObjectKey()); err != nil {
-			logger.Warnf("disposing the unused saved plan for run %s: %v", run.ID, err)
-		}
 	}
 	h.disposeStagedPlanModules(ctx, &selected)
 	response.Status(c, http.StatusOK, "stored")
@@ -195,13 +202,21 @@ func (h *RunnerAgentHandler) writeRunnerPlan(ctx context.Context, artifact *mode
 		return err
 	}
 	opened, err := h.readRunnerPlan(ctx, artifact.ObjectKey(), artifact)
+	if err == nil && !bytes.Equal(opened, plan) {
+		err = errors.New("saved plan readback does not match the upload")
+	}
 	if err != nil {
-		return err
+		h.disposeUnusedRunnerPlan(ctx, artifact)
 	}
-	if !bytes.Equal(opened, plan) {
-		return errors.New("saved plan readback does not match the upload")
+	return err
+}
+
+func (h *RunnerAgentHandler) disposeUnusedRunnerPlan(ctx context.Context, artifact *models.RunnerPlanArtifact) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := h.storageClient.Delete(cleanupCtx, artifact.ObjectKey()); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		logger.Warnf("disposing the unused saved plan for run %s: %v", artifact.RunID, err)
 	}
-	return nil
 }
 
 // errUnreadableSavedPlan reports a saved plan, or its modules, that the configured key cannot open.

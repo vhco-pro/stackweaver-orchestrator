@@ -143,6 +143,10 @@
                     "registry-storage-limit": {
                       "type": "integer"
                     },
+                    "storage-incomplete": {
+                      "type": "boolean",
+                      "description": "Present and true when some objects still need sizing."
+                    },
                     "storage-over-quota": {
                       "type": "boolean"
                     },
@@ -247,6 +251,10 @@
                   },
                   "registry-storage-limit": {
                     "type": "integer"
+                  },
+                  "storage-incomplete": {
+                    "type": "boolean",
+                    "description": "Present and true when some objects still need sizing."
                   },
                   "storage-over-quota": {
                     "type": "boolean"
@@ -1520,6 +1528,9 @@
                     "azure-client-id": {
                       "type": "string"
                     },
+                    "azure-cloud-environment": {
+                      "type": "string"
+                    },
                     "azure-subscription-id": {
                       "type": "string"
                     },
@@ -1541,6 +1552,9 @@
                     },
                     "description": {
                       "type": "string"
+                    },
+                    "has-aws-session-token": {
+                      "type": "boolean"
                     },
                     "has-become-password": {
                       "type": "boolean"
@@ -1577,6 +1591,9 @@
                       }
                     },
                     "ssh-become-user": {
+                      "type": "string"
+                    },
+                    "ssh-certificate": {
                       "type": "string"
                     },
                     "ssh-port": {
@@ -1718,6 +1735,9 @@
                   "azure-client-id": {
                     "type": "string"
                   },
+                  "azure-cloud-environment": {
+                    "type": "string"
+                  },
                   "azure-subscription-id": {
                     "type": "string"
                   },
@@ -1739,6 +1759,9 @@
                   },
                   "description": {
                     "type": "string"
+                  },
+                  "has-aws-session-token": {
+                    "type": "boolean"
                   },
                   "has-become-password": {
                     "type": "boolean"
@@ -1769,6 +1792,9 @@
                     }
                   },
                   "ssh-become-user": {
+                    "type": "string"
+                  },
+                  "ssh-certificate": {
                     "type": "string"
                   },
                   "ssh-port": {
@@ -3665,7 +3691,7 @@
                     },
                     "source-mode": {
                       "type": "string",
-                      "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
+                      "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then, or the snapshot while it is within the playbook's update-cache-timeout. source-commit is the commit in every case. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                     },
                     "source-repository": {
                       "type": "string"
@@ -4096,7 +4122,7 @@
                   },
                   "source-mode": {
                     "type": "string",
-                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
+                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then, or the snapshot while it is within the playbook's update-cache-timeout. source-commit is the commit in every case. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                   },
                   "source-repository": {
                     "type": "string"
@@ -4670,6 +4696,9 @@
                     "source-mode": {
                       "type": "string"
                     },
+                    "update-cache-timeout": {
+                      "type": "integer"
+                    },
                     "updated-at": {
                       "type": "string",
                       "format": "date-time"
@@ -4856,6 +4885,9 @@
                   "sync-image-pull": {
                     "type": "string",
                     "description": "Image reference and reason while the playbook sync waits for its image."
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer"
                   },
                   "updated-at": {
                     "type": "string",
@@ -5960,11 +5992,25 @@
                   "extra-vars": {
                     "type": "string"
                   },
+                  "graph-revision": {
+                    "type": "string"
+                  },
                   "limit": {
                     "type": "string"
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-launch": {
+                        "type": "boolean"
+                      },
+                      "can-update": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "survey-enabled": {
                     "type": "boolean"
@@ -5989,7 +6035,83 @@
                         "type": "array",
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "attributes": {
+                              "type": "object",
+                              "properties": {
+                                "condition": {
+                                  "type": "string"
+                                },
+                                "created-at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "relationships": {
+                              "type": "object",
+                              "properties": {
+                                "source-node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "type": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "target-node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "type": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "workflow": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "type": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -6846,6 +6968,28 @@
         }
       },
       "delete-api-registry-registry-v2-gpg-keys-namespace-key_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-registry-registry-v2-gpg-keys-namespace-key_id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -8232,6 +8376,28 @@
         }
       },
       "delete-api-v2-run-images-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-run-images-id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -13738,50 +13904,6 @@
           }
         }
       },
-      "get-api-v2-workspaces-id-change-requests-1d148b": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "get-api-v2-workspaces-id-configuration-versions-940185": {
         "type": "object",
         "properties": {
@@ -17995,7 +18117,25 @@
                 },
                 "relationships": {
                   "type": "object",
-                  "additionalProperties": true
+                  "properties": {
+                    "default-project": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
                 },
                 "type": {
                   "type": "string"
@@ -19177,12 +19317,22 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "aws-session-token": {
+                    "type": "string",
+                    "description": "The session token of a temporary AWS key. Absent or null keeps the stored one, and an empty string removes it. A credential that holds one refuses another access key without this attribute.",
+                    "nullable": true
+                  },
                   "azure-client-id": {
                     "type": "string",
                     "nullable": true
                   },
                   "azure-client-secret": {
                     "type": "string",
+                    "nullable": true
+                  },
+                  "azure-cloud-environment": {
+                    "type": "string",
+                    "description": "The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Absent or null keeps the stored one, and an empty string clears it.",
                     "nullable": true
                   },
                   "azure-subscription-id": {
@@ -19229,6 +19379,11 @@
                   },
                   "ssh-become-user": {
                     "type": "string",
+                    "nullable": true
+                  },
+                  "ssh-certificate": {
+                    "type": "string",
+                    "description": "The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Absent or null keeps the stored one, and an empty string removes it. One that was signed for another key is refused.",
                     "nullable": true
                   },
                   "ssh-passphrase": {
@@ -20366,10 +20521,12 @@
                   },
                   "schedule-cron": {
                     "type": "string",
+                    "description": "Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead.",
                     "nullable": true
                   },
                   "schedule-enabled": {
                     "type": "boolean",
+                    "description": "Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead.",
                     "nullable": true
                   },
                   "skip-tags": {
@@ -20758,6 +20915,36 @@
           }
         }
       },
+      "patch-api-v2-ansible-playbooks-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-playbooks-id-request": {
         "type": "object",
         "properties": {
@@ -20781,6 +20968,11 @@
                   },
                   "source-mode": {
                     "type": "string",
+                    "nullable": true
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer",
+                    "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null leaves the stored value.",
                     "nullable": true
                   },
                   "vcs-branch": {
@@ -27126,7 +27318,14 @@
                     "type": "integer"
                   },
                   "blocked-by-run": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Current run ID when queue-reason is workspace_queue, and the ended run when it is workspace_apply_ending."
+                  },
+                  "blocked-until": {
+                    "type": "string",
+                    "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                    "format": "date-time",
+                    "nullable": true
                   },
                   "driver": {
                     "type": "string"
@@ -27148,6 +27347,12 @@
                     "type": "string",
                     "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                   },
+                  "launcher-silent-since": {
+                    "type": "string",
+                    "description": "Last sign of the launcher of the run in blocked-by-run, when that launcher was lost.",
+                    "format": "date-time",
+                    "nullable": true
+                  },
                   "node": {
                     "type": "string"
                   },
@@ -27167,7 +27372,12 @@
                     "nullable": true
                   },
                   "queue-reason": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Why the work has not started, or empty. hosted_capacity_cap and no_hosted_capacity_in_group are about the hosted pool. A run waits with workspace_locked for the unlock of its workspace, and with workspace_queue for the run before it. workspace_apply_ending means that a run is over while its apply may still be at work and keeps the workspace busy: blocked-by-run names it, on that run itself and on the run that waits."
+                  },
+                  "recovery-required": {
+                    "type": "boolean",
+                    "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
                   }
                 }
               },
@@ -31498,11 +31708,19 @@
                   "aws-secret-access-key": {
                     "type": "string"
                   },
+                  "aws-session-token": {
+                    "type": "string",
+                    "description": "The session token of a temporary AWS key. Only a credential of type aws may have one, together with the key it was issued with. It is never returned."
+                  },
                   "azure-client-id": {
                     "type": "string"
                   },
                   "azure-client-secret": {
                     "type": "string"
+                  },
+                  "azure-cloud-environment": {
+                    "type": "string",
+                    "description": "The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Only a credential of type azure may name one. Empty leaves AZURE_CLOUD_ENVIRONMENT unset."
                   },
                   "azure-subscription-id": {
                     "type": "string"
@@ -31543,6 +31761,10 @@
                   },
                   "ssh-become-user": {
                     "type": "string"
+                  },
+                  "ssh-certificate": {
+                    "type": "string",
+                    "description": "The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Only a credential of type ssh or machine-ssh may have one. One that was signed for another key is refused."
                   },
                   "ssh-passphrase": {
                     "type": "string"
@@ -32184,10 +32406,12 @@
                     "nullable": true
                   },
                   "schedule-cron": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead."
                   },
                   "schedule-enabled": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead."
                   },
                   "skip-tags": {
                     "type": "string"
@@ -32947,6 +33171,36 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-playbooks-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-playbooks-request": {
         "type": "object",
         "properties": {
@@ -32970,6 +33224,11 @@
                   },
                   "source-mode": {
                     "type": "string"
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer",
+                    "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null means 0.",
+                    "nullable": true
                   },
                   "vcs-branch": {
                     "type": "string"
@@ -38777,6 +39036,50 @@
           }
         }
       },
+      "post-api-v2-runs-id-actions-apply-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "meta": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "blocking-run-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-runs-id-actions-cancel-error-404": {
         "type": "object",
         "properties": {
@@ -43476,6 +43779,343 @@
           }
         }
       },
+      "put-api-v2-ansible-workflows-id-graph-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put-api-v2-ansible-workflows-id-graph-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put-api-v2-ansible-workflows-id-graph-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put-api-v2-ansible-workflows-id-graph-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put-api-v2-ansible-workflows-id-graph-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "graph-revision": {
+                    "type": "string",
+                    "description": "Required. The graph-revision of the workflow as it was read. One that is no longer stored returns 409 and changes nothing."
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "description": "A nonempty ID must identify the workflow selected by the URL."
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "edges": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "description": "Required. At most 2,000 links. A stored link that is not listed is deleted.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "object",
+                              "properties": {
+                                "condition": {
+                                  "type": "string",
+                                  "description": "One of on_success, on_failure and always. Omission means on_success."
+                                }
+                              }
+                            },
+                            "relationships": {
+                              "type": "object",
+                              "properties": {
+                                "source-node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "lid": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "target-node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "lid": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "type": {
+                              "type": "string",
+                              "description": "Send ansible-workflow-edges."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "nodes": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "description": "Required. At most 500 steps. A stored step that is not listed is deleted.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "attributes": {
+                              "type": "object",
+                              "properties": {
+                                "all-parents-must-converge": {
+                                  "type": "boolean"
+                                },
+                                "approval-message": {
+                                  "type": "string"
+                                },
+                                "approval-timeout": {
+                                  "type": "integer"
+                                },
+                                "extra-vars": {
+                                  "type": "string"
+                                },
+                                "identifier": {
+                                  "type": "string",
+                                  "description": "Required. A blank identifier returns 422."
+                                },
+                                "limit": {
+                                  "type": "string"
+                                },
+                                "node-type": {
+                                  "type": "string",
+                                  "description": "Required. Omission returns 422. Use job_template, inventory_sync or approval."
+                                },
+                                "position-x": {
+                                  "type": "number"
+                                },
+                                "position-y": {
+                                  "type": "number"
+                                },
+                                "skip-tags": {
+                                  "type": "string"
+                                },
+                                "tags": {
+                                  "type": "string"
+                                },
+                                "verbosity": {
+                                  "type": "integer"
+                                }
+                              }
+                            },
+                            "id": {
+                              "type": "string",
+                              "description": "The ID of a stored step. Send id or lid, not both."
+                            },
+                            "lid": {
+                              "type": "string",
+                              "description": "A name of your choice for a new step, which links in the same request use."
+                            },
+                            "relationships": {
+                              "type": "object",
+                              "properties": {
+                                "credential": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "nullable": true,
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "inventory": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "nullable": true,
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "inventory-source": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "nullable": true,
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "job-template": {
+                                  "type": "object",
+                                  "properties": {
+                                    "data": {
+                                      "type": "object",
+                                      "nullable": true,
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "type": {
+                              "type": "string",
+                              "description": "Send ansible-workflow-nodes."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string",
+                "description": "Send ansible-workflows. A missing or different type returns 400."
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "put-api-v2-configuration-versions-id-upload-error-401": {
         "type": "object",
         "properties": {
@@ -45503,117 +46143,838 @@
           "included": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "attributes": {
+              "oneOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "actions": {
+                    "attributes": {
                       "type": "object",
                       "properties": {
-                        "is-overridable": {
-                          "type": "boolean"
-                        }
-                      }
-                    },
-                    "created-at": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "permissions": {
-                      "type": "object",
-                      "properties": {
-                        "can-override": {
-                          "type": "boolean"
+                        "actions": {
+                          "type": "object",
+                          "properties": {
+                            "is-overridable": {
+                              "type": "boolean"
+                            }
+                          }
                         },
-                        "can-override-policy": {
-                          "type": "boolean"
+                        "created-at": {
+                          "type": "string",
+                          "format": "date-time"
                         },
-                        "can-override-tasks": {
-                          "type": "boolean"
-                        }
-                      }
-                    },
-                    "stage": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "status-timestamps": {
-                      "type": "object",
-                      "properties": {
-                        "passed-at": {
+                        "permissions": {
+                          "type": "object",
+                          "properties": {
+                            "can-override": {
+                              "type": "boolean"
+                            },
+                            "can-override-policy": {
+                              "type": "boolean"
+                            },
+                            "can-override-tasks": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "stage": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "status-timestamps": {
+                          "type": "object",
+                          "properties": {
+                            "passed-at": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        "updated-at": {
                           "type": "string",
                           "format": "date-time"
                         }
                       }
                     },
-                    "updated-at": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                },
-                "id": {
-                  "type": "string"
-                },
-                "relationships": {
-                  "type": "object",
-                  "properties": {
-                    "policy-evaluations": {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "additionalProperties": true
-                          }
-                        }
-                      }
+                    "id": {
+                      "type": "string"
                     },
-                    "run": {
+                    "relationships": {
                       "type": "object",
                       "properties": {
-                        "data": {
+                        "policy-evaluations": {
                           "type": "object",
                           "properties": {
-                            "id": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "type": "string"
+                            "data": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
                             }
                           }
-                        }
-                      }
-                    },
-                    "task-results": {
-                      "type": "object",
-                      "properties": {
-                        "data": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "id": {
-                                "type": "string"
-                              },
-                              "type": {
-                                "type": "string"
+                        },
+                        "run": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "task-results": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                }
                               }
                             }
                           }
                         }
                       }
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "task-stages"
+                      ]
                     }
-                  }
+                  },
+                  "required": [
+                    "attributes",
+                    "id",
+                    "type"
+                  ]
                 },
-                "type": {
-                  "type": "string"
+                {
+                  "type": "object",
+                  "properties": {
+                    "attributes": {
+                      "type": "object",
+                      "properties": {
+                        "execution-details": {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "generated-configuration": {
+                          "type": "boolean"
+                        },
+                        "has-changes": {
+                          "type": "boolean"
+                        },
+                        "log-read-url": {
+                          "type": "string"
+                        },
+                        "plan-json": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "resource-additions": {
+                          "type": "integer"
+                        },
+                        "resource-changes": {
+                          "type": "integer"
+                        },
+                        "resource-destructions": {
+                          "type": "integer"
+                        },
+                        "resource-imports": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "status-timestamps": {
+                          "type": "object",
+                          "properties": {
+                            "canceled-at": {
+                              "type": "string"
+                            },
+                            "errored-at": {
+                              "type": "string"
+                            },
+                            "finished-at": {
+                              "type": "string"
+                            },
+                            "force-canceled-at": {
+                              "type": "string"
+                            },
+                            "pending-at": {
+                              "type": "string"
+                            },
+                            "queued-at": {
+                              "type": "string"
+                            },
+                            "started-at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "type": "object",
+                      "properties": {
+                        "json-output": {
+                          "type": "string"
+                        },
+                        "self": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "relationships": {
+                      "type": "object",
+                      "properties": {
+                        "state-versions": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "links": {}
+                          }
+                        }
+                      }
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "plans"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "attributes",
+                    "id",
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "attributes": {
+                      "type": "object",
+                      "properties": {
+                        "apply-resources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "type": "string"
+                              },
+                              "address": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "error_message": {
+                                "type": "string"
+                              },
+                              "resource_id": {
+                                "type": "string"
+                              },
+                              "resource_index": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "status": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "execution-details": {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "log-read-url": {
+                          "type": "string"
+                        },
+                        "resource-additions": {
+                          "type": "integer"
+                        },
+                        "resource-changes": {
+                          "type": "integer"
+                        },
+                        "resource-destructions": {
+                          "type": "integer"
+                        },
+                        "resource-imports": {
+                          "type": "integer"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "status-timestamps": {
+                          "type": "object",
+                          "properties": {
+                            "canceled-at": {
+                              "type": "string"
+                            },
+                            "errored-at": {
+                              "type": "string"
+                            },
+                            "finished-at": {
+                              "type": "string"
+                            },
+                            "force-canceled-at": {
+                              "type": "string"
+                            },
+                            "pending-at": {
+                              "type": "string"
+                            },
+                            "queued-at": {
+                              "type": "string"
+                            },
+                            "started-at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "links": {
+                      "type": "object",
+                      "properties": {
+                        "self": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "relationships": {
+                      "type": "object",
+                      "properties": {
+                        "state-versions": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "links": {}
+                          }
+                        }
+                      }
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "applies"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "attributes",
+                    "id",
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "attributes": {
+                      "type": "object",
+                      "properties": {
+                        "actions": {
+                          "type": "object",
+                          "properties": {
+                            "is-destroyable": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "agent-pool-id": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "allow-destroy-plan": {
+                          "type": "boolean"
+                        },
+                        "assessments-enabled": {
+                          "type": "boolean"
+                        },
+                        "auto-apply": {
+                          "type": "boolean"
+                        },
+                        "auto-apply-policy": {
+                          "type": "string"
+                        },
+                        "auto-apply-run-trigger": {
+                          "type": "boolean"
+                        },
+                        "auto-destroy-activity-duration": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "auto-destroy-at": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "auto-queue-runs": {
+                          "type": "boolean"
+                        },
+                        "created-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "ending-apply": {
+                          "type": "object",
+                          "description": "The run that is over while its apply may still be at work and keeps the workspace busy. Omitted when there is none, and always in a list.",
+                          "nullable": true,
+                          "properties": {
+                            "blocked-until": {
+                              "type": "string",
+                              "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                              "format": "date-time",
+                              "nullable": true
+                            },
+                            "launcher-silent-since": {
+                              "type": "string",
+                              "description": "Last sign of the run's launcher, when that launcher was lost.",
+                              "format": "date-time",
+                              "nullable": true
+                            },
+                            "recovery-required": {
+                              "type": "boolean",
+                              "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
+                            },
+                            "run-id": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "environment": {
+                          "type": "string"
+                        },
+                        "execution-mode": {
+                          "type": "string"
+                        },
+                        "execution-overwritten": {
+                          "type": "boolean"
+                        },
+                        "file-triggers-enabled": {
+                          "type": "boolean"
+                        },
+                        "force-delete": {
+                          "type": "boolean"
+                        },
+                        "global-remote-state": {
+                          "type": "boolean"
+                        },
+                        "identity-binding-id": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "last-assessment-result-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "latest-change-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "locked": {
+                          "type": "boolean"
+                        },
+                        "locked-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "locked-reason": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "operations": {
+                          "type": "boolean"
+                        },
+                        "permissions": {
+                          "type": "object",
+                          "properties": {
+                            "can-destroy": {
+                              "type": "boolean"
+                            },
+                            "can-force-delete": {
+                              "type": "boolean"
+                            },
+                            "can-force-unlock": {
+                              "type": "boolean"
+                            },
+                            "can-lock": {
+                              "type": "boolean"
+                            },
+                            "can-manage-team-access": {
+                              "type": "boolean"
+                            },
+                            "can-move": {
+                              "type": "boolean"
+                            },
+                            "can-queue-apply": {
+                              "type": "boolean"
+                            },
+                            "can-queue-destroy": {
+                              "type": "boolean"
+                            },
+                            "can-queue-run": {
+                              "type": "boolean"
+                            },
+                            "can-read-settings": {
+                              "type": "boolean"
+                            },
+                            "can-unlock": {
+                              "type": "boolean"
+                            },
+                            "can-update": {
+                              "type": "boolean"
+                            },
+                            "can-update-variable": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "plan-expiry-hours": {
+                          "type": "integer"
+                        },
+                        "provider-lock-mode": {
+                          "type": "string"
+                        },
+                        "queue-all-runs": {
+                          "type": "boolean"
+                        },
+                        "resource-count": {
+                          "type": "integer"
+                        },
+                        "run-image-id": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "setting-overwrites": {
+                          "type": "object",
+                          "properties": {
+                            "agent-pool": {
+                              "type": "boolean"
+                            },
+                            "execution-mode": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "speculative-enabled": {
+                          "type": "boolean"
+                        },
+                        "structured-run-output-enabled": {
+                          "type": "boolean"
+                        },
+                        "tag-names": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "terraform-version": {
+                          "type": "string"
+                        },
+                        "trigger-patterns": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "trigger-prefixes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        },
+                        "updated-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "vcs-account-name": {
+                          "type": "string"
+                        },
+                        "vcs-branch": {
+                          "type": "string"
+                        },
+                        "vcs-connection-id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "vcs-repo": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "branch": {
+                              "type": "string"
+                            },
+                            "display-identifier": {
+                              "type": "string"
+                            },
+                            "github-app-installation-id": {
+                              "type": "string"
+                            },
+                            "identifier": {
+                              "type": "string"
+                            },
+                            "ingress-submodules": {
+                              "type": "boolean"
+                            },
+                            "oauth-token-id": {
+                              "type": "string"
+                            },
+                            "repository-http-url": {
+                              "type": "string"
+                            },
+                            "service-provider": {
+                              "type": "string"
+                            },
+                            "tags": {
+                              "type": "boolean"
+                            },
+                            "tags-regex": {
+                              "type": "string"
+                            },
+                            "webhook-url": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "vcs-repository-current": {
+                          "type": "string"
+                        },
+                        "vcs-status": {
+                          "type": "string"
+                        },
+                        "working-directory": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "relationships": {
+                      "type": "object",
+                      "properties": {
+                        "agent-pool": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "nullable": true,
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "current-assessment-result": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "nullable": true,
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "current-run": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "locked-by": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "links": {
+                              "type": "object",
+                              "properties": {
+                                "related": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "organization": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "project": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "ssh-key": {
+                          "type": "object",
+                          "properties": {
+                            "data": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "links": {
+                              "type": "object",
+                              "properties": {
+                                "related": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "workspaces"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "attributes",
+                    "id",
+                    "type"
+                  ]
                 }
-              }
+              ]
             }
           }
         }
@@ -50571,6 +51932,112 @@
           }
         }
       },
+      "workspace-change-requests-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "archived-at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "archived-by": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "can-archive": {
+                      "type": "boolean"
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created-by": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "workspace-inputs-collection": {
         "type": "object",
         "properties": {
@@ -51639,6 +53106,32 @@
                   "description": {
                     "type": "string"
                   },
+                  "ending-apply": {
+                    "type": "object",
+                    "description": "The run that is over while its apply may still be at work and keeps the workspace busy. Omitted when there is none, and always in a list.",
+                    "nullable": true,
+                    "properties": {
+                      "blocked-until": {
+                        "type": "string",
+                        "description": "When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required.",
+                        "format": "date-time",
+                        "nullable": true
+                      },
+                      "launcher-silent-since": {
+                        "type": "string",
+                        "description": "Last sign of the run's launcher, when that launcher was lost.",
+                        "format": "date-time",
+                        "nullable": true
+                      },
+                      "recovery-required": {
+                        "type": "boolean",
+                        "description": "True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."
+                      },
+                      "run-id": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "environment": {
                     "type": "string"
                   },
@@ -52270,7 +53763,7 @@
     },
     "/api/registry/{registry}/v2/gpg-keys/{namespace}/{key_id}": {
       "delete": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Delete the published provider versions signed with the key before deleting it.",
         "operationId": "delete-api-registry-registry-v2-gpg-keys-namespace-key_id",
         "parameters": [
           {
@@ -52311,6 +53804,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-registry-registry-v2-gpg-keys-namespace-key_id-error-409"
+                }
+              }
+            },
+            "description": "Published provider versions still use this key. The error names up to five versions and gives the total when more than five use it."
           }
         },
         "summary": "DELETE /api/registry/:registry/v2/gpg-keys/:namespace/:key_id",
@@ -58490,7 +59993,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
-        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. A `source-mode` other than the playbook's own needs `ask-source-mode-on-launch`. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Every `source-mode` such a caller sends needs `ask-source-mode-on-launch`, also the playbook's own. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch answers 409, and starts no job, when the template or its credentials were changed while it was launched; send it again. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
+        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. A `source-mode` other than the playbook's own needs `ask-source-mode-on-launch`. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Every `source-mode` such a caller sends needs `ask-source-mode-on-launch`, also the playbook's own. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Only a launch that does not send `fresh` itself runs the snapshot of a fresh playbook while it is within the playbook's `update-cache-timeout`. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch answers 409, and starts no job, when the template or its credentials were changed while it was launched; send it again. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
         "parameters": [
           {
@@ -59804,6 +61307,7 @@
                     "description": "Updated by the golden write harness",
                     "playbook-path": "playbooks/deploy-app.yml",
                     "source-mode": "cached",
+                    "update-cache-timeout": 0,
                     "vcs-branch": "release"
                   },
                   "type": "ansible-playbooks"
@@ -59860,6 +61364,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "cache-timeout-range": {
+                    "summary": "The cache timeout is outside 0 to 2147483647 seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "source": {
+                            "pointer": "/data/attributes/update-cache-timeout"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-playbooks-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -60163,7 +61694,7 @@
         }
       },
       "patch": {
-        "description": "The launch values that a sent `config` holds are held to the job template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. ",
+        "description": "The launch values that a sent `config` holds are held to the job template's prompts. `limit`, `tags` and `skip_tags` accept up to 500 characters each. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. ",
         "operationId": "patch-api-v2-ansible-schedules-schedule_id",
         "parameters": [
           {
@@ -60676,7 +62207,7 @@
     },
     "/api/v2/ansible/workflow-jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body. Launches the run's workflow as it is now, with the `extra-vars` that the run's own launch submitted. The new run queues, and is refused, as a launch is. A run that has not ended answers 409. It answers 400 when the original launch sent variables that differ from the workflow's own and the workflow no longer prompts for them, and for a caller who may not read the workflow when it sent any. It answers 403 when the caller may not run the workflow or the job template of a node, or when the run uses a variable that the caller cannot send. No refusal names a variable.",
+        "description": "Takes no request body. Launches the run's workflow as it is now, with the `extra-vars` that the run's own launch submitted. The response includes the run's status after its first pass and its finish time if it already ended. The new run queues, and is refused, as a launch is. A run that has not ended answers 409. It answers 400 when the original launch sent variables that differ from the workflow's own and the workflow no longer prompts for them, and for a caller who may not read the workflow when it sent any. It answers 403 when the caller may not run the workflow or the job template of a node, or when the run uses a variable that the caller cannot send. No refusal names a variable.",
         "operationId": "post-api-v2-ansible-workflow-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -60929,7 +62460,7 @@
         }
       },
       "patch": {
-        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
+        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. The workflow's limit takes precedence over the node's. The node's limit is exempt from the template's prompt flag while the workflow has a limit. Each field accepts up to 500 characters. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
         "operationId": "patch-api-v2-ansible-workflow-nodes-id",
         "parameters": [
           {
@@ -61145,7 +62676,7 @@
         }
       },
       "patch": {
-        "description": "A `limit` that is not empty replaces the limit of every node, so a new one answers 400 when the job template of a node does not prompt for a limit and has another one. A `limit` equal to the workflow's stored one is not checked.",
+        "description": "The workflow's `limit` accepts up to 500 characters. A nonempty limit replaces the limit of every node, so a new one answers 400 when the job template of a node does not prompt for a limit and has another one. A `limit` equal to the workflow's stored one is not checked.",
         "operationId": "patch-api-v2-ansible-workflows-id",
         "parameters": [
           {
@@ -61388,6 +62919,253 @@
         }
       }
     },
+    "/api/v2/ansible/workflows/{id}/graph": {
+      "put": {
+        "description": "Replaces every node and edge of the workflow. The request has the form of the workflow's own answer, so a client can read, change and send back. A node with an `id` is the stored one and keeps it, one with a `lid` is new, and a stored node that is not in the request is deleted. Send the `graph-revision` that was read. When the stored one differs the answer is 409 and nothing is written. Nodes that did not change are not checked again. Every other one is held to what the routes for single nodes check. What is wrong with the form answers 422 and a value that the job template does not take answers 400, each with a `source.pointer` to its node or edge. A new `job_template` node, or one that gets another template, answers 400 when the template has another inventory than the workflow. An `approval-timeout` can be at most 2147483647 seconds. The request can hold 500 nodes and 2,000 edges. Runs that were launched before keep the nodes and edges they started with.",
+        "operationId": "put-api-v2-ansible-workflows-id-graph",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "graph-revision": "44e1d2876edcb066bfe21d3186573fa555d8336a715e34aaa4c1e2549f01c454"
+                  },
+                  "id": "\u003cuuid\u003e",
+                  "relationships": {
+                    "edges": {
+                      "data": [
+                        {
+                          "attributes": {
+                            "condition": "on_success"
+                          },
+                          "relationships": {
+                            "source-node": {
+                              "data": {
+                                "id": "\u003cuuid\u003e",
+                                "type": "ansible-workflow-nodes"
+                              }
+                            },
+                            "target-node": {
+                              "data": {
+                                "lid": "gate",
+                                "type": "ansible-workflow-nodes"
+                              }
+                            }
+                          },
+                          "type": "ansible-workflow-edges"
+                        }
+                      ]
+                    },
+                    "nodes": {
+                      "data": [
+                        {
+                          "attributes": {
+                            "all-parents-must-converge": false,
+                            "approval-message": "",
+                            "approval-timeout": 0,
+                            "created-at": "\u003ctimestamp\u003e",
+                            "extra-vars": "{}",
+                            "identifier": "patch",
+                            "job-template-name": "patch-linux-fleet",
+                            "limit": "",
+                            "node-type": "job_template",
+                            "position-x": 0,
+                            "position-y": 0,
+                            "skip-tags": "",
+                            "tags": "",
+                            "verbosity": 0
+                          },
+                          "id": "\u003cuuid\u003e",
+                          "relationships": {
+                            "job-template": {
+                              "data": {
+                                "id": "\u003cuuid\u003e",
+                                "type": "ansible-job-templates"
+                              }
+                            },
+                            "workflow": {
+                              "data": {
+                                "id": "\u003cuuid\u003e",
+                                "type": "ansible-workflows"
+                              }
+                            }
+                          },
+                          "type": "ansible-workflow-nodes"
+                        },
+                        {
+                          "attributes": {
+                            "all-parents-must-converge": false,
+                            "approval-message": "",
+                            "approval-timeout": 0,
+                            "created-at": "\u003ctimestamp\u003e",
+                            "extra-vars": "{}",
+                            "identifier": "refresh-inventory",
+                            "limit": "",
+                            "node-type": "inventory_sync",
+                            "position-x": 0,
+                            "position-y": 0,
+                            "skip-tags": "",
+                            "tags": "",
+                            "verbosity": 0
+                          },
+                          "id": "\u003cuuid\u003e",
+                          "relationships": {
+                            "inventory-source": {
+                              "data": {
+                                "id": "\u003cuuid\u003e",
+                                "type": "inventory-sources"
+                              }
+                            },
+                            "workflow": {
+                              "data": {
+                                "id": "\u003cuuid\u003e",
+                                "type": "ansible-workflows"
+                              }
+                            }
+                          },
+                          "type": "ansible-workflow-nodes"
+                        },
+                        {
+                          "attributes": {
+                            "approval-message": "Continue?",
+                            "approval-timeout": 3600,
+                            "identifier": "gate",
+                            "node-type": "approval"
+                          },
+                          "lid": "gate",
+                          "type": "ansible-workflow-nodes"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "ansible-workflows"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/put-api-v2-ansible-workflows-id-graph-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-workflows-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "value-not-taken": {
+                    "summary": "A node has a value that its job template does not ask for.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "limit needs ask-limit-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/relationships/nodes/data/2/attributes/limit"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/put-api-v2-ansible-workflows-id-graph-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/put-api-v2-ansible-workflows-id-graph-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "workflow-changed": {
+                    "summary": "Somebody else changed the workflow after it was read, and nothing is written.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the workflow was changed after it was read. Read it again, and then send your change",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/put-api-v2-ansible-workflows-id-graph-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "node-not-valid": {
+                    "summary": "A node is not valid, here because its time limit is too large.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "approval-timeout can be at most 2147483647 seconds",
+                          "source": {
+                            "pointer": "/data/relationships/nodes/data/2/attributes/approval-timeout"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/put-api-v2-ansible-workflows-id-graph-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "PUT /api/v2/ansible/workflows/:id/graph",
+        "tags": [
+          "ansible/workflows"
+        ]
+      }
+    },
     "/api/v2/ansible/workflows/{id}/jobs": {
       "get": {
         "operationId": "get-api-v2-ansible-workflows-id-jobs",
@@ -61450,7 +63228,7 @@
     },
     "/api/v2/ansible/workflows/{id}/launch": {
       "post": {
-        "description": "Launches the workflow. The body is optional. While a run of the workflow is queued or running, and the workflow does not have `allow-simultaneous`, the new run is `pending` and starts after the ones before it. At most 20 runs of a workflow wait this way; a launch beyond that answers 409. `extra-vars` may change the workflow's variables only while its `ask-variables-on-launch` is on; a value equal to the workflow's own passes, except for a caller who may not read the workflow. Any other value answers 400 with a `source.pointer` to it. The variables of a launch reach the job template of every node, whatever that template prompts for. A caller who may launch the workflow and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the workflow's own. For a node whose job template is in another project, the caller needs the right to edit that template as well. ",
+        "description": "Launches the workflow. The body is optional. The response includes the run's status after its first pass and its finish time if it already ended. While a run of the workflow is queued or running, and the workflow does not have `allow-simultaneous`, the new run is `pending` and starts after the ones before it. At most 20 runs of a workflow wait this way; a launch beyond that answers 409. `extra-vars` may change the workflow's variables only while its `ask-variables-on-launch` is on; a value equal to the workflow's own passes, except for a caller who may not read the workflow. Any other value answers 400 with a `source.pointer` to it. The variables of a launch reach the job template of every node, whatever that template prompts for. A caller who may launch the workflow and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the workflow's own. For a node whose job template is in another project, the caller needs the right to edit that template as well. ",
         "operationId": "post-api-v2-ansible-workflows-id-launch",
         "parameters": [
           {
@@ -61615,7 +63393,7 @@
         }
       },
       "post": {
-        "description": "A `job_template` node requires a `job-template` relationship. The API returns 400 when the relationship is missing. The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
+        "description": "A `job_template` node requires a `job-template` relationship. The API returns 400 when the relationship is missing. The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. The workflow's limit takes precedence over the node's. The node's limit is exempt from the template's prompt flag while the workflow has a limit. Each field accepts up to 500 characters. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. An `approval-timeout` is in seconds. Zero waits indefinitely. A negative value answers 422 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -64229,6 +66007,7 @@
     },
     "/api/v2/organizations": {
       "get": {
+        "description": "When an organization has a default project, its resource's `relationships.default-project.data` identifies the project by ID. Renaming the project keeps the relationship.",
         "operationId": "get-api-v2-organizations",
         "parameters": [
           {
@@ -64297,6 +66076,7 @@
         }
       },
       "post": {
+        "description": "When an organization has a default project, its resource's `relationships.default-project.data` identifies the project by ID. Renaming the project keeps the relationship.",
         "operationId": "post-api-v2-organizations",
         "requestBody": {
           "content": {
@@ -64394,6 +66174,7 @@
         }
       },
       "get": {
+        "description": "When an organization has a default project, its resource's `relationships.default-project.data` identifies the project by ID. Renaming the project keeps the relationship.",
         "operationId": "get-api-v2-organizations-name",
         "parameters": [
           {
@@ -64432,7 +66213,7 @@
         }
       },
       "patch": {
-        "description": "Set `deletion-retention-days` to an integer from 1 to 365. The default is 30. A change applies to future deletions.",
+        "description": "Set `deletion-retention-days` to an integer from 1 to 365. The default is 30. A change applies to future deletions. When an organization has a default project, its resource's `relationships.default-project.data` identifies the project by ID. Renaming the project keeps the relationship.",
         "operationId": "patch-api-v2-organizations-name",
         "parameters": [
           {
@@ -66107,7 +67888,7 @@
         }
       },
       "post": {
-        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. A credential of a custom type that sets a variable which another named credential or the platform sets answers 422, naming the credentials and the variable. An agent pool that the project may not use answers 400, as a pool that does not exist does. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
+        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. A credential of a custom type that sets a variable which another named credential or the platform sets answers 422, naming the credentials and the variable. An agent pool that the project may not use answers 400, as a pool that does not exist does. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Only a launch that does not send `fresh` itself runs the snapshot of a fresh playbook while it is within the playbook's `update-cache-timeout`. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-organizations-name-ansible-jobs",
         "parameters": [
           {
@@ -66734,6 +68515,7 @@
                     "name": "golden-write-playbook",
                     "playbook-path": "playbooks/site.yml",
                     "source-mode": "fresh",
+                    "update-cache-timeout": 300,
                     "vcs-branch": "main",
                     "vcs-repository": "stackweaver-demo/ansible-playbooks"
                   },
@@ -66782,6 +68564,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "cache-timeout-range": {
+                    "summary": "The cache timeout is outside 0 to 2147483647 seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "source": {
+                            "pointer": "/data/attributes/update-cache-timeout"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-playbooks-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "security": [
@@ -67036,7 +68845,7 @@
         }
       },
       "post": {
-        "description": "The launch values of a job template schedule are in `config`, as `extra_vars`, `limit`, `tags` and `skip_tags`. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. The job runs the playbook with the playbook's own source mode. ",
+        "description": "The launch values of a job template schedule are in `config`, as `extra_vars`, `limit`, `tags` and `skip_tags`. `limit`, `tags` and `skip_tags` accept up to 500 characters each. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. The job runs the playbook with the playbook's own source mode. ",
         "operationId": "post-api-v2-organizations-name-ansible-schedules",
         "parameters": [
           {
@@ -67438,6 +69247,7 @@
         }
       },
       "post": {
+        "description": "The workflow's `limit` accepts up to 500 characters.",
         "operationId": "post-api-v2-organizations-name-ansible-workflows",
         "parameters": [
           {
@@ -68897,7 +70707,7 @@
     },
     "/api/v2/organizations/{name}/projects/{project_name}": {
       "delete": {
-        "description": "Takes no request body. Answers 409 when the project still owns Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete retains the project and its workspaces, Ansible playbooks and their snapshots, job templates, job history, notification configurations, tag bindings, team access grants and attachment links until purge. An executing operation, a held workspace lock or a workspace that still manages infrastructure answers 409.",
+        "description": "Takes no request body. Answers 409 when deleting the organization's default project, even after a rename. Also answers 409 when the project still owns Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete retains the project and its workspaces, Ansible playbooks and their snapshots, job templates, job history, notification configurations, tag bindings, team access grants and attachment links until purge. An executing operation, a held workspace lock or a workspace that still manages infrastructure answers 409.",
         "operationId": "delete-api-v2-organizations-name-projects-project_name",
         "parameters": [
           {
@@ -72232,6 +74042,7 @@
         }
       },
       "post": {
+        "description": "A well-formed variable request with an empty key returns 422.",
         "operationId": "post-api-v2-organizations-name-varsets-id-relationships-vars",
         "parameters": [
           {
@@ -73429,7 +75240,7 @@
     },
     "/api/v2/organizations/{name}/workspaces": {
       "get": {
-        "description": "Filters apply together to readable workspaces before paging. A workspace tag overrides its project's tag with the same key. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state. Sending `q`, `filter[status-group]` or `status-group-counts` adds `meta.fleet-search: true`, even with an empty `q`. With `status-group-counts=true`, `all` counts workspaces matching the other filters. `needs_attention` counts workspaces whose latest run awaits confirmation, and `on_hold` counts workspaces whose latest run is queued. Responses to requests without these native parameters have pagination as their only metadata.",
+        "description": "Filters apply together to readable workspaces before paging. A workspace tag overrides its project's tag with the same key. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state. Sending `q`, `filter[status-group]` or `status-group-counts` adds `meta.fleet-search: true`, even with an empty `q`. With `status-group-counts=true`, `all` counts workspaces matching the other filters. `needs_attention` counts workspaces whose current run awaits confirmation or that have a saved plan awaiting confirmation. `on_hold` counts workspaces whose current run is queued. A workspace can count in more than one group. Responses to requests without these native parameters have pagination as their only metadata.",
         "operationId": "get-api-v2-organizations-name-workspaces",
         "parameters": [
           {
@@ -73441,7 +75252,7 @@
             }
           },
           {
-            "description": "Keeps workspaces whose latest run has any of these comma-separated statuses. An unknown status returns 400.",
+            "description": "Keeps workspaces whose current run has any of these comma-separated statuses. An unknown status returns 400.",
             "in": "query",
             "name": "filter[current-run][status]",
             "required": false,
@@ -73459,7 +75270,7 @@
             }
           },
           {
-            "description": "Keeps workspaces whose latest run puts them in needs_attention, on_hold, running, errored or success. An unknown group returns 400.",
+            "description": "Keeps workspaces whose current run puts them in needs_attention, on_hold, running, errored or success. The needs_attention group also includes workspaces that have a saved plan awaiting confirmation. An unknown group returns 400.",
             "in": "query",
             "name": "filter[status-group]",
             "required": false,
@@ -73468,7 +75279,7 @@
             }
           },
           {
-            "description": "The key of a tag the result must carry. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second.",
+            "description": "The exact key of a tag the result must carry, including any surrounding spaces. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second.",
             "in": "query",
             "name": "filter[tagged][0][key]",
             "required": false,
@@ -73620,6 +75431,14 @@
             "in": "path",
             "name": "name",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -73790,7 +75609,7 @@
         }
       },
       "get": {
-        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
+        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding. For a caller who can read the workspace, `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "get-api-v2-organizations-name-workspaces-workspace_name",
         "parameters": [
           {
@@ -73855,7 +75674,7 @@
         }
       },
       "patch": {
-        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch. Set `data.relationships.project.data.id` to move the workspace in place. The caller must administer both projects in the same organization. An empty or unchanged project ID leaves the workspace in its current project. A move with unfinished work or incompatible destination settings returns 422 with the reasons. Pass the preview's `workspace-version` as `expected-workspace-version` to receive 409 if the workspace changed after the preview.",
+        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch. Set `data.relationships.project.data.id` to move the workspace in place. The caller must administer both projects in the same organization. An empty or unchanged project ID leaves the workspace in its current project. A move with unfinished work or incompatible destination settings returns 422 with the reasons. Pass the preview's `workspace-version` as `expected-workspace-version` to receive 409 if the workspace changed after the preview. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "patch-api-v2-organizations-name-workspaces-workspace_name",
         "parameters": [
           {
@@ -74394,7 +76213,7 @@
     },
     "/api/v2/projects/{id}": {
       "delete": {
-        "description": "Takes no request body. Answers 409 when the project still owns Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete retains the project and its workspaces, Ansible playbooks and their snapshots, job templates, job history, notification configurations, tag bindings, team access grants and attachment links until purge. An executing operation, a held workspace lock or a workspace that still manages infrastructure answers 409.",
+        "description": "Takes no request body. Answers 409 when deleting the organization's default project, even after a rename. Also answers 409 when the project still owns Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete retains the project and its workspaces, Ansible playbooks and their snapshots, job templates, job history, notification configurations, tag bindings, team access grants and attachment links until purge. An executing operation, a held workspace lock or a workspace that still manages infrastructure answers 409.",
         "operationId": "delete-api-v2-projects-id",
         "parameters": [
           {
@@ -76237,7 +78056,7 @@
     },
     "/api/v2/run-images/{id}": {
       "delete": {
-        "description": "Takes no request body. An Ansible job that waits with the deleted run image fails when it starts, and runs in no other image.",
+        "description": "Takes no request body. Select another preparation image for each workspace using this image for custom preparation before retrying. Restore deleted workspaces or projects first, or ask an organization owner to purge them. Ordinary run and sync image selections are cleared, including those on deleted workspaces and projects. An Ansible job that waits with the deleted run image fails when it starts, and runs in no other image.",
         "operationId": "delete-api-v2-run-images-id",
         "parameters": [
           {
@@ -76262,6 +78081,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-run-images-id-error-409"
+                }
+              }
+            },
+            "description": "A workspace still uses this image for custom preparation. The error names workspaces the caller can view and counts the others."
           }
         },
         "security": [
@@ -76410,7 +78239,7 @@
     },
     "/api/v2/run-triggers/{id}": {
       "delete": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. An administrator of the target workspace can delete a trigger while its source workspace is pending recovery.",
         "operationId": "delete-api-v2-run-triggers-id",
         "parameters": [
           {
@@ -78572,6 +80401,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runs-id-actions-apply-error-409"
+                }
+              }
+            },
+            "description": "The workspace is locked, the run cannot apply, or another run blocks confirmation or retry. When a run blocks the action, errors[].meta.blocking-run-id identifies it."
           }
         },
         "security": [
@@ -80095,6 +81934,14 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -82314,6 +84161,7 @@
     },
     "/api/v2/terraform/workspaces/{id}": {
       "get": {
+        "description": "For a caller who can read the workspace, `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "get-api-v2-terraform-workspaces-id",
         "parameters": [
           {
@@ -82833,6 +84681,7 @@
         }
       },
       "post": {
+        "description": "A well-formed variable request with an empty key returns 422.",
         "operationId": "post-api-v2-varsets-id-relationships-vars",
         "parameters": [
           {
@@ -84888,7 +86737,7 @@
         }
       },
       "get": {
-        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
+        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding. For a caller who can read the workspace, `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "get-api-v2-workspaces-id",
         "parameters": [
           {
@@ -84955,7 +86804,7 @@
         }
       },
       "patch": {
-        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch. Set `data.relationships.project.data.id` to move the workspace in place. The caller must administer both projects in the same organization. An empty or unchanged project ID leaves the workspace in its current project. A move with unfinished work or incompatible destination settings returns 422 with the reasons. Pass the preview's `workspace-version` as `expected-workspace-version` to receive 409 if the workspace changed after the preview.",
+        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch. Set `data.relationships.project.data.id` to move the workspace in place. The caller must administer both projects in the same organization. An empty or unchanged project ID leaves the workspace in its current project. A move with unfinished work or incompatible destination settings returns 422 with the reasons. Pass the preview's `workspace-version` as `expected-workspace-version` to receive 409 if the workspace changed after the preview. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "patch-api-v2-workspaces-id",
         "parameters": [
           {
@@ -85162,13 +87011,21 @@
     },
     "/api/v2/workspaces/{id}/actions/force-unlock": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "post-api-v2-workspaces-id-actions-force-unlock",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85213,12 +87070,21 @@
     },
     "/api/v2/workspaces/{id}/actions/lock": {
       "post": {
+        "description": "`latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "post-api-v2-workspaces-id-actions-lock",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85386,13 +87252,21 @@
     },
     "/api/v2/workspaces/{id}/actions/unlock": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. `latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "post-api-v2-workspaces-id-actions-unlock",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -85552,7 +87426,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-change-requests-1d148b"
+                  "$ref": "#/components/schemas/workspace-change-requests-collection"
                 }
               }
             },
@@ -86408,12 +88282,21 @@
     },
     "/api/v2/workspaces/{id}/relationships/ssh-key": {
       "patch": {
+        "description": "`latest-change-at` is the current state version's creation time, or the workspace creation time when there is no state.",
         "operationId": "patch-api-v2-workspaces-id-relationships-ssh-key",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -88342,6 +90225,7 @@
         }
       },
       "post": {
+        "description": "A well-formed variable request with an empty key returns 422.",
         "operationId": "post-api-v2-workspaces-id-vars",
         "parameters": [
           {

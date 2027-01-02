@@ -258,9 +258,9 @@ func TestLaunchPolicy_DefaultPools(t *testing.T) {
 		t.Errorf("Run Command with a project stored %v from %q, want the project's default %s", pool, source, f.poolOK.ID)
 	}
 
-	// An organization-scoped inventory runs under the organization's project named "default".
-	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "default"}
-	if err := f.db.Create(defaultProject).Error; err != nil {
+	// An organization-scoped inventory runs under the organization's default project.
+	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "renamed"}
+	if err := repository.NewProjectRepository(f.db).Create(defaultProject); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

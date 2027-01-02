@@ -325,7 +325,7 @@ func (h *TeamMemberHandlerV2) writeRemovalError(c *gin.Context, team *models.Tea
 }
 
 // lastOwnerDetail answers a removal that would leave an organization without an owner.
-const lastOwnerDetail = "The 'owners' team must keep at least one member. Add another owner first."
+const lastOwnerDetail = "The 'owners' team must keep at least one active member of the organization. Add another owner first."
 
 // AddUsers handles POST /api/v2/teams/:id/relationships/users
 // TFE spec: go-tfe TeamMembers.Add with Usernames. go-tfe serializes each username as the JSON:API

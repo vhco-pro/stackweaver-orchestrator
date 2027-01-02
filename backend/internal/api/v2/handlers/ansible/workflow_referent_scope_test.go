@@ -231,7 +231,7 @@ func (f *referentScopeFixture) writes() (workflow, node, edge referentWrite) {
 		path:         "/api/v2/organizations/" + f.orgName + "/ansible/workflows",
 		resourceType: "ansible-workflows",
 		attrs:        func() map[string]any { return map[string]any{"name": "wfref-" + uuid.NewString()[:8]} },
-		// The fixture's organization has no project named "default" to fall back on.
+		// The fixture's organization has no default project to fall back on.
 		relationships: map[string]string{"project": f.project},
 		rows: func(t *testing.T) int64 {
 			return f.count(t, &models.AnsibleWorkflow{}, "organization_id = ?", f.orgID)

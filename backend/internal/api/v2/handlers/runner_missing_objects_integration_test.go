@@ -224,6 +224,62 @@ func assertPublicMissingInput(t *testing.T, response *httptest.ResponseRecorder,
 	}
 }
 
+// A launch of a fresh playbook reuses its snapshot only after a successful sync, so a snapshot that storage has
+// lost must not count as one until its cache timeout ends (#549).
+func TestMissingPlaybookSnapshotEndsItsReuse(t *testing.T) {
+	for _, tc := range []struct{ name, mode, upload, status string }{
+		{"fresh", models.PlaybookSourceModeFresh, "published", "failed"},
+		{"fresh, after a newer one was published", models.PlaybookSourceModeFresh, "older", "successful"},
+		{"cached, whose page shows the missing snapshot", models.PlaybookSourceModeCached, "published", "successful"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := runnerDeliverySnapshot(t, gzTar(t, map[string]string{"site.yml": "- hosts: all\n"}))
+			claim := f.claim
+			var job models.AnsibleJob
+			if err := claim.db.Take(&job, "id = ?", f.id).Error; err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string]any{
+				"source_mode": tc.mode, "update_cache_timeout": 3600, "last_sync_status": "successful",
+				"published_snapshot_id": job.PlaybookSnapshotUploadID,
+			}
+			if tc.upload == "older" {
+				columns["published_snapshot_id"] = nil
+			}
+			if err := claim.db.Model(&models.AnsiblePlaybook{}).Where("id = ?", *job.PlaybookID).Updates(columns).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := claim.handler.storageClient.Delete(t.Context(), ansible.PlaybookCaptureKey(*job.PlaybookID, *job.PlaybookSnapshotUploadID)); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(runnerReadDeliveryRouter(claim, true))
+			defer server.Close()
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+f.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Authorization", "Bearer "+f.token.Token)
+			request.Header.Set("X-Runner-ID", claim.runnerA1.ID.String())
+			request.Header.Set("If-Match", assignedSnapshotValidator(*job.PlaybookSnapshotUploadID))
+			response, err := server.Client().Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusConflict {
+				t.Fatalf("snapshot download: HTTP %d, want 409", response.StatusCode)
+			}
+			var playbook models.AnsiblePlaybook
+			if err := claim.db.Take(&playbook, "id = ?", *job.PlaybookID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if playbook.LastSyncStatus != tc.status || (tc.status == "failed") != strings.Contains(playbook.LastSyncError, "missing from storage") {
+				t.Errorf("the playbook shows its sync as %q (%q), want %q", playbook.LastSyncStatus, playbook.LastSyncError, tc.status)
+			}
+		})
+	}
+}
+
 func TestMissingPlaybookSnapshot(t *testing.T) {
 	f := runnerDeliverySnapshot(t, gzTar(t, map[string]string{"site.yml": "- hosts: all\n"}))
 	claim := f.claim

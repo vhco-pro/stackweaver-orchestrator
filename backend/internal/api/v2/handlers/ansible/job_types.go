@@ -31,7 +31,7 @@ type JobAttributes struct {
 	SourceCommit string `json:"source-commit" doc:"The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."`
 	// SourceMode is the playbook source mode the job was launched with: the launch's own, or else the
 	// playbook's.
-	SourceMode string `json:"source-mode" doc:"The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."`
+	SourceMode string `json:"source-mode" doc:"The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then, or the snapshot while it is within the playbook's update-cache-timeout. source-commit is the commit in every case. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."`
 	// SourceVCSProvider, SourceRepository and SourceVCSAccount name the provider, repository and
 	// connection account the source commit came from, recorded with it; empty when it is.
 	SourceVCSProvider string                  `json:"source-vcs-provider"`
@@ -216,6 +216,15 @@ type WorkflowAttributes struct {
 	SurveyEnabled        bool   `json:"survey-enabled"`
 	CreatedAt            string `json:"created-at"`
 	UpdatedAt            string `json:"updated-at"`
+	// GraphRevision and Permissions are on the show endpoint only.
+	GraphRevision string               `json:"graph-revision,omitempty" doc:"Identifies the stored steps and links. A save of the whole graph sends it back."`
+	Permissions   *WorkflowPermissions `json:"permissions,omitempty"`
+}
+
+// WorkflowPermissions is what the caller may do with the workflow in its project.
+type WorkflowPermissions struct {
+	CanUpdate bool `json:"can-update"`
+	CanLaunch bool `json:"can-launch"`
 }
 
 // WorkflowNodesRelationship carries full node resources inline.
@@ -262,6 +271,7 @@ type WorkflowNodeAttributes struct {
 	ApprovalMessage        string  `json:"approval-message"`
 	CreatedAt              string  `json:"created-at"`
 	JobTemplateName        string  `json:"job-template-name,omitempty"`
+	InventorySourceDeleted bool    `json:"inventory-source-deleted,omitempty" doc:"Present and true when the workflow is read and the inventory source the step names no longer exists."`
 }
 
 // WorkflowNodeRelationships: workflow always; the rest per the node's wiring.
@@ -291,20 +301,22 @@ type WorkflowEdgeRelationships struct {
 // until set, present either way.
 type PlaybookAttributes struct {
 	vcsbinding.Attributes
-	Name           string  `json:"name"`
-	Description    string  `json:"description"`
-	VCSRepository  string  `json:"vcs-repository"`
-	VCSBranch      string  `json:"vcs-branch"`
-	VCSProvider    string  `json:"vcs-provider"`
-	VCSAccountName string  `json:"vcs-account-name"`
-	PlaybookPath   string  `json:"playbook-path"`
-	SourceMode     string  `json:"source-mode"`
-	LastSyncAt     *string `json:"last-sync-at"`
-	LastSyncStatus string  `json:"last-sync-status"`
-	LastSyncCommit string  `json:"last-sync-commit"`
-	LastSyncError  string  `json:"last-sync-error"`
-	SyncImagePull  string  `json:"sync-image-pull,omitempty" doc:"Image reference and reason while the playbook sync waits for its image."`
-	CachedCommit   string  `json:"cached-commit"`
+	Name           string `json:"name"`
+	Description    string `json:"description"`
+	VCSRepository  string `json:"vcs-repository"`
+	VCSBranch      string `json:"vcs-branch"`
+	VCSProvider    string `json:"vcs-provider"`
+	VCSAccountName string `json:"vcs-account-name"`
+	PlaybookPath   string `json:"playbook-path"`
+	SourceMode     string `json:"source-mode"`
+	// UpdateCacheTimeout is how old, in seconds, the snapshot may be for a fresh launch to run it.
+	UpdateCacheTimeout int     `json:"update-cache-timeout"`
+	LastSyncAt         *string `json:"last-sync-at"`
+	LastSyncStatus     string  `json:"last-sync-status"`
+	LastSyncCommit     string  `json:"last-sync-commit"`
+	LastSyncError      string  `json:"last-sync-error"`
+	SyncImagePull      string  `json:"sync-image-pull,omitempty" doc:"Image reference and reason while the playbook sync waits for its image."`
+	CachedCommit       string  `json:"cached-commit"`
 	// CachedCommitSubject and CachedCommitAuthor describe the published snapshot's commit: its
 	// subject line and its author's name. Empty when the capture recorded neither.
 	CachedCommitSubject string `json:"cached-commit-subject"`
@@ -839,19 +851,22 @@ type CredentialAttributes struct {
 	CredentialType models.CredentialType `json:"credential-type"`
 	Username       string                `json:"username"`
 	// VaultID is the label of a vault credential, and empty on an unlabelled one and on every other type.
-	VaultID             string `json:"vault-id"`
-	AzureTenantID       string `json:"azure-tenant-id"`
-	AzureClientID       string `json:"azure-client-id"`
-	AzureSubscriptionID string `json:"azure-subscription-id"`
+	VaultID               string `json:"vault-id"`
+	AzureTenantID         string `json:"azure-tenant-id"`
+	AzureClientID         string `json:"azure-client-id"`
+	AzureSubscriptionID   string `json:"azure-subscription-id"`
+	AzureCloudEnvironment string `json:"azure-cloud-environment" doc:"The Azure cloud of an Azure credential, and empty for the public one and on every other type."`
 	// SSHPort is null, and SSHBecomeUser and BecomeMethod are empty, on a credential without one.
-	SSHPort           *int   `json:"ssh-port"`
-	SSHBecomeUser     string `json:"ssh-become-user"`
-	BecomeMethod      string `json:"become-method"`
-	HasSSHPrivateKey  bool   `json:"has-ssh-private-key"`
-	HasSSHPassphrase  bool   `json:"has-ssh-passphrase"`
-	HasPassword       bool   `json:"has-password"`
-	HasVaultPassword  bool   `json:"has-vault-password"`
-	HasBecomePassword bool   `json:"has-become-password"`
+	SSHPort            *int   `json:"ssh-port"`
+	SSHCertificate     string `json:"ssh-certificate" doc:"The signed OpenSSH certificate of a machine credential's private key, and empty without one."`
+	SSHBecomeUser      string `json:"ssh-become-user"`
+	BecomeMethod       string `json:"become-method"`
+	HasSSHPrivateKey   bool   `json:"has-ssh-private-key"`
+	HasSSHPassphrase   bool   `json:"has-ssh-passphrase"`
+	HasPassword        bool   `json:"has-password"`
+	HasVaultPassword   bool   `json:"has-vault-password"`
+	HasBecomePassword  bool   `json:"has-become-password"`
+	HasAWSSessionToken bool   `json:"has-aws-session-token" doc:"Whether an AWS credential holds the session token of a temporary key."`
 	// AppliesConnectionSettings is true for a machine credential with a become user, a become method or
 	// a port, which its jobs offer their play.
 	AppliesConnectionSettings bool `json:"applies-connection-settings"`

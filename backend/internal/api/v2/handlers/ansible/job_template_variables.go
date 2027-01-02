@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -242,6 +243,11 @@ func (h *JobTemplateVariableHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	if utf8.RuneCountInString(req.Data.Attributes.Key) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "key", "key must be at most 255 characters")
+		return
+	}
+
 	// Set default category to "env" for Ansible if not specified
 	category := req.Data.Attributes.Category
 	if category == "" {
@@ -352,6 +358,10 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	attrs := req.Data.Attributes
+	if utf8.RuneCountInString(attrs.Key) > 255 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "key", "key must be at most 255 characters")
+		return
+	}
 	// A client that sends a masked read back is not setting a value: the mask never replaces the
 	// stored one.
 	if attrs.Value == maskedVariableValue {

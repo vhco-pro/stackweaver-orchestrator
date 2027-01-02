@@ -17,6 +17,7 @@ package terraform
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/michielvha/stackweaver/core/repository"
@@ -33,6 +34,18 @@ func TestWorkspaceUpdate_OmittedAttributesKeepAndEmptyClears(t *testing.T) {
 	}
 	const dir, desc = "envs/prod", "the production workspace"
 	for route, path := range routes {
+		t.Run(route+": refuses long working directory", func(t *testing.T) {
+			id, name, _ := f.create(t, map[string]any{"working-directory": dir})
+			code, _, _ := f.do(t, http.MethodPatch, path(id, name),
+				map[string]any{"working-directory": strings.Repeat("a/", 250) + "b"})
+			if code != http.StatusUnprocessableEntity {
+				t.Errorf("PATCH = %d, want 422", code)
+			}
+			ws, err := repository.NewWorkspaceRepository(f.db).GetByID(id)
+			if err != nil || ws.WorkingDirectory != dir {
+				t.Fatalf("working directory after rejected PATCH = %v (error %v)", ws, err)
+			}
+		})
 		for _, tc := range []struct {
 			name             string
 			attrs            map[string]any

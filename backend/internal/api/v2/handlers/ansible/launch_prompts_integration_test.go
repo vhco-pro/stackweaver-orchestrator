@@ -14,6 +14,7 @@ package ansible
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -28,12 +29,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // promptSentValue is a sent value no answer may repeat.
@@ -432,6 +435,7 @@ func TestPrompts_VariableSourcesOfALaunch(t *testing.T) {
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Update("job_slice_count", 2).Error; err != nil {
 		t.Fatal(err)
 	}
+	dbtest.InventoryHosts(t, f.db, f.inventory, 2)
 	f.prompts(t, promptFlags...)
 	code, body := f.launch(t, map[string]any{
 		"extra-vars": map[string]any{"color": "red", "team": "sent"}, "limit": "db", "tags": "migrate", "skip-tags": "backup",
@@ -1012,4 +1016,129 @@ func TestPrompts_TheContentCheckStays(t *testing.T) {
 	f.editor(t)
 	code, body = templateLaunch(other)
 	assertPromptRefused(t, "another connection, flag off, from an editor", code, body, http.StatusBadRequest, "ask-variables-on-launch")
+}
+
+func TestAnsibleLaunchFieldLengths(t *testing.T) {
+	f := setupPrompts(t)
+	f.prompts(t, "ask-limit-on-launch", "ask-tags-on-launch", "ask-skip-tags-on-launch")
+	orgPath := "/api/v2/organizations/" + f.orgName + "/ansible"
+	templatePath := "/api/v2/ansible/job-templates/" + f.template.String()
+	workflow := f.workflow(t, false)
+	workflowPath := "/api/v2/ansible/workflows/" + workflow.ID.String()
+	var node models.AnsibleWorkflowNode
+	if err := f.db.First(&node, "workflow_id = ?", workflow.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	scheduleCode, scheduleBody := f.call(t, http.MethodPost, orgPath+"/schedules", scheduleExactDocument(scheduleExactCreateAttrs(f.template, "")))
+	schedulePath := "/api/v2/ansible/schedules/" + createdResource(t, scheduleCode, scheduleBody).ID
+
+	refused := func(t *testing.T, what string, code int, body []byte, want int, field string) {
+		t.Helper()
+		assertStatus(t, what, code, body, want)
+		assertPointers(t, what, body, "/data/attributes/"+field)
+		if got := answeredErrors(t, what, body)[0].Detail; !strings.Contains(got, "must be at most") {
+			t.Errorf("%s detail = %q, want the character maximum", what, got)
+		}
+	}
+	call := func(t *testing.T, method, path, kind string, attrs map[string]any, refs map[string]string) (int, []byte) {
+		t.Helper()
+		return f.call(t, method, path, neighbourDocument(t, kind, attrs, refs, nil))
+	}
+
+	for _, field := range []string{"tags", "skip-tags"} {
+		value := strings.Repeat("x", 501)
+		attrs := map[string]any{field: value}
+		t.Run("launch/"+field, func(t *testing.T) {
+			code, body := f.launch(t, attrs)
+			refused(t, "template launch", code, body, http.StatusBadRequest, field)
+		})
+		t.Run("template/create/"+field, func(t *testing.T) {
+			create := neighbourName()
+			maps.Copy(create, attrs)
+			code, body := call(t, http.MethodPost, orgPath+"/job-templates", "ansible-job-templates", create, f.own("", ""))
+			refused(t, "template create", code, body, http.StatusUnprocessableEntity, field)
+		})
+		t.Run("template/update/"+field, func(t *testing.T) {
+			code, body := call(t, http.MethodPatch, templatePath, "ansible-job-templates", attrs, nil)
+			refused(t, "template update", code, body, http.StatusUnprocessableEntity, field)
+		})
+		key := strings.ReplaceAll(field, "-", "_")
+		config := fmt.Sprintf(`"config":{%q:%q}`, key, value)
+		t.Run("schedule/create/"+field, func(t *testing.T) {
+			code, body := f.call(t, http.MethodPost, orgPath+"/schedules", scheduleExactDocument(scheduleExactCreateAttrs(f.template, ","+config)))
+			refused(t, "schedule create", code, body, http.StatusBadRequest, "config/"+key)
+		})
+		t.Run("schedule/update/"+field, func(t *testing.T) {
+			code, body := f.call(t, http.MethodPatch, schedulePath, scheduleExactDocument("{"+config+"}"))
+			refused(t, "schedule update", code, body, http.StatusBadRequest, "config/"+key)
+		})
+	}
+	for _, field := range []string{"limit", "tags", "skip-tags"} {
+		value := strings.Repeat("x", 501)
+		t.Run("node/create/"+field, func(t *testing.T) {
+			attrs := map[string]any{"node-type": "job_template", "identifier": "long-" + field, field: value}
+			code, body := call(t, http.MethodPost, workflowPath+"/nodes", "ansible-workflow-nodes", attrs,
+				map[string]string{"job-template": f.template.String()})
+			refused(t, "workflow node create", code, body, http.StatusBadRequest, field)
+		})
+		t.Run("node/update/"+field, func(t *testing.T) {
+			code, body := call(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node.ID.String(),
+				"ansible-workflow-nodes", map[string]any{field: value}, nil)
+			refused(t, "workflow node update", code, body, http.StatusBadRequest, field)
+		})
+	}
+	t.Run("workflow/create", func(t *testing.T) {
+		attrs := map[string]any{"name": "long-limit-" + uuid.NewString()[:8], "limit": strings.Repeat("x", 501)}
+		code, body := call(t, http.MethodPost, orgPath+"/workflows", "ansible-workflows", attrs,
+			map[string]string{"project": f.projectID.String()})
+		refused(t, "workflow create", code, body, http.StatusBadRequest, "limit")
+	})
+	t.Run("workflow/update", func(t *testing.T) {
+		code, body := call(t, http.MethodPatch, workflowPath, "ansible-workflows", map[string]any{"limit": strings.Repeat("x", 501)}, nil)
+		refused(t, "workflow update", code, body, http.StatusBadRequest, "limit")
+	})
+	t.Run("direct job name", func(t *testing.T) {
+		code, body := call(t, http.MethodPost, orgPath+"/jobs", "ansible-jobs", map[string]any{"name": strings.Repeat("x", 256)}, f.own("", ""))
+		refused(t, "direct launch", code, body, http.StatusBadRequest, "name")
+	})
+	t.Run("direct job Ansible version", func(t *testing.T) {
+		code, body := call(t, http.MethodPost, orgPath+"/jobs", "ansible-jobs", map[string]any{"ansible-version": strings.Repeat("x", 51)}, f.own("", ""))
+		refused(t, "direct launch", code, body, http.StatusBadRequest, "ansible-version")
+	})
+}
+
+// A launch whose client leaves while its job is being made still makes the job the client asked for
+// (#1286, AC-04).
+func TestPrompts_ALaunchOutlivesItsClient(t *testing.T) {
+	f := setupPrompts(t)
+	f.prompts(t, "ask-limit-on-launch")
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	const observer = "test:client_leaves"
+	if err := f.db.Callback().Create().Before("gorm:begin_transaction").Register(observer, func(tx *gorm.DB) {
+		if tx.Statement.Table == "ansible_jobs" {
+			leave()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Create().Remove(observer); err != nil {
+			t.Error(err)
+		}
+	})
+
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v2/ansible/job-templates/"+f.template.String()+"/launch",
+		strings.NewReader(neighbourDocument(t, "ansible-jobs", map[string]any{"limit": "web-1"}, nil, nil)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Test-User", f.member.String())
+	answer := httptest.NewRecorder()
+	f.router.ServeHTTP(answer, request)
+
+	if ctx.Err() == nil {
+		t.Fatal("the client never left while the launch made its job")
+	}
+	if job := f.job(t, answer.Code, answer.Body.Bytes()); job.Limit != "web-1" {
+		t.Errorf("the job's limit is %q, want web-1", job.Limit)
+	}
 }

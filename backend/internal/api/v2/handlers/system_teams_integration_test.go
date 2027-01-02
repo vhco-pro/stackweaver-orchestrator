@@ -180,7 +180,7 @@ func setupSystemTeams(t *testing.T) *systemTeamsFixture {
 	f.router.DELETE("/api/v2/teams/:id/relationships/organization-memberships", teamMemberH.RemoveOrganizationMemberships)
 	f.router.DELETE("/api/v2/teams/:id/relationships/users", teamMemberH.RemoveUsers)
 	projectRepo := repository.NewProjectRepository(db)
-	orgH := NewOrganizationHandlerV2(f.orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(db), authService, nil, f.rbac, db)
+	orgH := NewOrganizationHandlerV2(f.orgRepo, teamRepo, repository.NewAgentPoolRepository(db), authService, nil, f.rbac, db)
 	wsAccessH := NewTeamWorkspaceAccessHandlerV2(teamRepo, repository.NewWorkspaceRepository(db), projectRepo, f.orgRepo, authService, f.rbac, nil)
 	projAccessH := NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, f.orgRepo, authService, f.rbac, nil)
 	f.router.PATCH("/api/v2/organizations/:name", orgH.Update)

@@ -89,11 +89,22 @@ func (m *MemSessions) DeleteByID(id uuid.UUID) error {
 }
 
 func (m *MemSessions) DeleteByZitadelSID(sid string) (int64, error) {
+	return m.deleteWhere(func(s *models.BrowserSession) bool { return s.ZitadelSID == sid })
+}
+
+func (m *MemSessions) DeleteByZitadelSubject(subject string) (int64, error) {
+	return m.deleteWhere(func(s *models.BrowserSession) bool { return s.ZitadelSubject == subject })
+}
+
+func (m *MemSessions) deleteWhere(match func(*models.BrowserSession) bool) (int64, error) {
+	if err := m.fail(); err != nil {
+		return 0, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var n int64
 	for h, s := range m.byHash {
-		if s.ZitadelSID == sid {
+		if match(s) {
 			delete(m.byHash, h)
 			n++
 		}

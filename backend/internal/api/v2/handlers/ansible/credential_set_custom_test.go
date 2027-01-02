@@ -201,6 +201,39 @@ func TestCredentialSet_CustomTypes(t *testing.T) {
 	})
 }
 
+// An edit that gives a built-in credential a variable is held to the job templates that hold it: their next
+// launch would be refused.
+func TestCredentialSet_EditAddsVariable(t *testing.T) {
+	f := newSetFixture(t)
+	env := func(name string) object { return object{"env": object{name: "{{ value }}"}} }
+	azure := f.builtIn(t, models.AnsibleCredential{Name: "azure", Type: models.CredentialTypeAzure, AzureTenantID: "tenant"})
+	custom := f.credential(t, "own-cloud", env("AZURE_CLOUD_ENVIRONMENT"))
+	template := f.template(t, azure, custom)
+	edit := func(attributes object) (int, string) {
+		return f.send(t, f.manager, http.MethodPatch, "/api/v2/ansible/credentials/"+azure,
+			object{"data": object{"type": "ansible-credentials", "attributes": attributes}})
+	}
+	cloud := object{"azure-cloud-environment": "AzureUSGovernment"}
+	if status, body := edit(cloud); status != http.StatusUnprocessableEntity || !strings.Contains(body, "AZURE_CLOUD_ENVIRONMENT") || !strings.Contains(body, "1 job template") {
+		t.Errorf("a cloud beside a custom credential that sets it: %d %s, want 422 naming the variable and one job template", status, body)
+	}
+	var stored models.AnsibleCredential
+	if err := f.db.Take(&stored, "id = ?", azure).Error; err != nil || stored.AzureCloudEnvironment != "" {
+		t.Errorf("the refused edit left the cloud %q (%v)", stored.AzureCloudEnvironment, err)
+	}
+	// Another edit is no concern of the set, nor is the cloud once the two no longer meet.
+	if status, body := edit(object{"description": "changed"}); status != http.StatusOK {
+		t.Errorf("an edit of the description: %d %s, want 200", status, body)
+	}
+	if err := f.db.Exec("DELETE FROM ansible_job_template_credentials WHERE ansible_job_template_id = ? AND ansible_credential_id = ?",
+		template[strings.LastIndex(template, "/")+1:], custom).Error; err != nil {
+		t.Fatal(err)
+	}
+	if status, body := edit(cloud); status != http.StatusOK {
+		t.Errorf("a cloud after the custom credential is detached: %d %s, want 200", status, body)
+	}
+}
+
 // Two custom types and the built-in kinds go together when each variable has one owner.
 func TestCredentialSet_CustomTypesTogether(t *testing.T) {
 	f := newSetFixture(t)

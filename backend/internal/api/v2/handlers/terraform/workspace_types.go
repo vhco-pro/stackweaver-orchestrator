@@ -161,6 +161,16 @@ type WorkspaceAttributes struct {
 	VCSBranch            string `json:"vcs-branch"`
 	AgentPoolName        string `json:"agent-pool-name,omitempty"`
 	LockedAt             string `json:"locked-at,omitempty"`
+	// EndingApply is present on a single workspace whose last apply is over while it may still be at work.
+	EndingApply *WorkspaceEndingApply `json:"ending-apply,omitempty" doc:"The run that is over while its apply may still be at work and keeps the workspace busy. Omitted when there is none, and always in a list."`
+}
+
+// WorkspaceEndingApply is the ended run that keeps its workspace busy (repository.EndedApplyHold).
+type WorkspaceEndingApply struct {
+	RunID               string  `json:"run-id"`
+	LauncherSilentSince *string `json:"launcher-silent-since,omitempty" format:"date-time" doc:"Last sign of the run's launcher, when that launcher was lost."`
+	BlockedUntil        *string `json:"blocked-until,omitempty" format:"date-time" doc:"When the workspace is free at the latest. Omitted while an online launcher is still to confirm that the apply stopped, and with recovery-required."`
+	RecoveryRequired    bool    `json:"recovery-required,omitempty" doc:"True when the state of a protected apply has to be recovered first. Neither time nor a force-cancel frees the workspace then."`
 }
 
 // WorkspaceRelationships: pointers throughout because the list handler decorates a formatted
@@ -687,6 +697,8 @@ type ChangeRequestAttributes struct {
 	CreatedAt     string  `json:"created-at"`
 	UpdatedAt     string  `json:"updated-at"`
 	WorkspaceName string  `json:"workspace-name,omitempty"`
+	// Set for open requests in the workspace list, using the caller's archive permission.
+	CanArchive *bool `json:"can-archive,omitempty"`
 }
 
 // WorkspaceOnlyRelationshipsWS is the single workspace relationship block.

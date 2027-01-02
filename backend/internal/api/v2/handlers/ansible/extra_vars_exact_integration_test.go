@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/jsonexact"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/redis/go-redis/v9"
@@ -326,6 +327,7 @@ func TestExtraVarsExact_TemplateSlicesAndCallback(t *testing.T) {
 	f.prompts(t, "ask-variables-on-launch")
 	f.exec(t, `UPDATE ansible_job_templates SET job_slice_count = 2,
 		extra_vars = '{"collision":9007199254740991,"template_only":9007199254740997}' WHERE id = ?`, f.template)
+	dbtest.InventoryHosts(t, f.db, f.inventory, 2)
 	vars := strings.TrimSuffix(exactExtraVarsFixture, "}") + `,"collision":9007199254740995}`
 	code, body := f.launch(t, map[string]any{"extra-vars": json.RawMessage(vars)})
 	if code != http.StatusCreated {
@@ -458,6 +460,7 @@ func TestExtraVarsExact_RejectsUnstorableWrites(t *testing.T) {
 	f := setupPromptsWithQueue(t, queue)
 	f.prompts(t, "ask-variables-on-launch")
 	f.exec(t, `UPDATE ansible_job_templates SET job_slice_count = 2 WHERE id = ?`, f.template)
+	dbtest.InventoryHosts(t, f.db, f.inventory, 2)
 	wf := f.workflow(t, true)
 	var node models.AnsibleWorkflowNode
 	if err := f.db.First(&node, "workflow_id = ?", wf.ID).Error; err != nil {

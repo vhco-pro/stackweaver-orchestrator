@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -210,5 +211,40 @@ func TestAzurePutStreamRefusesWhatOneUploadCannotHold(t *testing.T) {
 	}
 	if reader.Len() != 4 {
 		t.Errorf("the refused stream was read: %d of 4 bytes left", reader.Len())
+	}
+}
+
+// Requests to the store count; those of the sign-in do not, which is why the client is copied.
+func TestAzureObservesRequests(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodHead {
+			w.Header().Set("X-Ms-Error-Code", "BlobNotFound")
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(server.Close)
+	transport := server.Client()
+	before := transport.Transport
+	var got []string
+	client, err := newAzureClient(server.URL, "account", "a2V5", "container", azureOptions{
+		transport: transport,
+		observe:   func(operation, result string) { got = append(got, operation+" "+result) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Delete(t.Context(), "key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Stat(t.Context(), "key"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("Stat of a missing object: %v", err)
+	}
+	if len(got) < 2 || got[0] != "delete ok" || got[1] != "stat not_found" {
+		t.Errorf("observed %q, want the delete and the missing object first", got)
+	}
+	if transport.Transport != before {
+		t.Error("the client the sign-in shares was changed")
 	}
 }

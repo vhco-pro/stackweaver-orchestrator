@@ -11,6 +11,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
 	"gorm.io/gorm"
@@ -68,6 +69,13 @@ func defaultBranchForWrite(c *gin.Context, providers providerSource, conn *model
 	branch, err = vcs.RepositoryDefaultBranch(ctx, provider, conn, name)
 	if err != nil {
 		return refuse(err.Error())
+	}
+	// The branch is stored like one the caller sends, so it must fit the same column.
+	if refused := ansible.RefusedFields(ansible.CheckSourceLocationLengths(
+		ansible.SentValue{}, ansible.SentValue{Attribute: "vcs-branch", Value: &branch}, ansible.SentValue{})); len(refused) != 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "vcs-branch", fmt.Sprintf(
+			"The default branch of %s is longer than 255 characters. Set vcs-branch to the branch to use.", repository))
+		return "", "", false
 	}
 	return branch, name, true
 }

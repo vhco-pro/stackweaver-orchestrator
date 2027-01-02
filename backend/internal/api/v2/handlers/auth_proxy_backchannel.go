@@ -6,6 +6,7 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -143,8 +144,12 @@ func newBackchannelVerifier(jwksURL, hostOverride, expectedClientID string, clie
 // of the same token are short-circuited and surfaced with the original
 // claims. Caller MUST hold no other locks. Round 25 Wave 5 (item 18 /
 // R25a #2).
+//
+// A token without a sid is not recorded, so each one is verified in full: it ends
+// every session of a person, also those started since, and the jti that finds a
+// recorded token is read before the signature is checked.
 func (b *backchannelVerifier) rememberJTI(jti, sid, sub string) {
-	if jti == "" || b.seenJTIsCap <= 0 {
+	if jti == "" || sid == "" || b.seenJTIsCap <= 0 {
 		return
 	}
 	b.seenJTIsMu.Lock()
@@ -432,6 +437,13 @@ func (b *backchannelVerifier) verifySignature(ctx context.Context, jws *jose.JSO
 	return nil, failure.New("no usable JWKS keys (post-refresh)")
 }
 
+// keysUnavailableError says that Zitadel's signing keys could not be read, so that nobody knows whether a
+// token is genuine.
+type keysUnavailableError struct{ cause error }
+
+func (e *keysUnavailableError) Error() string { return failure.Class(e.cause) }
+func (e *keysUnavailableError) Unwrap() error { return e.cause }
+
 // tryVerify runs one verification pass. `forceRefresh=true` bypasses
 // the JWKS TTL cache and re-fetches from Zitadel. Returns (payload,
 // lastVerifyErr, fetchErr) - `payload != nil` means success; both nil
@@ -439,7 +451,7 @@ func (b *backchannelVerifier) verifySignature(ctx context.Context, jws *jose.JSO
 func (b *backchannelVerifier) tryVerify(ctx context.Context, jws *jose.JSONWebSignature, forceRefresh bool) ([]byte, error, error) {
 	keys, err := b.getKeys(ctx, forceRefresh)
 	if err != nil {
-		return nil, nil, failure.Wrap("fetch JWKS", err)
+		return nil, nil, &keysUnavailableError{cause: failure.Wrap("fetch JWKS", err)}
 	}
 	var lastErr error
 	for _, key := range keys {
@@ -547,15 +559,21 @@ func (b *backchannelVerifier) getKeys(ctx context.Context, forceRefresh bool) ([
 
 // handleBackchannelLogout validates an incoming OIDC backchannel logout_token,
 // ends the browser sessions signed in through the Zitadel session it names,
-// and acknowledges it. Per OIDC
-// Back-Channel Logout 1.0 §2.8 the RP returns:
+// or every browser session of the person when it names no session, and answers:
 //   - 200 with Cache-Control: no-store on success
-//   - 400 Bad Request with a JSON error object on failure
+//   - 400 Bad Request with a JSON error object for a token it does not accept
+//   - 503 with a JSON error object when the token could not be checked or the
+//     sessions could not be ended (backchannelTryAgain)
 //
 // Method is on AuthProxy (not backchannelVerifier) so it can touch the Gin
 // context and gain future access to shared state (metrics, session cache).
 func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 	claims, err := p.getBackchannelVerifier().verifyLogoutToken(c.Request.Context(), token)
+	if _, unchecked := errors.AsType[*keysUnavailableError](err); unchecked {
+		logger.Errorf("backchannel logout: the notice could not be checked: %s", failure.Class(err))
+		backchannelTryAgain(c, "the logout_token could not be checked; try again")
+		return
+	}
 	if err != nil {
 		logger.Warnf("backchannel logout rejected: %s", failure.Class(err))
 		c.Header("Cache-Control", "no-store")
@@ -566,28 +584,41 @@ func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 		return
 	}
 
+	// The browsers that are ended are refused from their next request. A notice that ends nothing is a
+	// success: the tokens for the API's own deletes (sign-out, expiry, Settings > Sessions) find none.
+	var ended int64
+	whose, sessions := "sid "+failure.ID(claims.SID), p.config.BrowserSessions
 	if claims.SID != "" {
 		logger.Infof("backchannel logout accepted: sid=%s sub=%s", failure.ID(claims.SID), failure.ID(claims.Subject))
-		// The browsers signed in through that Zitadel session are refused from their next request.
-		// An unknown sid ends nothing, which is what the tokens for the API's own deletes (sign-out,
-		// expiry, Settings > Sessions) find.
-		if p.config.BrowserSessions != nil {
-			if n, err := p.config.BrowserSessions.EndBySID(claims.SID); err != nil {
-				logger.Errorf("backchannel logout: ending the browser sessions of sid %s: %s", failure.ID(claims.SID), failure.Class(err))
-			} else if n > 0 {
-				logger.Infof("backchannel logout: ended %d browser session(s) of sid %s", n, failure.ID(claims.SID))
-			}
+		if sessions != nil {
+			ended, err = sessions.EndBySID(claims.SID)
 		}
 	} else {
-		// Subject-only logout is a hint to invalidate all sessions for that user
-		// across this RP. We don't maintain a sub→sid map yet; log and move on.
-		// Treating this as success matches OIDC guidance ("RP MUST make a best
-		// effort") - the JWT was valid, we just can't act on it.
+		// A token without a sid means every session of the person it names.
+		whose = "sub " + failure.ID(claims.Subject)
 		logger.Infof("backchannel logout accepted (sub-only): sub=%s", failure.ID(claims.Subject))
+		if sessions != nil {
+			ended, err = sessions.EndBySubject(claims.Subject)
+		}
+	}
+	if err != nil {
+		logger.Errorf("backchannel logout: ending the browser sessions of %s: %s", whose, failure.Class(err))
+		backchannelTryAgain(c, "the sessions could not be ended; try again")
+		return
+	}
+	if ended > 0 {
+		logger.Infof("backchannel logout: ended %d browser session(s) of %s", ended, whose)
 	}
 
 	c.Header("Cache-Control", "no-store")
 	c.Status(http.StatusOK)
+}
+
+// backchannelTryAgain asks for the notice again. OIDC Back-Channel Logout 1.0 §2.8 asks for 400 after any
+// failed logout, but Zitadel takes a 400 as final and repeats the notice only after another error.
+func backchannelTryAgain(c *gin.Context, detail string) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: detail})
 }
 
 // OAuthErrorResponse is the RFC 6749 error body, which is not JSON:API and must not be

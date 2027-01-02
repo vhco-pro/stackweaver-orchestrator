@@ -1187,13 +1187,14 @@ func writeSavePlanRefusal(c *gin.Context, detail string) {
 	jsonapi.WriteAttributeError(c, "Unprocessable Entity", "save-plan", detail)
 }
 
-// writeRunBlocked answers 409 and names the run that must end first, which the run page links.
+// writeRunBlocked answers 409 and names the blocking run, which the run page links.
 func writeRunBlocked(c *gin.Context, blocker *repository.WorkspaceRunBlocker) {
 	jsonapi.WriteErrorWithMeta(c, http.StatusConflict, jsonapi.TitleConflict, blocker.Error(),
-		runBlockedMeta{BlockingRunID: blocker.RunID})
+		RunBlockedMeta{BlockingRunID: blocker.RunID})
 }
 
-type runBlockedMeta struct {
+// RunBlockedMeta identifies the run named by a blocked confirmation or retry.
+type RunBlockedMeta struct {
 	BlockingRunID string `json:"blocking-run-id"`
 }
 
@@ -2035,26 +2036,19 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 		}
 	}
 
-	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
+	if h.serveProtectedPhaseLog(c, run, phase, offset, limit) {
 		return
 	}
 	// Handle different execution modes
 	var logs []byte
 	switch workspace.ExecutionMode {
-	case "remote", "agent":
-		// Remote and agent runs both stream through the Redis buffer and land in object storage
-		// at completion, so they read identically. See fetchPhaseLogs.
+	case "remote", "agent", "local":
+		// A workspace's current mode does not describe how an existing run executed.
+		// Runs executed locally have no server log.
 		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
-		return
-
-	case "local":
-		// Local execution: logs are generated on user's machine
-		// For now, return 200 OK with empty body (local runs don't send logs to backend)
-		// TODO: Implement log upload endpoint for local execution mode
-		c.Data(http.StatusOK, "text/plain", []byte(""))
 		return
 
 	default:
@@ -2112,25 +2106,20 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 
 	// Always use "plan" phase for this endpoint
 	phase := "plan"
-	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
+	if h.serveProtectedPhaseLog(c, run, phase, offset, limit) {
 		return
 	}
 
 	// Handle different execution modes
 	var logs []byte
 	switch workspace.ExecutionMode {
-	case "remote", "agent":
-		// Remote and agent runs both stream through the Redis buffer and land in object storage
-		// at completion, so they read identically. See fetchPhaseLogs.
+	case "remote", "agent", "local":
+		// A workspace's current mode does not describe how an existing run executed.
+		// Runs executed locally have no server log.
 		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
-		return
-
-	case "local":
-		// Local execution: logs are generated on user's machine
-		c.Data(http.StatusOK, "text/plain", []byte(""))
 		return
 
 	default:
@@ -2193,25 +2182,20 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 
 	// Always use "apply" phase for this endpoint
 	phase := "apply"
-	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
+	if h.serveProtectedPhaseLog(c, run, phase, offset, limit) {
 		return
 	}
 
 	// Handle different execution modes
 	var logs []byte
 	switch workspace.ExecutionMode {
-	case "remote", "agent":
-		// Remote and agent runs both stream through the Redis buffer and land in object storage
-		// at completion, so they read identically. See fetchPhaseLogs.
+	case "remote", "agent", "local":
+		// A workspace's current mode does not describe how an existing run executed.
+		// Runs executed locally have no server log.
 		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
-		return
-
-	case "local":
-		// Local execution: logs are generated on user's machine
-		c.Data(http.StatusOK, "text/plain", []byte(""))
 		return
 
 	default:
@@ -2277,6 +2261,10 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 			var blocker *repository.WorkspaceRunBlocker
 			if errors.As(err, &blocker) {
 				writeRunBlocked(c, blocker)
+				return
+			}
+			if errors.Is(err, repository.ErrApplyMayStillRun) {
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The lost apply may still be running. Wait until it has ended, or force-cancel the run once you are sure that it stopped.")
 				return
 			}
 			if errors.Is(err, repository.ErrStateGenerationMoved) {
@@ -2413,7 +2401,7 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	if perPage > 100 {
 		perPage = 100
 	}
-	offset := (page - 1) * perPage
+	offset := jsonapi.Offset(page, perPage)
 
 	filter, ok := workspaceRunListFilter(c)
 	if !ok {
@@ -2660,7 +2648,7 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	if perPage > 100 {
 		perPage = 100
 	}
-	offset := (page - 1) * perPage
+	offset := jsonapi.Offset(page, perPage)
 
 	runRepo := h.runRepo.WithContext(c.Request.Context())
 	var runs []models.Run

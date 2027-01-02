@@ -118,6 +118,10 @@ func newNullReferences(t *testing.T) *nullReferences {
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: f.user.ID},
 		&models.TeamMember{ID: uuid.New(), TeamID: owners.ID, UserID: f.user.ID},
 		&models.TeamProjectAccess{ID: uuid.New(), TeamID: owners.ID, ProjectID: project.ID, Access: &admin})
+	// The repository makes an organization's first project its default; these rows are inserted directly.
+	if err := f.db.Model(org).UpdateColumn("default_project_id", project.ID).Error; err != nil {
+		t.Fatalf("making the project the default: %v", err)
+	}
 
 	pool := &models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "pool", OrganizationScoped: true}
 	binding := &models.IdentityBinding{ID: uuid.New(), OrganizationID: org.ID, AgentPoolID: pool.ID, Name: "binding", Mechanism: "aws-irsa", ServiceAccount: "jobs"}

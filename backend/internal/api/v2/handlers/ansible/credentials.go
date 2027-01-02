@@ -123,9 +123,13 @@ type CreateCredentialRequest struct {
 			SSHBecomeUser string `json:"ssh-become-user"`
 			BecomeMethod  string `json:"become-method"`
 			// Empty and null mean no label. Only a vault credential may have one.
-			VaultID       vaultIDMember `json:"vault-id"`
-			Inputs        customInputs  `json:"inputs" doc:"The value of each field of a custom credential, by the field's ID: a string, or true or false."`
-			InputsVersion string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
+			VaultID               vaultIDMember `json:"vault-id"`
+			Inputs                customInputs  `json:"inputs" doc:"The value of each field of a custom credential, by the field's ID: a string, or true or false."`
+			InputsVersion         string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
+			SSHCertificate        string        `json:"ssh-certificate" doc:"The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Only a credential of type ssh or machine-ssh may have one. One that was signed for another key is refused."`
+			AzureCloudEnvironment string        `json:"azure-cloud-environment" doc:"The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Only a credential of type azure may name one. Empty leaves AZURE_CLOUD_ENVIRONMENT unset."`
+			//nolint:gosec // G117: credential field
+			AWSSessionToken string `json:"aws-session-token" doc:"The session token of a temporary AWS key. Only a credential of type aws may have one, together with the key it was issued with. It is never returned."`
 		} `json:"attributes"`
 		Relationships struct {
 			Project        credentialProject     `json:"project"`
@@ -183,9 +187,13 @@ type UpdateCredentialRequest struct {
 			SSHBecomeUser *string               `json:"ssh-become-user"`
 			BecomeMethod  *string               `json:"become-method"`
 			// Fixed at creation: only null and the stored value are accepted.
-			VaultID       vaultIDMember `json:"vault-id"`
-			Inputs        customInputs  `json:"inputs" doc:"The fields of a custom credential to change. A field left out keeps its value, and null clears one."`
-			InputsVersion string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
+			VaultID               vaultIDMember `json:"vault-id"`
+			Inputs                customInputs  `json:"inputs" doc:"The fields of a custom credential to change. A field left out keeps its value, and null clears one."`
+			InputsVersion         string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
+			SSHCertificate        *string       `json:"ssh-certificate" doc:"The signed OpenSSH user certificate of the private key, the line of its -cert.pub file. Absent or null keeps the stored one, and an empty string removes it. One that was signed for another key is refused."`
+			AzureCloudEnvironment *string       `json:"azure-cloud-environment" doc:"The Azure cloud the service principal belongs to: AzureCloud, AzureUSGovernment or AzureChinaCloud. Absent or null keeps the stored one, and an empty string clears it."`
+			//nolint:gosec // G117: credential field
+			AWSSessionToken *string `json:"aws-session-token" doc:"The session token of a temporary AWS key. Absent or null keeps the stored one, and an empty string removes it. A credential that holds one refuses another access key without this attribute."`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
@@ -245,13 +253,23 @@ func (h *CredentialHandler) List(c *gin.Context) {
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatCredentialsResponse(credentials), CredentialListMeta{
 		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total),
-		Capabilities:   []string{capabilityConnectionSettings},
+		Capabilities:   []string{capabilityConnectionSettings, capabilityAWSSessionToken, capabilityAzureCloud, capabilitySSHCertificate},
 	})
 }
 
 // capabilityConnectionSettings tells a client of the credentials list that credentials hold a become
 // method, that an empty become user and port mean none, and that a key can be replaced (#1626).
 const capabilityConnectionSettings = "connection-settings"
+
+// capabilityAWSSessionToken tells a client of the credentials list that an AWS credential holds a session token.
+const capabilityAWSSessionToken = "aws-session-token" //nolint:gosec // G101: the name of a capability, not a credential
+
+// capabilityAzureCloud tells a client of the credentials list that an Azure credential can name its cloud.
+const capabilityAzureCloud = "azure-cloud-environment"
+
+// capabilitySSHCertificate tells a client of the credentials list that a machine credential holds its key's
+// signed certificate.
+const capabilitySSHCertificate = "ssh-certificate"
 
 // CodeCredentialTypeChanged is the JSON:API error code of the 409 for a credential whose inputs-version is not
 // the one its type has. A client reads the type again and asks for the values anew.
@@ -278,6 +296,11 @@ func writeCredentialError(c *gin.Context, err error) {
 	var refusal *ansible.CredentialAttributeError
 	if errors.As(err, &refusal) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
+		return
+	}
+	var conflict *repository.CredentialSetConflictError
+	if errors.As(err, &conflict) {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
 		return
 	}
 	logger.Errorf("Saving an Ansible credential: %v", err)
@@ -379,54 +402,46 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		credentialTypeID = &id
 	}
 	input := ansible.CreateCredentialInput{
-		OrganizationID:      org.ID,
-		ProjectID:           projectID,
-		Name:                req.Data.Attributes.Name,
-		Description:         req.Data.Attributes.Description,
-		Type:                credType,
-		Username:            deref(req.Data.Attributes.Username),
-		SSHPrivateKey:       req.Data.Attributes.SSHPrivateKey,
-		SSHPassphrase:       req.Data.Attributes.SSHPassphrase,
-		Password:            req.Data.Attributes.Password,
-		VaultPassword:       req.Data.Attributes.VaultPassword,
-		BecomePassword:      req.Data.Attributes.BecomePassword,
-		AWSAccessKeyID:      req.Data.Attributes.AWSAccessKeyID,
-		AWSSecretAccessKey:  req.Data.Attributes.AWSSecretAccessKey,
-		AzureTenantID:       req.Data.Attributes.AzureTenantID,
-		AzureClientID:       req.Data.Attributes.AzureClientID,
-		AzureClientSecret:   req.Data.Attributes.AzureClientSecret,
-		AzureSubscriptionID: req.Data.Attributes.AzureSubscriptionID,
-		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
-		SSHPort:             req.Data.Attributes.SSHPort,
-		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
-		BecomeMethod:        req.Data.Attributes.BecomeMethod,
-		VaultID:             req.Data.Attributes.VaultID.Value,
-		CredentialTypeID:    credentialTypeID,
-		Inputs:              req.Data.Attributes.Inputs.values,
-		InputsVersion:       req.Data.Attributes.InputsVersion,
+		OrganizationID:        org.ID,
+		ProjectID:             projectID,
+		Name:                  req.Data.Attributes.Name,
+		Description:           req.Data.Attributes.Description,
+		Type:                  credType,
+		Username:              deref(req.Data.Attributes.Username),
+		SSHPrivateKey:         req.Data.Attributes.SSHPrivateKey,
+		SSHPassphrase:         req.Data.Attributes.SSHPassphrase,
+		Password:              req.Data.Attributes.Password,
+		VaultPassword:         req.Data.Attributes.VaultPassword,
+		BecomePassword:        req.Data.Attributes.BecomePassword,
+		AWSAccessKeyID:        req.Data.Attributes.AWSAccessKeyID,
+		AWSSecretAccessKey:    req.Data.Attributes.AWSSecretAccessKey,
+		AWSSessionToken:       req.Data.Attributes.AWSSessionToken,
+		AzureTenantID:         req.Data.Attributes.AzureTenantID,
+		AzureClientID:         req.Data.Attributes.AzureClientID,
+		AzureClientSecret:     req.Data.Attributes.AzureClientSecret,
+		AzureSubscriptionID:   req.Data.Attributes.AzureSubscriptionID,
+		AzureCloudEnvironment: req.Data.Attributes.AzureCloudEnvironment,
+		SSHCertificate:        req.Data.Attributes.SSHCertificate,
+		GCPServiceAccount:     req.Data.Attributes.GCPServiceAccount,
+		SSHPort:               req.Data.Attributes.SSHPort,
+		SSHBecomeUser:         req.Data.Attributes.SSHBecomeUser,
+		BecomeMethod:          req.Data.Attributes.BecomeMethod,
+		VaultID:               req.Data.Attributes.VaultID.Value,
+		CredentialTypeID:      credentialTypeID,
+		Inputs:                req.Data.Attributes.Inputs.values,
+		InputsVersion:         req.Data.Attributes.InputsVersion,
 	}
-	// Before the default project is created below, so that a refusal leaves nothing behind.
+	// Validate the input before looking up the implicit project.
 	if err := ansible.CheckCreate(input); err != nil {
 		writeCredentialError(c, err)
 		return
 	}
 	if !req.Data.Relationships.Project.Data.Present {
-		defaultProject, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
-		if err == nil && defaultProject != nil {
-			input.ProjectID = &defaultProject.ID
-		} else {
-			// Create default project if it doesn't exist
-			defaultProject = &models.Project{
-				OrganizationID: org.ID,
-				Name:           "default",
-				Description:    "Default project for your organization",
-			}
-			if err := h.projectRepo.Create(defaultProject); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get default project")
-				return
-			}
-			input.ProjectID = &defaultProject.ID
+		if org.DefaultProjectID == nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Create a project before creating a credential without a project relationship.")
+			return
 		}
+		input.ProjectID = org.DefaultProjectID
 	}
 
 	credential, err := h.credentialService.CreateCredential(input)
@@ -674,27 +689,30 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	}
 
 	input := ansible.UpdateCredentialInput{
-		ProjectID:           projectID,
-		OrganizationWide:    organizationWide,
-		Name:                req.Data.Attributes.Name,
-		Description:         req.Data.Attributes.Description,
-		Username:            req.Data.Attributes.Username,
-		SSHPrivateKey:       req.Data.Attributes.SSHPrivateKey,
-		SSHPassphrase:       req.Data.Attributes.SSHPassphrase,
-		Password:            req.Data.Attributes.Password,
-		VaultPassword:       req.Data.Attributes.VaultPassword,
-		BecomePassword:      req.Data.Attributes.BecomePassword,
-		AWSAccessKeyID:      req.Data.Attributes.AWSAccessKeyID,
-		AWSSecretAccessKey:  req.Data.Attributes.AWSSecretAccessKey,
-		AzureTenantID:       req.Data.Attributes.AzureTenantID,
-		AzureClientID:       req.Data.Attributes.AzureClientID,
-		AzureClientSecret:   req.Data.Attributes.AzureClientSecret,
-		AzureSubscriptionID: req.Data.Attributes.AzureSubscriptionID,
-		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
-		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
-		BecomeMethod:        req.Data.Attributes.BecomeMethod,
-		Inputs:              req.Data.Attributes.Inputs.values,
-		InputsVersion:       req.Data.Attributes.InputsVersion,
+		ProjectID:             projectID,
+		OrganizationWide:      organizationWide,
+		Name:                  req.Data.Attributes.Name,
+		Description:           req.Data.Attributes.Description,
+		Username:              req.Data.Attributes.Username,
+		SSHPrivateKey:         req.Data.Attributes.SSHPrivateKey,
+		SSHPassphrase:         req.Data.Attributes.SSHPassphrase,
+		Password:              req.Data.Attributes.Password,
+		VaultPassword:         req.Data.Attributes.VaultPassword,
+		BecomePassword:        req.Data.Attributes.BecomePassword,
+		AWSAccessKeyID:        req.Data.Attributes.AWSAccessKeyID,
+		AWSSecretAccessKey:    req.Data.Attributes.AWSSecretAccessKey,
+		AWSSessionToken:       req.Data.Attributes.AWSSessionToken,
+		AzureTenantID:         req.Data.Attributes.AzureTenantID,
+		AzureClientID:         req.Data.Attributes.AzureClientID,
+		AzureClientSecret:     req.Data.Attributes.AzureClientSecret,
+		AzureSubscriptionID:   req.Data.Attributes.AzureSubscriptionID,
+		AzureCloudEnvironment: req.Data.Attributes.AzureCloudEnvironment,
+		SSHCertificate:        req.Data.Attributes.SSHCertificate,
+		GCPServiceAccount:     req.Data.Attributes.GCPServiceAccount,
+		SSHBecomeUser:         req.Data.Attributes.SSHBecomeUser,
+		BecomeMethod:          req.Data.Attributes.BecomeMethod,
+		Inputs:                req.Data.Attributes.Inputs.values,
+		InputsVersion:         req.Data.Attributes.InputsVersion,
 	}
 	if port := req.Data.Attributes.SSHPort; port.Present {
 		input.SSHPort = &port.Value // 0 for null
@@ -817,6 +835,8 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 			AzureTenantID:             cred.AzureTenantID,
 			AzureClientID:             cred.AzureClientID,
 			AzureSubscriptionID:       cred.AzureSubscriptionID,
+			AzureCloudEnvironment:     cred.AzureCloudEnvironment,
+			SSHCertificate:            cred.SSHCertificate,
 			SSHPort:                   port,
 			SSHBecomeUser:             settings.BecomeUser,
 			BecomeMethod:              settings.BecomeMethod,
@@ -825,6 +845,7 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 			HasPassword:               cred.HasPassword,
 			HasVaultPassword:          cred.HasVaultPassword,
 			HasBecomePassword:         cred.HasBecomePassword,
+			HasAWSSessionToken:        cred.HasAWSSessionToken,
 			AppliesConnectionSettings: cred.AppliesConnectionSettings(),
 			CredentialTypeName:        customTypeName(cred),
 			Inputs:                    json.RawMessage(cred.Inputs),

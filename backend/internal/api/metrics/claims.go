@@ -3,9 +3,13 @@
 package metrics
 
 import (
+	"time"
+
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+var claimKinds = [...]models.JobType{models.JobTypeTofuRun, models.JobTypeAnsibleJob, models.JobTypeWorkItem}
 
 // ClaimOutcome is what became of a claim when the report that ended it was stored.
 type ClaimOutcome string
@@ -25,7 +29,7 @@ func newClaims() *prometheus.CounterVec {
 		Name: "stackweaver_work_claims_total",
 		Help: "Claims of work that a report of a launcher or an executor ended, by the outcome that was stored. The plan and the apply of a run are two claims.",
 	}, []string{"kind", "outcome"})
-	for _, kind := range []models.JobType{models.JobTypeTofuRun, models.JobTypeAnsibleJob, models.JobTypeWorkItem} {
+	for _, kind := range claimKinds {
 		for _, outcome := range []ClaimOutcome{ClaimCompleted, ClaimFailed, ClaimCanceled, ClaimRequeued} {
 			claims.WithLabelValues(string(kind), string(outcome))
 		}
@@ -41,4 +45,26 @@ func (m *Metrics) CountClaim(kind models.JobType, outcome ClaimOutcome) {
 		return
 	}
 	m.claims.WithLabelValues(string(kind), string(outcome)).Inc()
+}
+
+func newClaimQueue() *prometheus.HistogramVec {
+	queue := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "stackweaver_work_queue_duration_seconds",
+		Help:    "Time work waited before its launcher claimed it.",
+		Buckets: []float64{1, 5, 10, 30, 60, 120, 300, 900, 1800, 3600},
+	}, []string{"kind"})
+	for _, kind := range claimKinds {
+		queue.WithLabelValues(string(kind))
+	}
+	return queue
+}
+
+// ObserveClaimQueue records the wait for a newly committed claim of kind.
+func (m *Metrics) ObserveClaimQueue(kind models.JobType, queuedAt, claimedAt *time.Time) {
+	if m == nil || queuedAt == nil || queuedAt.IsZero() || claimedAt == nil {
+		return
+	}
+	if waited := claimedAt.Sub(*queuedAt); waited >= 0 {
+		m.claimQueue.WithLabelValues(string(kind)).Observe(waited.Seconds())
+	}
 }

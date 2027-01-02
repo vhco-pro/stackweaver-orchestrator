@@ -47,12 +47,12 @@ func NewHostHandler(
 // error and returns false otherwise (404 host/inventory not found, else the
 // authorizeInventoryResource verdict).
 func (h *HostHandler) authorizeHost(c *gin.Context, hostID uuid.UUID, write bool) (*models.AnsibleInventoryHost, bool) {
-	host, err := h.inventoryService.GetHost(hostID)
+	host, err := h.inventoryService.GetHost(c.Request.Context(), hostID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Host not found")
 		return nil, false
 	}
-	inventory, err := h.inventoryService.GetInventory(host.InventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), host.InventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
@@ -66,7 +66,7 @@ func (h *HostHandler) authorizeHost(c *gin.Context, hostID uuid.UUID, write bool
 // authorizeInventoryByID loads the inventory named by the :id path param and gates
 // the caller against it (used by the collection routes List/Create). AUD-100.
 func (h *HostHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.UUID, write bool) bool {
-	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	inventory, err := h.inventoryService.GetInventory(c.Request.Context(), inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
@@ -186,7 +186,7 @@ func (h *HostHandler) List(c *gin.Context) {
 		return
 	}
 
-	hosts, total, err := h.inventoryService.ListHosts(inventoryID, perPage, offset)
+	hosts, total, err := h.inventoryService.ListHosts(c.Request.Context(), inventoryID, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list hosts")
 		return
@@ -416,7 +416,7 @@ func (h *HostHandler) authorizeHostGroup(c *gin.Context, hostID, groupID uuid.UU
 	if !ok {
 		return false
 	}
-	group, err := h.inventoryService.GetGroup(groupID)
+	group, err := h.inventoryService.GetGroup(c.Request.Context(), groupID)
 	if err != nil || group.InventoryID != host.InventoryID {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Group not found")
 		return false

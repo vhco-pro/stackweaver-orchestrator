@@ -34,25 +34,31 @@ import (
 // writes. Its rollback leaves the same claim available to the real retry.
 type completionCommitPool struct {
 	gorm.ConnPool
-	seen *bool
+	seen                 *bool
+	commitsBeforeFailure int
 }
 
-func (p completionCommitPool) BeginTx(ctx context.Context, options *sql.TxOptions) (gorm.ConnPool, error) {
+func (p *completionCommitPool) BeginTx(ctx context.Context, options *sql.TxOptions) (gorm.ConnPool, error) {
 	tx, err := p.ConnPool.(gorm.TxBeginner).BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	return &completionCommitTx{ConnPool: tx, seen: p.seen}, nil
+	return &completionCommitTx{ConnPool: tx, pool: p}, nil
 }
 
 type completionCommitTx struct {
 	gorm.ConnPool
-	seen *bool
+	pool *completionCommitPool
 }
 
 func (tx completionCommitTx) Commit() error {
-	*tx.seen = true
-	if err := tx.ConnPool.(gorm.TxCommitter).Rollback(); err != nil {
+	committer := tx.ConnPool.(gorm.TxCommitter)
+	if tx.pool.commitsBeforeFailure > 0 {
+		tx.pool.commitsBeforeFailure--
+		return committer.Commit()
+	}
+	*tx.pool.seen = true
+	if err := committer.Rollback(); err != nil {
 		return err
 	}
 	return errors.New("injected final completion commit failure")
@@ -1128,6 +1134,25 @@ func TestJobCompletion_TimedOut(t *testing.T) {
 					job.Status, job.TimedOut, job.TimeoutPhase, job.ErrorMessage, c.status, c.timedOut, c.phase, c.message)
 			}
 		})
+	}
+}
+
+func TestJobCompletion_SyntaxFailureHasNoFailedHosts(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	id, token := f.startedAnsibleJob(t)
+	if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", id).Update("job_type", models.AnsibleJobTypeSyntax).Error; err != nil {
+		t.Fatal(err)
+	}
+	const message = "Exit code 4: YAML parsing failed"
+	if rec := f.report(t, id, token, runnercontract.JobCompleteRequest{Status: "failed", ErrorMessage: message}); rec.Code != http.StatusOK {
+		t.Fatalf("completing a syntax error = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	job := f.ansibleJob(t, id)
+	if job.Status != models.AnsibleJobStatusFailed || job.ErrorMessage != message {
+		t.Errorf("job status and error = %q, %q, want failed and %q", job.Status, job.ErrorMessage, message)
+	}
+	if job.HostsTotal != 0 || job.HostsFailed != 0 {
+		t.Errorf("syntax failure stores %d total hosts and %d failed, want zero for both", job.HostsTotal, job.HostsFailed)
 	}
 }
 

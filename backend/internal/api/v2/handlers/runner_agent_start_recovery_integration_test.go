@@ -865,6 +865,23 @@ func TestRunnerStartRecovery_AbandonMatchingActiveClaimRevokesItsToken(t *testin
 	}
 }
 
+func TestRunnerStartRecovery_AnsibleStartupFailureHasNoFailedHosts(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	cfg := startRouteCases[0]
+	id, _ := f.seedStart(t, cfg)
+	req := f.startupFailure(cfg)
+	if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", req); rec.Code != http.StatusOK {
+		t.Fatalf("reporting an Ansible startup failure = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	job := f.ansibleJob(t, uuid.MustParse(id))
+	if job.Status != models.AnsibleJobStatusFailed || job.ErrorMessage != req.ErrorMessage {
+		t.Errorf("job status and error = %q, %q, want failed and %q", job.Status, job.ErrorMessage, req.ErrorMessage)
+	}
+	if job.HostsTotal != 0 || job.HostsFailed != 0 {
+		t.Errorf("startup failure stores %d total hosts and %d failed, want zero for both", job.HostsTotal, job.HostsFailed)
+	}
+}
+
 func TestRunnerStartRecovery_StartupReportRequiresBoundFailure(t *testing.T) {
 	for _, cfg := range startRouteCases[:3] {
 		t.Run(cfg.name, func(t *testing.T) {

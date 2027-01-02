@@ -92,7 +92,7 @@ func TestOrganizationCreate_AnsibleJobRetentionDaysIsStoredAsSent(t *testing.T) 
 	orgRepo := repository.NewOrganizationRepository(db)
 	teamRepo := repository.NewTeamRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
-	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(db),
+	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(db),
 		auth.NewService(repository.NewUserRepository(db)), nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), db)
 
 	router := storedAsSentRouter()

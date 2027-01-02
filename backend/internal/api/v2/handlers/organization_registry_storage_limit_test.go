@@ -23,7 +23,7 @@ func TestOrganizationRegistryStorageLimit_AboveTheDeploymentIsForAPlatformAdmin(
 	const ceiling int64 = 10 << 30
 
 	orgs := repository.NewOrganizationRepository(f.db)
-	orgHandler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db),
+	orgHandler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db),
 		repository.NewAgentPoolRepository(f.db), f.authSvc, nil, newProviderRBAC(f.db), f.db)
 	orgHandler.SetPlatformAdmin(f.admins)
 	auditRecorder := &countingRecorder{}
@@ -135,7 +135,7 @@ func TestOrganizationRegistryStorageLimit_AboveTheDeploymentIsForAPlatformAdmin(
 func TestOrganizationRegistryStorageLimit_RejectsOnCreate(t *testing.T) {
 	f := setupPlatformAdminFixture(t)
 	orgs := repository.NewOrganizationRepository(f.db)
-	handler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db),
+	handler := NewOrganizationHandlerV2(orgs, repository.NewTeamRepository(f.db),
 		repository.NewAgentPoolRepository(f.db), f.authSvc, nil, newProviderRBAC(f.db), f.db)
 	handler.recorder = &countingRecorder{}
 	router := platformAdminRouter()

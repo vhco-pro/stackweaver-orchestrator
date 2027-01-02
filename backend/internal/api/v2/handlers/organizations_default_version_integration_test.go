@@ -73,7 +73,7 @@ func orgVersionFixtureOn(t *testing.T, db *gorm.DB) *orgVersionFixture {
 	projectRepo := repository.NewProjectRepository(db)
 	authSvc := auth.NewService(repository.NewUserRepository(db))
 	rbacSvc := rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo)
-	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(db), authSvc, nil, rbacSvc, db)
+	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(db), authSvc, nil, rbacSvc, db)
 	effH := NewEffectiveSettingsHandlerV2(
 		repository.NewWorkspaceRepository(db), repository.NewAnsibleJobTemplateRepository(db),
 		repository.NewAnsibleInventorySourceRepository(db), repository.NewAnsibleInventoryRepository(db),

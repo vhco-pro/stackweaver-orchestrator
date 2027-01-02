@@ -393,9 +393,14 @@ type UpdateVariableSetRequestV2 struct {
 	} `json:"data" binding:"required"`
 }
 
-// targetRefusal answers for an attachment target the set cannot take. It has the signature of
-// jsonapi.WriteError, which is what a request without a stale-list precondition passes.
-type targetRefusal func(c *gin.Context, status int, title, detail string)
+// targetRefusal answers for an attachment target the set cannot take. It already holds the request, so
+// that the reader of query parameters in the route tests can follow every use of the request.
+type targetRefusal func(status int, title, detail string)
+
+// refuseTarget answers with the error as it is, for a request without a stale-list precondition.
+func refuseTarget(c *gin.Context) targetRefusal {
+	return func(status int, title, detail string) { jsonapi.WriteError(c, status, title, detail) }
+}
 
 // workspacesToAttach returns the workspaces refs name. A set attaches to the workspaces its owner has:
 // those of its project, or of its organization. It writes the JSON:API error for the first reference it
@@ -428,11 +433,11 @@ func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *m
 		if variableSet.ProjectID != nil {
 			// One answer for every workspace elsewhere, so it does not tell which ones exist.
 			if err != nil || workspace.ProjectID != *variableSet.ProjectID {
-				refuse(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Workspace "+ref.ID+" is not in the project that owns this variable set")
+				refuse(http.StatusUnprocessableEntity, "Unprocessable Entity", "Workspace "+ref.ID+" is not in the project that owns this variable set")
 				return nil, false
 			}
 		} else if err != nil || !orgProjects[workspace.ProjectID] {
-			refuse(c, http.StatusNotFound, "Not Found", "Workspace not found: "+ref.ID)
+			refuse(http.StatusNotFound, "Not Found", "Workspace not found: "+ref.ID)
 			return nil, false
 		}
 		if !slices.Contains(ids, ref.ID) {
@@ -466,11 +471,11 @@ func (h *VariableSetHandlerV2) projectsToAttach(c *gin.Context, variableSet *mod
 		}
 		if variableSet.ProjectID != nil {
 			if id != *variableSet.ProjectID {
-				refuse(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Project "+ref.ID+" does not own this variable set")
+				refuse(http.StatusUnprocessableEntity, "Unprocessable Entity", "Project "+ref.ID+" does not own this variable set")
 				return nil, false
 			}
 		} else if !orgProjects[id] {
-			refuse(c, http.StatusNotFound, "Not Found", "Project not found: "+ref.ID)
+			refuse(http.StatusNotFound, "Not Found", "Project not found: "+ref.ID)
 			return nil, false
 		}
 		if !slices.Contains(ids, id) {
@@ -931,11 +936,11 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		}
 	}
 
-	workspaceIDs, ok := h.workspacesToAttach(c, variableSet, req.Data.Relationships.Workspaces.Data, jsonapi.WriteError)
+	workspaceIDs, ok := h.workspacesToAttach(c, variableSet, req.Data.Relationships.Workspaces.Data, refuseTarget(c))
 	if !ok {
 		return
 	}
-	projectIDs, ok := h.projectsToAttach(c, variableSet, req.Data.Relationships.Projects.Data, jsonapi.WriteError)
+	projectIDs, ok := h.projectsToAttach(c, variableSet, req.Data.Relationships.Projects.Data, refuseTarget(c))
 	if !ok {
 		return
 	}
@@ -1107,7 +1112,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	}
 	// A target can be refused because it was deleted after the editor read the list. That is a
 	// conflict, which tells the editor to reload, so the lists are compared before the refusal.
-	refuse := func(c *gin.Context, status int, title, detail string) {
+	refuse := func(status int, title, detail string) {
 		_, err := h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSet.ID, func(_ *gorm.DB, locked *models.VariableSet) (map[string]any, error) {
 			if stale(locked) {
 				return nil, errVarsetAssignmentsChanged
@@ -1311,7 +1316,7 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 		return
 	}
 
-	ids, ok := h.workspacesToAttach(c, variableSet, req.Data, jsonapi.WriteError)
+	ids, ok := h.workspacesToAttach(c, variableSet, req.Data, refuseTarget(c))
 	if !ok {
 		return
 	}
@@ -1393,7 +1398,7 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 		return
 	}
 
-	ids, ok := h.projectsToAttach(c, variableSet, req.Data, jsonapi.WriteError)
+	ids, ok := h.projectsToAttach(c, variableSet, req.Data, refuseTarget(c))
 	if !ok {
 		return
 	}
@@ -1612,7 +1617,7 @@ type CreateVariableSetVariableRequestV2 struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"` // Must be "vars"
 		Attributes struct {
-			Key string `json:"key" binding:"required"`
+			Key string `json:"key"`
 			// Value carries no `required` binding (#674) - see CreateVariableRequestV2 for why an
 			// empty value is legitimate and where the HCL combination is rejected instead.
 			Value       string `json:"value"`

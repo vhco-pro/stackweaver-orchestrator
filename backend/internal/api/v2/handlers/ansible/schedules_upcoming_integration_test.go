@@ -353,6 +353,24 @@ func TestScheduleUpcoming_Preview(t *testing.T) {
 		}
 	}
 
+	t.Run("cron expression over 100 characters", func(t *testing.T) {
+		const expression = "0 6,8,10,12,14,16,18,20,22 1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31 1,2,3,4,5,6,7,8,9,10,11,12 1,2,3,4,5"
+		const detail = "cron expression must be at most 100 characters"
+		preview := f.get(t, base+"cron-expression="+url.QueryEscape(expression)+"&timezone=UTC", f.owner.ID)
+		if preview.Code != http.StatusBadRequest || !strings.Contains(preview.Body.String(), detail) {
+			t.Errorf("preview = %d (%s), want 400 with the cron maximum", preview.Code, preview.Body)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/organizations/"+f.orgName+"/ansible/schedules",
+			strings.NewReader(scheduleBody(t, map[string]any{"cron-expression": expression, "job-template-id": f.scheduleTemplateID(t)})))
+		req.Header.Set("X-Test-User", f.owner.ID.String())
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), detail) {
+			t.Errorf("create = %d (%s), want 400 with the cron maximum", rec.Code, rec.Body)
+		}
+	})
+
 	// Create answers CRON_TZ=Local with the same 400.
 	req := httptest.NewRequest(http.MethodPost, "/organizations/"+f.orgName+"/ansible/schedules",
 		strings.NewReader(scheduleBody(t, map[string]any{"cron-expression": "CRON_TZ=Local 0 2 * * *", "job-template-id": f.scheduleTemplateID(t)})))

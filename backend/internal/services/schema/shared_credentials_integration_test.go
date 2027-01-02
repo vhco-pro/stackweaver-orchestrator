@@ -28,6 +28,8 @@ func TestSharedCredentialsBecomeOrganizationWide(t *testing.T) {
 	w := seedWorld(t, db)
 	defaultProject, otherProject := uuid.New(), w.project
 	mustExec(t, db, `INSERT INTO projects (id, organization_id, name) VALUES (?, ?, 'default')`, defaultProject, w.org)
+	// The default project step, already recorded here, chose the project an earlier release named default.
+	mustExec(t, db, `UPDATE organizations SET default_project_id = ? WHERE id = ?`, defaultProject, w.org)
 	addType := func(project uuid.UUID, typ string) uuid.UUID {
 		t.Helper()
 		id := w.credential(t, db, typ)
@@ -134,6 +136,37 @@ func TestSharedCredentialsBecomeOrganizationWide(t *testing.T) {
 	}
 }
 
+// On an upgrade that runs both steps, the credentials of the project the backfill made the default become
+// organization-wide, also when that project no longer carries the name earlier releases gave it.
+func TestSharedCredentialsFollowTheBackfilledDefault(t *testing.T) {
+	db := throwaway(t)
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `DELETE FROM schema_migration_steps WHERE name IN (?, ?)`, stepDefaultProject, stepSharedCredentials)
+
+	w := seedWorld(t, db) // its project, renamed from default, is the organization's oldest
+	mustExec(t, db, `UPDATE projects SET created_at = now() - interval '1 hour' WHERE id = ?`, w.project)
+	web := uuid.New()
+	mustExec(t, db, `INSERT INTO projects (id, organization_id, name, created_at) VALUES (?, ?, 'web', now())`, web, w.org)
+	inDefault, inWeb := w.credential(t, db, "ssh"), w.credential(t, db, "ssh")
+	mustExec(t, db, `UPDATE ansible_credentials SET project_id = ? WHERE id = ?`, w.project, inDefault)
+	mustExec(t, db, `UPDATE ansible_credentials SET project_id = ? WHERE id = ?`, web, inWeb)
+
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar[sql.NullString](t, db, `SELECT default_project_id::text FROM organizations WHERE id = ?`, w.org).String; got != w.project.String() {
+		t.Fatalf("the default project is %q, want the oldest project %s", got, w.project)
+	}
+	if got := scalar[sql.NullString](t, db, `SELECT project_id::text FROM ansible_credentials WHERE id = ?`, inDefault).String; got != "" {
+		t.Errorf("a credential of the renamed default project is in project %s, want organization-wide", got)
+	}
+	if got := scalar[sql.NullString](t, db, `SELECT project_id::text FROM ansible_credentials WHERE id = ?`, inWeb).String; got != web.String() {
+		t.Errorf("a credential used only in its own project is in %q, want %s", got, web)
+	}
+}
+
 // The log says a credential was widened only once it was: an upgrade that fails in the step rolls it back.
 func TestSharedCredentialsAreLoggedOnceCommitted(t *testing.T) {
 	db := throwaway(t)
@@ -144,6 +177,7 @@ func TestSharedCredentialsAreLoggedOnceCommitted(t *testing.T) {
 	w := seedWorld(t, db)
 	project, credential := uuid.New(), w.credential(t, db, "ssh")
 	mustExec(t, db, `INSERT INTO projects (id, organization_id, name) VALUES (?, ?, 'default')`, project, w.org)
+	mustExec(t, db, `UPDATE organizations SET default_project_id = ? WHERE id = ?`, project, w.org)
 	mustExec(t, db, `UPDATE ansible_credentials SET project_id = ? WHERE id = ?`, project, credential)
 	line := "Made Ansible credential " + credential.String() + " organization-wide: default project " + project.String()
 

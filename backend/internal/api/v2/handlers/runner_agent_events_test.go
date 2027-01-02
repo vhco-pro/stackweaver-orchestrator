@@ -17,6 +17,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -565,5 +566,55 @@ func TestRunnerJobOutput_ProjectsOnlyAllowedTaskText(t *testing.T) {
 			require.Equal(t, tc.line, strings.TrimSuffix(event.Stdout, "\n"))
 			require.Equal(t, tc.want, event.TaskOutput)
 		})
+	}
+}
+
+func TestRunnerJobOutput_KeepsEventsWithLongNames(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	r, svc := f.jobTokenRouter()
+	job := f.runningJob(t, f.poolA, f.runnerA1)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", job.ID.String(), "job"); code != http.StatusOK {
+		t.Fatalf("minting the job token = %d", code)
+	}
+	task := strings.Repeat("x", 501)
+	play := strings.Repeat("é", 501)
+	lines := []string{
+		fmt.Sprintf(`{"_event":"v2_playbook_on_task_start","task":{"id":"task-1","name":%q},"play":{"name":%q}}`, task, play),
+		fmt.Sprintf(`{"_event":"v2_runner_on_ok","task":{"id":"task-1","name":%q},"play":{"name":%q},"hosts":{"web":{"action":"ansible.builtin.debug","msg":"long-task-probe"}}}`, task, play),
+		`{"_event":"v2_playbook_on_stats","stats":{"web":{"ok":1}}}`,
+	}
+	for _, line := range lines {
+		rec := runnerDo(t, r, "job", http.MethodPost, "/api/v2/runner/jobs/"+job.ID.String()+"/output",
+			map[string]any{"runner_id": f.runnerA1.ID.String(), "output": line, "stream": "stdout"})
+		if rec.Code != http.StatusOK {
+			t.Errorf("reporting callback output = %d (%s), want 200", rec.Code, rec.Body)
+		}
+	}
+	var events []models.AnsibleJobEvent
+	if err := f.db.Where("job_id = ?", job.ID).Order("counter").Find(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("stored %d events, want task start, host result and recap", len(events))
+	}
+	for i, event := range events[:2] {
+		if event.Stdout != lines[i]+"\n" || event.Task != task[:500] || event.Play != strings.Repeat("é", 500) {
+			t.Errorf("event %d did not keep its callback line and bounded names", i)
+		}
+	}
+	hosts, _ := events[1].EventData["hosts"].(map[string]any)
+	result, _ := hosts["web"].(map[string]any)
+	if events[1].Host != "web" || result["msg"] != "long-task-probe" {
+		t.Errorf("stored host result = %v, want the web debug message", result)
+	}
+	repo := repository.NewAnsibleJobRepository(f.db)
+	for _, filter := range []struct {
+		task string
+		want int64
+	}{{task, 2}, {task[:500], 0}} {
+		_, total, err := repo.ListEventsByJobFiltered(job.ID, repository.EventFilter{Task: filter.task}, 10, 0)
+		if err != nil || total != filter.want {
+			t.Errorf("filtering by a task name of length %d = %d events, %v, want %d", len(filter.task), total, err, filter.want)
+		}
 	}
 }

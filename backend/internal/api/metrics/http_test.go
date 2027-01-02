@@ -43,7 +43,7 @@ func measuredAPI(t *testing.T) (*metrics.Metrics, *gin.Engine, *httptest.Server)
 	})
 	r.Handle("PROPFIND", "/measured/:id", func(c *gin.Context) { c.Status(http.StatusMultiStatus) })
 	m := metrics.New()
-	srv := httptest.NewServer(routes.Measured(r, m))
+	srv := httptest.NewServer(routes.Measured(r, m, nil))
 	t.Cleanup(srv.Close)
 	return m, r, srv
 }

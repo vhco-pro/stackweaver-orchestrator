@@ -41,9 +41,9 @@ func WithholdWorkItemDiagnostics(output, errorMessage *string) {
 
 const applyLogOpening = logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
 
-// Allow for the launcher's 60-second stop grace, plus time to notice the
+// Allow for the launcher's stop grace, plus time to notice the
 // cancellation and send diagnostics. An unsettled apply can stay dispatched.
-const canceledApplyLogGrace = 90 * time.Second
+const canceledApplyLogGrace = runnercontract.StopGrace + 30*time.Second
 
 func (h *RunHandlerV2) canceledApplyMayReport(run *models.Run) bool {
 	return h.guardedApplies && h.storageClient != nil && run.Attempt > 0 &&
@@ -110,13 +110,9 @@ func publicPhaseResult(run *models.Run) string {
 	return "Execution finished.\n"
 }
 
-func writePublicPhaseLog(c *gin.Context, workspace *models.Workspace, run *models.Run, phase string, offset, limit int) {
+func writePublicPhaseLog(c *gin.Context, run *models.Run, phase string, offset, limit int) {
 	c.Header("Cache-Control", "private, no-store")
-	var body []byte
-	if workspace.ExecutionMode != "local" {
-		body = sliceLogBytes(publicPhaseLog(run, phase), offset, limit)
-	}
-	c.Data(http.StatusOK, "text/plain", body)
+	c.Data(http.StatusOK, "text/plain", sliceLogBytes(publicPhaseLog(run, phase), offset, limit))
 }
 
 // canReadRunOutput is the full-state check for a response whose content varies by caller.
@@ -127,12 +123,12 @@ func (h *RunHandlerV2) canReadRunOutput(c *gin.Context, run *models.Run) bool {
 
 // serveProtectedPhaseLog serves the protected view, including the original output for
 // full-state readers. It leaves the ordinary log path to the caller when delivery is off.
-func (h *RunHandlerV2) serveProtectedPhaseLog(c *gin.Context, workspace *models.Workspace, run *models.Run, phase string, offset, limit int) bool {
+func (h *RunHandlerV2) serveProtectedPhaseLog(c *gin.Context, run *models.Run, phase string, offset, limit int) bool {
 	if !ProtectedPlanDeliveryEnabled() {
 		return false
 	}
-	if workspace.ExecutionMode == "local" || !h.canReadRunOutput(c, run) {
-		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+	if !h.canReadRunOutput(c, run) {
+		writePublicPhaseLog(c, run, phase, offset, limit)
 		return true
 	}
 
@@ -169,7 +165,7 @@ func (h *RunHandlerV2) serveProtectedPhaseLog(c *gin.Context, workspace *models.
 					c.Data(http.StatusOK, "text/plain", sliceLogBytes([]byte(log), offset, limit))
 				}
 			default:
-				writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+				writePublicPhaseLog(c, run, phase, offset, limit)
 			}
 			return true
 		}

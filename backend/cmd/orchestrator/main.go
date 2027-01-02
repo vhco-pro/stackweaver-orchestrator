@@ -110,6 +110,13 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 		logger.Fatalf("%v", err)
 	}
 	watch := watchdog.New(stallAfter)
+	metrics, err := configureOrchestratorMetrics(watch)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	if metrics != nil {
+		ctx = context.WithValue(ctx, orchestratorMetricsKey{}, metrics)
+	}
 	const drainPeriod = 10 * time.Second
 	drained := make(chan time.Time, 1)
 	stopFinished := make(chan struct{})
@@ -171,7 +178,8 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	}
 
 	probe := &databaseProbe{}
-	stopHealth, err := health.Serve(startCtx, health.ListenAddr(host, port), health.OrchestratorHandler(watch, health.NewReadiness(probe)))
+	probes := health.OrchestratorHandler(watch, health.NewReadiness(probe))
+	stopHealth, err := health.Serve(startCtx, health.ListenAddr(host, port), metrics.withProbes(probes))
 	if err != nil {
 		finishConnecting()
 		logger.Fatalf("%v", err)
@@ -201,6 +209,11 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	if err != nil {
 		logger.Fatalf("Failed to connect to database: %v", err)
 	}
+	pool, err := db.DB()
+	if err != nil {
+		logger.Fatalf("Getting the database pool: %v", err)
+	}
+	metrics.describePool(pool)
 	probe.db = repository.OpenProbe(dbConfig, connector)
 	defer func() { _ = probe.db.Close() }()
 	// Every stored secret is sealed and opened through this keyring. The key record picks the key it
@@ -217,6 +230,9 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
 	ansibleJobRepo := repository.NewAnsibleJobRepository(db)
 	vcsObserver := vcs.NewObserver(repository.NewVCSConnectionHealthRepository(db).RecordCall)
+	if metrics != nil {
+		vcsObserver.CountCalls(metrics.vcs.Count)
+	}
 	// The status service calls GitHub for a connection too, so it is created with the observer in place.
 	var statusService *vcs.GitHubStatusService
 	if githubAppManager != nil {
@@ -346,15 +362,18 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 	}
 	sweepAtStart := watchedPass(watch, "start-sweeps", 0, passFinished, func(ctx context.Context, _ time.Time) {
 		// Runs a retired queue runner was handed are offered to launchers (#933, D14).
-		if err := sweepQueueDispatches(runRepo, 0); err != nil {
+		if err := sweepQueueDispatches(ctx, runRepo, 0); err != nil {
+			metrics.recordError("release_queue_dispatch")
 			logger.Errorf("Error sweeping queue dispatches at start: %v", err)
 		}
 		progress.Report(ctx)
 		if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
+			metrics.recordError("sweep_poolless_jobs")
 			logger.Errorf("Error sweeping pool-less Ansible jobs at start: %v", err)
 		}
 		progress.Report(ctx)
 		if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+			metrics.recordError("sweep_deleted_pool_syncs")
 			logger.Errorf("Error sweeping the syncs of deleted agent pools at start: %v", err)
 		}
 	})
@@ -385,15 +404,18 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 				logger.Errorf("Error cleaning up stuck Ansible jobs: %v", err)
 			}
 			progress.Report(ctx)
-			if err := sweepQueueDispatches(runRepo, 5*time.Minute); err != nil {
+			if err := sweepQueueDispatches(ctx, runRepo, 5*time.Minute); err != nil {
+				metrics.recordError("release_queue_dispatch")
 				logger.Errorf("Error sweeping queue dispatches: %v", err)
 			}
 			progress.Report(ctx)
 			if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
+				metrics.recordError("sweep_poolless_jobs")
 				logger.Errorf("Error sweeping pool-less Ansible jobs: %v", err)
 			}
 			progress.Report(ctx)
 			if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+				metrics.recordError("sweep_deleted_pool_syncs")
 				logger.Errorf("Error sweeping the syncs of deleted agent pools: %v", err)
 			}
 		})
@@ -454,10 +476,12 @@ func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
 const dispatchPage = 50
 
 func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.RedisQueue, runRepo *repository.RunRepository) error {
+	metrics := metricsFrom(ctx)
 	// No end of a run reaches its preparation by itself (cancel, discard, supersede, abandon), so the
 	// pass cancels the prepare item of a run that no longer waits.
 	if n, err := repository.NewPreparationRepository(db).CancelEndedItems(ctx); err != nil {
-		logger.Errorf("Failed to cancel the preparations of ended runs: %v", err)
+		metrics.recordError("cancel_preparations")
+		logger.Errorf("Canceling the preparations of ended runs: %v", err)
 	} else if n > 0 {
 		logger.Infof("Canceled the preparations of %d ended runs", n)
 	}
@@ -466,6 +490,7 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 	// not matter here: the API's runner monitor ends a run that nothing will start.
 	runs, err := runRepo.ListForDispatch(dispatchPage)
 	if err != nil {
+		metrics.recordError("list_pending_runs")
 		return fmt.Errorf("listing runs to dispatch: %w", err)
 	}
 
@@ -474,7 +499,13 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 		// This prevents enqueueing runs that were cancelled/failed between the query and now
 		reloadedRun, err := runRepo.GetByID(run.ID)
 		if err != nil {
-			logger.Errorf("Failed to reload run %s: %v", run.ID, err)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				metrics.routed("skipped_gone")
+			} else {
+				metrics.routed("error")
+				metrics.recordError("reload_run")
+			}
+			logger.Errorf("Reloading run %s: %v", run.ID, err)
 			progress.Report(ctx)
 			continue
 		}
@@ -484,6 +515,7 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 		// "pre_plan_completed" means its pre_plan task stage passed and the plan can dispatch.
 		if reloadedRun.Status != models.RunStatusPending && reloadedRun.Status != models.RunStatusApplying &&
 			reloadedRun.Status != models.RunStatusPrePlanCompleted {
+			metrics.routed("skipped_gone")
 			logger.Infof("Skipping enqueue for run %s - status changed to %s", reloadedRun.ID, reloadedRun.Status)
 			progress.Report(ctx)
 			continue
@@ -500,12 +532,16 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 // configuration it waits for. The pass serves every organization, so a run whose workspace, project or
 // organization is being deleted is left for the next pass.
 func routeAndConfigure(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) {
+	metrics := metricsFrom(ctx)
 	parents := &models.WorkItem{OrganizationID: run.Workspace.Project.OrganizationID, ProjectID: &run.Workspace.ProjectID, RunID: &run.ID}
 	if err := repository.NewWorkItemRepository(db).CheckParents(ctx, parents); errors.Is(err, repository.ErrWorkItemParentGone) || errors.Is(err, repository.ErrWorkItemParentDeleting) {
+		metrics.routed("skipped_gone")
 		logger.Infof("Run %s is left as it is: %v", run.ID, err)
 		return
 	} else if err != nil {
-		logger.Errorf("Failed to read what run %s belongs to: %v", run.ID, err)
+		metrics.routed("error")
+		metrics.recordError("read_run_parents")
+		logger.Errorf("Reading what run %s belongs to: %v", run.ID, err)
 		return
 	}
 	// Route the run (#933, D9): the customer pool the level rule resolves, or the
@@ -514,14 +550,15 @@ func routeAndConfigure(ctx context.Context, db *gorm.DB, rdb *redis.Client, run 
 	// poll is woken for it. Only an unreserved run is re-stamped, so routing never moves a run
 	// a launcher already holds.
 	if err := routeRun(ctx, db, rdb, run); err != nil {
-		logger.Errorf("Failed to route run %s: %v", run.ID, err)
+		logger.Errorf("Routing run %s: %v", run.ID, err)
 	}
 	// A VCS-backed run without a configuration version waits for the configuration_snapshot
 	// work item that captures it (#933, decision 18); the executor never clones.
 	if err := requestRunConfiguration(ctx, db, rdb, run); errors.Is(err, repository.ErrWorkItemParentGone) || errors.Is(err, repository.ErrWorkItemParentDeleting) {
 		logger.Infof("Run %s gets no configuration: its workspace, project or organization is being deleted or was deleted", run.ID)
 	} else if err != nil {
-		logger.Errorf("Failed to request the configuration of run %s: %v", run.ID, err)
+		metrics.recordError("request_run_configuration")
+		logger.Errorf("Requesting the configuration of run %s: %v", run.ID, err)
 	}
 }
 
@@ -621,6 +658,7 @@ const cleanupInterval = time.Minute
 
 func discardWaitingPlans(ctx context.Context, runs *repository.RunRepository, now time.Time) {
 	if _, err := runs.DiscardStaleOrExpiredPlans(ctx, now, 100); err != nil {
+		metricsFrom(ctx).recordError("discard_waiting_plans")
 		logger.Errorf("Error discarding stale or expired plans: %v", err)
 	}
 }
@@ -737,6 +775,7 @@ func createTriggeredRun(ctx context.Context, tx *gorm.DB, src *models.Run, trigg
 
 // cleanupStuckRuns releases overdue workspace holds and marks timed-out running runs as failed.
 func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) error {
+	metrics := metricsFrom(ctx)
 	// Find runs running longer than their run timeout, resolved by the level rule down to the
 	// deployment default, at most the operator's maximum. The API's runner monitor ends the waiting
 	// runs that nothing will start.
@@ -745,12 +784,14 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 	unreported, err := runRepo.WithContext(ctx).FindOverdueHolds(limits)
 	progress.Report(ctx)
 	if err != nil {
+		metrics.recordError("find_overdue_holds")
 		logger.Errorf("Finding ended applies that never reported their stop: %v", err)
 	}
 	for i := range unreported {
 		released, err := runRepo.WithContext(ctx).ReleaseOverdueHold(unreported[i].ID, limits)
 		progress.Report(ctx)
 		if err != nil {
+			metrics.recordError("release_overdue_hold")
 			logger.Errorf("Releasing the workspace of ended run %s: %v", unreported[i].ID, err)
 			continue
 		}
@@ -760,6 +801,7 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 	}
 	stuckRuns, err := runRepo.FindStuckRunsWithDefault(limits)
 	if err != nil {
+		metrics.recordError("find_stuck_runs")
 		return fmt.Errorf("finding stuck runs: %w", err)
 	}
 
@@ -776,7 +818,8 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 		// FailOverdue checks again, so a run that finished or was given more time since is left alone.
 		failed, err := runRepo.FailOverdue(run.ID, run.Status, errorMessage, limits)
 		if err != nil {
-			logger.Errorf("Failed to mark run %s as failed: %v", run.ID, err)
+			metrics.recordError("fail_stuck_run")
+			logger.Errorf("Marking run %s as failed: %v", run.ID, err)
 			progress.Report(ctx)
 			continue
 		}
@@ -785,6 +828,7 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 			continue
 		}
 
+		metrics.workFailed("tofu_run", "timeout", 1)
 		logger.Infof("Marked stuck run %s as failed: %s", run.ID, errorMessage)
 		progress.Report(ctx)
 	}
@@ -795,12 +839,13 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 // sweepQueueDispatches re-dispatches runs a retired queue runner was handed and never started
 // (#933, D14): at start every one, then those claimed five minutes ago or more, so a run an old
 // orchestrator enqueued during a rolling upgrade is offered to a launcher instead of stranded.
-func sweepQueueDispatches(runRepo *repository.RunRepository, olderThan time.Duration) error {
+func sweepQueueDispatches(ctx context.Context, runRepo *repository.RunRepository, olderThan time.Duration) error {
 	n, err := runRepo.ReleaseQueueDispatches(olderThan)
 	if err != nil {
 		return fmt.Errorf("releasing queue dispatches: %w", err)
 	}
 	if n > 0 {
+		metricsFrom(ctx).workRecovered("queue_dispatch_released", n)
 		logger.Infof("Re-dispatched %d run(s) claimed onto a retired queue", n)
 	}
 	return nil
@@ -819,6 +864,7 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 		return err
 	}
 	if failed > 0 {
+		metricsFrom(ctx).workFailed("ansible_job", "pool_deleted", failed)
 		logger.Infof("Failed %d pending Ansible job(s) whose agent pool was deleted", failed)
 	}
 	var stray []struct {
@@ -840,10 +886,12 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 		if err != nil {
 			return err
 		}
-		if err := db.WithContext(ctx).Model(&models.AnsibleJob{}).
-			Where("id = ? AND status = ? AND agent_pool_id IS NULL", j.ID, models.AnsibleJobStatusPending).Update("agent_pool_id", pool).Error; err != nil {
-			return fmt.Errorf("stamping job %s with its hosted pool: %w", j.ID, err)
+		stamped := db.WithContext(ctx).Model(&models.AnsibleJob{}).
+			Where("id = ? AND status = ? AND agent_pool_id IS NULL", j.ID, models.AnsibleJobStatusPending).Update("agent_pool_id", pool)
+		if stamped.Error != nil {
+			return fmt.Errorf("stamping job %s with its hosted pool: %w", j.ID, stamped.Error)
 		}
+		metricsFrom(ctx).workRecovered("poolless_job_stamped", stamped.RowsAffected)
 		if rdb != nil && !woken[pool] {
 			wakeup.Publish(ctx, rdb, wakeup.KeyForPool(pool.String(), true))
 			woken[pool] = true
@@ -880,6 +928,7 @@ func sweepSyncsOfDeletedPools(ctx context.Context, db *gorm.DB) error {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("ending sync %s: %w", waiting[i].ID, err))
 		} else if finished {
+			metricsFrom(ctx).workFailed("work_item", "pool_deleted", 1)
 			logger.Infof("Failed sync %s, whose agent pool was deleted", waiting[i].ID)
 		}
 		progress.Report(ctx)
@@ -893,9 +942,11 @@ func sweepSyncsOfDeletedPools(ctx context.Context, db *gorm.DB) error {
 // release claimed without one. The job is not marked as stopped by its limit: its
 // launcher never said that it stopped the play (#1618, D2).
 func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJobRepository) error {
+	metrics := metricsFrom(ctx)
 	limits := settings.RunTimeoutLimits(os.Getenv)
 	stuckJobs, err := jobRepo.FindStuckJobs(limits, apikey.JobTokenGrace)
 	if err != nil {
+		metrics.recordError("find_stuck_jobs")
 		return fmt.Errorf("finding stuck Ansible jobs: %w", err)
 	}
 	if len(stuckJobs) == 0 {
@@ -910,10 +961,12 @@ func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJob
 		ok, failErr := jobRepo.FailIfRunning(job.ID, msg)
 		progress.Report(ctx)
 		if failErr != nil {
+			metrics.recordError("fail_stuck_job")
 			logger.Errorf("Marking stuck Ansible job %s as failed: %v", job.ID, failErr)
 			continue
 		}
 		if ok {
+			metrics.workFailed("ansible_job", "timeout", 1)
 			logger.Infof("Marked stuck Ansible job %s as failed", job.ID)
 		}
 	}
@@ -964,27 +1017,50 @@ func updatePRStatusChecks(
 // routeRun stamps a waiting run with the pool it executes on and the setting that chose it
 // (#1276, D3), and wakes that pool's launchers.
 func routeRun(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) error {
+	metrics := metricsFrom(ctx)
 	pool, hosted, source, err := repository.RunPoolSource(db, run.WorkspaceID)
 	if err != nil {
+		metrics.routed("error")
+		metrics.recordError("resolve_run_pool")
 		return err
 	}
+	outcome := "unchanged"
 	stored := ""
 	if run.AgentPoolSource != nil {
 		stored = *run.AgentPoolSource
 	}
 	if run.AgentPoolID == nil || *run.AgentPoolID != pool || stored != source {
-		res := db.Model(&models.Run{}).Where("id = ? AND runner_id IS NULL", run.ID).
+		// The pool is compared again in the write: another orchestrator can have stored it since the read.
+		res := db.Model(&models.Run{}).
+			Where("id = ? AND runner_id IS NULL AND (agent_pool_id IS DISTINCT FROM ? OR agent_pool_source IS DISTINCT FROM ?)",
+				run.ID, pool, repository.PoolSourceValue(source)).
 			Updates(map[string]any{"agent_pool_id": pool, "agent_pool_source": repository.PoolSourceValue(source)})
 		if res.Error != nil {
+			metrics.routed("error")
+			metrics.recordError("stamp_run_pool")
 			return fmt.Errorf("stamping run %s with pool %s: %w", run.ID, pool, res.Error)
 		}
-		if res.RowsAffected > 0 {
+		if res.RowsAffected == 0 {
+			var held int64
+			if err := db.Model(&models.Run{}).Where("id = ? AND runner_id IS NOT NULL", run.ID).Count(&held).Error; err != nil {
+				metrics.routed("error")
+				metrics.recordError("stamp_run_pool")
+				return fmt.Errorf("reading whether a launcher holds run %s: %w", run.ID, err)
+			}
+			if held > 0 {
+				outcome = "not_stamped"
+			}
+		} else {
+			outcome = "stamped"
+			metrics.observeRoutingQueue(run)
 			logger.Infof("Run %s routed to pool %s (hosted %t)", run.ID, pool, hosted)
 		}
 	}
+	metrics.routed(outcome)
 	// A prepare item that waits follows its run's pool, also when the run had that pool already: the
 	// item of a launcher that was lost comes back with the pool it was claimed on.
 	if err := repository.NewPreparationRepository(db).MoveWaitingItem(ctx, run.ID, pool, source); err != nil {
+		metrics.recordError("move_waiting_preparation")
 		return err
 	}
 	if run.RunnerID == nil {

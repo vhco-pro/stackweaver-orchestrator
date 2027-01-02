@@ -136,3 +136,72 @@ func TestLostLauncherOutcome(t *testing.T) {
 		t.Errorf("the re-claimed plan is attempt %d, want 2", p.Attempt)
 	}
 }
+
+// An apply that was started keeps its workspace through the loss of its launcher, also when the API
+// restarts or two replicas settle the loss, until the time of the apply is over.
+func TestLostLauncherOutcome_StartedApplyKeepsItsWorkspace(t *testing.T) {
+	db := monitorDB(t)
+	sfx := uuid.NewString()[:8]
+	org := &models.Organization{ID: uuid.New(), Name: "held-org-" + sfx}
+	pool := &models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "held-pool-" + sfx}
+	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "held-proj-" + sfx}
+	now, stale := time.Now(), time.Now().Add(-10*time.Minute)
+	gone := &models.Runner{ID: uuid.New(), OrganizationID: new(org.ID), AgentPoolID: new(pool.ID), Name: "held-runner-" + sfx, Status: models.RunnerStatusOnline, LastHeartbeatAt: &stale}
+	ws := &models.Workspace{ProjectID: proj.ID, Name: "held-ws-" + sfx, ExecutionMode: "agent", AgentPoolID: &pool.ID}
+	for _, v := range []any{org, pool, proj, gone, ws} {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatalf("seed %T: %v", v, err)
+		}
+		t.Cleanup(func() { db.Delete(v) })
+	}
+	run := &models.Run{
+		WorkspaceID: ws.ID, Status: models.RunStatusApplying, Operation: models.RunOperationPlanAndApply, AgentPoolID: &pool.ID, RunnerID: &gone.ID, DispatchedAt: &now,
+		ClaimedPhase: "apply", StartedAt: &now, ApplyStartedAt: &now, ApplyDeadline: new(now.Add(time.Hour)), HoldsState: true, Attempt: 1,
+	}
+	if err := db.Create(run).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Delete(run) })
+	lock := &models.StateLock{WorkspaceID: ws.ID, LockID: repository.RunStateLockID(run.ID), Operation: "plan_and_apply", LockedBy: &run.ID, ExpiresAt: now.Add(time.Hour)}
+	if err := db.Create(lock).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Delete(lock) })
+
+	revoker := &recordingRevoker{}
+	// Every call is another API process.
+	pass := func() (held bool) {
+		t.Helper()
+		m := NewMonitorService(repository.NewRunnerRepository(db))
+		m.SetLostLauncherHandling(repository.NewRunRepository(db), revoker)
+		m.healthySince = m.now().Add(-RecoveryGrace)
+		m.markStaleRunners(t.Context())
+		var got models.Run
+		if err := db.Take(&got, "id = ?", run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != models.RunStatusErrored || got.ErrorMessage != repository.LostDuringApply {
+			t.Fatalf("the lost apply is %s %q, want it ended with the launcher-lost reason", got.Status, got.ErrorMessage)
+		}
+		var locks int64
+		db.Model(&models.StateLock{}).Where("lock_id = ?", lock.LockID).Count(&locks)
+		if got.HoldsState != (locks == 1) {
+			t.Errorf("the run holds its workspace: %t, with %d state locks", got.HoldsState, locks)
+		}
+		return got.HoldsState
+	}
+	for range 2 {
+		if !pass() {
+			t.Fatal("the workspace is free although the apply may still be at work")
+		}
+	}
+	if !slices.Contains(revoker.revoked, "tofu_run:"+run.ID) {
+		t.Error("the job token of the lost apply was not revoked")
+	}
+	if err := db.Model(run).Update("apply_deadline", time.Now().Add(-repository.LostApplyGrace-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pass() {
+		t.Error("the workspace is still held after the apply's time was over")
+	}
+}

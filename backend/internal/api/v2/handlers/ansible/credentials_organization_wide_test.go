@@ -19,10 +19,15 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCredentialOrganizationWide(t *testing.T) {
 	f := setupCredentialUse(t)
+	require.NoError(t, f.db.Model(&models.Organization{}).Where("id = ?", f.org).
+		UpdateColumn("default_project_id", f.projectID).Error)
+	require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", f.sibling).
+		UpdateColumn("name", "default").Error)
 	orgRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewProjectRepository(f.db)
 	h := NewCredentialHandler(ansiblesvc.NewCredentialService(repository.NewAnsibleCredentialRepository(f.db), []byte("0123456789abcdef0123456789abcdef")),
 		orgRepo, projectRepo, auth.NewService(repository.NewUserRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(f.db), projectRepo))
@@ -71,15 +76,11 @@ func TestCredentialOrganizationWide(t *testing.T) {
 	}
 	code, body = create("")
 	assertStatus(t, "a create without a project", code, body, http.StatusCreated)
-	fallback, err := projectRepo.GetByOrganizationAndName(f.org, "default")
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := created(body)
 	t.Cleanup(func() {
-		f.db.Where("project_id = ?", fallback.ID).Delete(&models.AnsibleCredential{})
-		f.db.Where("id = ?", fallback.ID).Delete(&models.Project{})
+		f.db.Where("id = ?", id).Delete(&models.AnsibleCredential{})
 	})
-	if got := project(created(body)); got != fallback.ID.String() {
+	if got := project(id); got != f.projectID.String() {
 		t.Errorf("a credential created without a project is in %q, want the default project", got)
 	}
 

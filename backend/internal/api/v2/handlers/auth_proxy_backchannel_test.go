@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -801,5 +802,161 @@ func TestBackchannel_LogoutTokenForAnotherClientEndsNothing(t *testing.T) {
 	}
 	if n := store.Len(); n != 3 {
 		t.Errorf("%d sessions left, want all 3", n)
+	}
+}
+
+// personNotice returns a logout token that names a person and no session, and a proxy over two browsers of
+// that person, signed in through different Zitadel sessions, and one of somebody else.
+func personNotice(t *testing.T, r *backchannelTestRig, subject string) (*AuthProxy, *auth.Sessions, *authtest.MemSessions, string) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	store := authtest.NewMemSessions()
+	sessions := auth.NewSessions(store, auth.DefaultSessionLimits, time.Now)
+	for sid, sub := range map[string]string{"sess-laptop": "user-1", "sess-phone": "user-1", "sess-other": "user-2"} {
+		if _, _, err := sessions.Start(&models.BrowserSession{UserID: uuid.New(), ZitadelSID: sid, ZitadelSubject: sub}); err != nil {
+			t.Fatalf("start: %v", err)
+		}
+	}
+	proxy := NewAuthProxy(AuthProxyConfig{
+		ZitadelInternalURL: r.jwksServer.URL,
+		ZitadelIssuer:      r.issuer,
+		PAT:                "pat",
+		ClientID:           "api-client",
+		BFFClientID:        r.clientID,
+		BrowserSessions:    sessions,
+	})
+	t.Cleanup(proxy.StopDecoyOrgIDsSweeper)
+	claims := r.validClaims()
+	claims["sub"] = subject
+	delete(claims, "sid")
+	return proxy, sessions, store, r.sign(t, claims)
+}
+
+// A logout token that names a person and no session means every session of that person (OpenID Connect
+// Back-Channel Logout 1.0, section 2.4), and of nobody else.
+func TestBackchannel_LogoutTokenOfAPersonEndsAllTheirBrowserSessions(t *testing.T) {
+	r := newBackchannelTestRig(t)
+	proxy, _, store, token := personNotice(t, r, "user-1")
+	if w := postLogoutToken(proxy, token); w.Code != http.StatusOK {
+		t.Fatalf("answered %d: %s", w.Code, w.Body.String())
+	}
+	if n := store.Len(); n != 1 {
+		t.Fatalf("%d browser sessions left, want only the one of the other person", n)
+	}
+	if left := store.Only(t); left.ZitadelSubject != "user-2" {
+		t.Errorf("the wrong session survived: %s", left.ZitadelSID)
+	}
+}
+
+func TestBackchannel_LogoutTokenOfAnUnknownPersonChangesNothing(t *testing.T) {
+	r := newBackchannelTestRig(t)
+	proxy, _, store, token := personNotice(t, r, "user-nobody")
+	if w := postLogoutToken(proxy, token); w.Code != http.StatusOK {
+		t.Fatalf("answered %d: %s", w.Code, w.Body.String())
+	}
+	if n := store.Len(); n != 3 {
+		t.Errorf("%d sessions left, want all 3", n)
+	}
+}
+
+// A person's notice counts only from the accepted issuer.
+func TestBackchannel_LogoutTokenOfAPersonFromAnotherIssuerEndsNothing(t *testing.T) {
+	r := newBackchannelTestRig(t)
+	proxy, _, store, _ := personNotice(t, r, "user-1")
+	claims := r.validClaims()
+	claims["iss"] = "https://elsewhere.example.com"
+	delete(claims, "sid")
+	if w := postLogoutToken(proxy, r.sign(t, claims)); w.Code != http.StatusBadRequest {
+		t.Fatalf("answered %d, want 400", w.Code)
+	}
+	if n := store.Len(); n != 3 {
+		t.Errorf("%d sessions left, want all 3", n)
+	}
+}
+
+// A repeated token is recognised by its jti before its signature is checked. For a person that would let an
+// unsigned token with a known jti end the sessions started since, so each of their notices is verified.
+func TestBackchannel_ForgedRepeatOfAPersonsNoticeEndsNothing(t *testing.T) {
+	r := newBackchannelTestRig(t)
+	proxy, sessions, store, token := personNotice(t, r, "user-1")
+	if w := postLogoutToken(proxy, token); w.Code != http.StatusOK {
+		t.Fatalf("answered %d: %s", w.Code, w.Body.String())
+	}
+	if _, _, err := sessions.Start(&models.BrowserSession{UserID: uuid.New(), ZitadelSID: "sess-new", ZitadelSubject: "user-1"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	forger := newBackchannelTestRig(t) // other keys, the same jti
+	if w := postLogoutToken(proxy, forger.sign(t, r.validClaims())); w.Code != http.StatusBadRequest {
+		t.Errorf("answered %d, want 400", w.Code)
+	}
+	if n := store.Len(); n != 2 {
+		t.Errorf("%d sessions left, want the new one and the one of the other person", n)
+	}
+}
+
+// Zitadel repeats a notice only when the answer is neither a success nor 400. Sessions that could not be
+// ended therefore answer 503, and the repeat, which has the same jti, ends them.
+func TestBackchannel_LogoutTokenIsRepeatableWhenTheSessionsCannotBeEnded(t *testing.T) {
+	for name, drop := range map[string]string{"a session": "sub", "a person": "sid"} {
+		t.Run(name, func(t *testing.T) {
+			r := newBackchannelTestRig(t)
+			proxy, _, store, _ := personNotice(t, r, "user-1")
+			claims := r.validClaims()
+			claims["sid"] = "sess-laptop"
+			delete(claims, drop)
+			left := map[string]int{"a session": 2, "a person": 1}[name]
+			token := r.sign(t, claims)
+
+			store.Fail = errors.New("the database is away")
+			w := postLogoutToken(proxy, token)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("answered %d, want 503: %s", w.Code, w.Body.String())
+			}
+			if strings.Contains(w.Body.String(), "the database is away") {
+				t.Errorf("the answer holds the cause: %s", w.Body.String())
+			}
+			if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("Cache-Control is %q, want no-store", cc)
+			}
+			store.Fail = nil
+			if w := postLogoutToken(proxy, token); w.Code != http.StatusOK {
+				t.Fatalf("the repeat answered %d: %s", w.Code, w.Body.String())
+			}
+			if n := store.Len(); n != left {
+				t.Errorf("%d sessions left after the repeat, want %d", n, left)
+			}
+		})
+	}
+}
+
+// Without the signing keys nobody knows whether a notice is true, so it answers 503 and the repeat is checked
+// once the keys can be read. A notice that was checked and is wrong stays a 400, which ends the repeats.
+func TestBackchannel_LogoutTokenIsRepeatableWhenTheKeysCannotBeRead(t *testing.T) {
+	r := newBackchannelTestRig(t)
+	proxy, _, store, token := personNotice(t, r, "user-1")
+	keys, away := r.jwksServer.Config.Handler, true
+	r.jwksServer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if away {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		keys.ServeHTTP(w, req)
+	})
+
+	if w := postLogoutToken(proxy, token); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("answered %d, want 503: %s", w.Code, w.Body.String())
+	}
+	if n := store.Len(); n != 3 {
+		t.Fatalf("%d sessions left after an unchecked notice, want all 3", n)
+	}
+	away = false
+	if w := postLogoutToken(proxy, newBackchannelTestRig(t).sign(t, r.validClaims())); w.Code != http.StatusBadRequest {
+		t.Errorf("a token signed with other keys answered %d, want 400", w.Code)
+	}
+	if w := postLogoutToken(proxy, token); w.Code != http.StatusOK {
+		t.Fatalf("the repeat answered %d: %s", w.Code, w.Body.String())
+	}
+	if n := store.Len(); n != 1 {
+		t.Errorf("%d sessions left after the repeat, want 1", n)
 	}
 }

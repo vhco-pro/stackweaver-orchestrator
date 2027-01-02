@@ -4,6 +4,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"gorm.io/gorm"
 )
 
 // CallingRunnerKey is the gin-context key under which RunnerAuth stores the
@@ -83,6 +85,11 @@ func RunnerAuth(runnerRepo *repository.RunnerRepository, trust *LauncherTrust) g
 				return
 			}
 			runner, err := runnerRepo.GetByID(principal.RunnerID)
+			if c.GetBool(auth.ExpiredJobTokenKey) && errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "this job token was revoked: the job ended and its launcher was deleted")
+				c.Abort()
+				return
+			}
 			if err != nil || runner == nil {
 				jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "launcher not found")
 				c.Abort()

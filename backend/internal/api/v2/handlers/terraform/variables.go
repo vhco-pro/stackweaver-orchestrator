@@ -137,7 +137,7 @@ type CreateVariableRequestV2 struct {
 	Data struct {
 		Type       string `json:"type"` // Must be "vars"
 		Attributes struct {
-			Key string `json:"key" binding:"required"`
+			Key string `json:"key"`
 			// Value carries no `required` binding (#674): an empty value is legitimate - `KEY=`
 			// is ordinary .env content and TFE accepts it. The HCL combination is rejected in
 			// the handler instead, where a specific reason can be given.
@@ -527,7 +527,7 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 	attrs := req.Data.Attributes
 
 	if attrs.Key != nil && *attrs.Key == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "key cannot be empty")
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The variable key must not be empty.")
 		return
 	}
 	if attrs.Category != nil && *attrs.Category != "terraform" && *attrs.Category != "env" {

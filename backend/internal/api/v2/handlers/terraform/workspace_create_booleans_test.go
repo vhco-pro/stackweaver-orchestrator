@@ -91,6 +91,10 @@ func setupWorkspaceBooleans(t *testing.T) *workspaceBooleansFixture {
 			t.Fatalf("seed %T: %v", obj, err)
 		}
 	}
+	// The repository makes an organization's first project its default; these rows are inserted directly.
+	if err := db.Model(org).UpdateColumn("default_project_id", project.ID).Error; err != nil {
+		t.Fatalf("making the project the default: %v", err)
+	}
 	t.Cleanup(func() {
 		// Row-scoped only: TEST_DATABASE_URL may point at a live database. The project is this
 		// test's own, so its workspaces are exactly the ones the cases below created.

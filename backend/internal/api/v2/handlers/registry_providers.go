@@ -444,6 +444,10 @@ func (h *RegistryProviderHandler) DownloadShasumsSig(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if h.storage == nil {
+		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
+		return
+	}
 	signature, err := h.storage.Get(c.Request.Context(), key)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
@@ -505,7 +509,7 @@ func (h *RegistryProviderHandler) checksumObject(c *gin.Context, artifact string
 // streamObject pipes an object-storage key to the response with the given content type and
 // download filename.
 func (h *RegistryProviderHandler) streamObject(c *gin.Context, key, contentType, filename string) {
-	if key == "" {
+	if key == "" || h.storage == nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
 		return
 	}

@@ -137,6 +137,10 @@ func (h *AgentTokenHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	if tokenDescriptionTooLong(c, description) {
+		return
+	}
+
 	key, token, err := h.apiKeyService.CreateAgentToken(user.ID, pool.ID, pool.OrganizationID, description)
 	if err != nil {
 		jsonAPIError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create agent token")

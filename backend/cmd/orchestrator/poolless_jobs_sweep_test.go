@@ -13,11 +13,14 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics/metricstest"
+	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
@@ -55,8 +58,13 @@ func TestPoollessJobSweep(t *testing.T) {
 		db.Where("id = ?", org.ID).Delete(&models.Organization{})
 	})
 
-	if err := sweepPoollessJobs(t.Context(), db, nil); err != nil {
+	metrics := newOrchestratorMetrics(watchdog.New(0))
+	ctx := context.WithValue(t.Context(), orchestratorMetricsKey{}, metrics)
+	if err := sweepPoollessJobs(ctx, db, nil); err != nil {
 		t.Fatal(err)
+	}
+	if n, _ := metricstest.Scrape(t, metrics.handler).Value("stackweaver_orchestrator_work_recovered_total", "action", "poolless_job_stamped"); n < 1 {
+		t.Errorf("the sweep counted %v stamped jobs, want at least the stray one", n)
 	}
 	hosted, _, err := repository.HostedPoolOf(db, org.ID)
 	if err != nil {

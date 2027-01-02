@@ -9,6 +9,7 @@
           "description": "Updated by the golden write harness",
           "playbook-path": "playbooks/deploy-app.yml",
           "source-mode": "cached",
+          "update-cache-timeout": 0,
           "vcs-branch": "release"
         },
         "type": "ansible-playbooks"
@@ -37,6 +38,11 @@
                 },
                 "source-mode": {
                   "type": "string",
+                  "nullable": true
+                },
+                "update-cache-timeout": {
+                  "type": "integer",
+                  "description": "How old, in seconds, the playbook's snapshot may be for a launch in fresh mode to run it instead of updating from Git first: 0 to 2147483647, and 422 outside that range. 0 updates for every launch. The snapshot is run again only when it is of the playbook's current source and the last sync succeeded, and never by a launch that sends source-mode fresh itself. Cached mode does not use it. Absent or null leaves the stored value.",
                   "nullable": true
                 },
                 "vcs-branch": {
@@ -108,6 +114,7 @@
         "playbook-path": "playbooks/deploy-app.yml",
         "snapshot-current": false,
         "source-mode": "cached",
+        "update-cache-timeout": 0,
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "",
         "vcs-branch": "release",

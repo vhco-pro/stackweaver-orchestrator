@@ -26,7 +26,7 @@ func tombstoneDeleteRouter(f *orgVersionFixture) *gin.Engine {
 	authService := auth.NewService(repository.NewUserRepository(f.db))
 	permissions := rbac.NewServiceWithTeams(orgs, teams, projects)
 	project := NewProjectHandlerV2(projects, orgs, teams, pools, repository.NewTagBindingRepository(f.db), authService, nil, permissions)
-	organization := NewOrganizationHandlerV2(orgs, teams, projects, pools, authService, nil, permissions, f.db)
+	organization := NewOrganizationHandlerV2(orgs, teams, pools, authService, nil, permissions, f.db)
 	router := storedAsSentRouter()
 	router.DELETE("/api/v2/projects/:id", project.DeleteByID)
 	router.DELETE("/api/v2/organizations/:name/projects/:project_name", project.Delete)

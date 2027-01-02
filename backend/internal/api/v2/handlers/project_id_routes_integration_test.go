@@ -9,12 +9,20 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 )
 
 func TestProjectWithSlashUsesIDRoutes(t *testing.T) {
 	f := newProjectRoutesFixture(t)
 	recorder := &countingRecorder{}
 	f.handler.SetRecorder(recorder)
+	// The organization's first project is its default and cannot be deleted on its own, so the
+	// project under test is a second one.
+	if err := repository.NewProjectRepository(f.db).Create(&models.Project{OrganizationID: f.org.ID, Name: "first"}); err != nil {
+		t.Fatalf("creating the organization's first project: %v", err)
+	}
 	collection := "/organizations/" + f.org.Name + "/projects"
 	const name = "Platform/QA"
 	status, created := f.do(t, f.manager, http.MethodPost, collection, map[string]any{"name": name})

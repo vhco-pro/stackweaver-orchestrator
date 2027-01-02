@@ -146,10 +146,12 @@
                 },
                 "schedule-cron": {
                   "type": "string",
+                  "description": "Always empty: a job template has no schedule of its own, and any other value answers 422. Create a schedule for the template under /ansible/schedules instead.",
                   "nullable": true
                 },
                 "schedule-enabled": {
                   "type": "boolean",
+                  "description": "Always false: a job template has no schedule of its own, and true answers 422. Create a schedule for the template under /ansible/schedules instead.",
                   "nullable": true
                 },
                 "skip-tags": {

@@ -32,7 +32,7 @@ import (
 func (f *workItemRunnerFixture) editSource(t *testing.T, id uuid.UUID, repo string) {
 	t.Helper()
 	svc := ansible.NewInventoryService(repository.NewAnsibleInventoryRepository(f.db), repository.NewOrganizationRepository(f.db))
-	if _, err := svc.UpdateInventory(id, nil, nil, nil, nil, nil, &repo, nil, nil, ansible.IdentityChange{}); err != nil {
+	if _, err := svc.UpdateInventory(t.Context(), id, nil, nil, nil, nil, nil, &repo, nil, nil, ansible.IdentityChange{}); err != nil {
 		t.Errorf("editing the inventory's source: %v", err)
 	}
 }
@@ -96,7 +96,7 @@ func TestInventorySyncSource_EditCancelsTheSyncsOfTheOldSource(t *testing.T) {
 	// An edit that keeps the source leaves the sync as it is.
 	description := "edited"
 	svc := ansible.NewInventoryService(repository.NewAnsibleInventoryRepository(f.db), repository.NewOrganizationRepository(f.db))
-	if _, err := svc.UpdateInventory(inv.ID, nil, &description, nil, nil, nil, nil, nil, nil, ansible.IdentityChange{}); err != nil {
+	if _, err := svc.UpdateInventory(t.Context(), inv.ID, nil, &description, nil, nil, nil, nil, nil, nil, ansible.IdentityChange{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.reload(t, running.ID); got.Status != models.WorkItemStatusRunning {

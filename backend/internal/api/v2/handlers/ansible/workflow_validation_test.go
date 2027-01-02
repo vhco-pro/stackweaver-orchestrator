@@ -26,6 +26,7 @@ package ansible
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -373,6 +374,13 @@ func TestWorkflowNodeCreate_RefusesWhatItCannotStore(t *testing.T) {
 		assertBadRequest(t, code, body, "A job_template node must name a job template")
 	})
 
+	t.Run("an approval timeout cannot be negative", func(t *testing.T) {
+		code, body := post(t, map[string]any{"node-type": "approval", "identifier": "gate", "approval-timeout": -1}, nil)
+		if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "/data/attributes/approval-timeout") {
+			t.Errorf("creating an approval with timeout -1 = %d %s, want 422 naming approval-timeout", code, body)
+		}
+	})
+
 	for _, tc := range notJSONObjects {
 		t.Run("extra-vars: "+tc.name, func(t *testing.T) {
 			code, body := post(t, jobNode(map[string]any{"extra-vars": tc.value}), map[string]string{"job-template": f.templateID})
@@ -429,7 +437,7 @@ func TestWorkflowNodeCreate_RefusesWhatItCannotStore(t *testing.T) {
 		}
 	})
 	t.Run("a node with no extra vars and no relationships is stored", func(t *testing.T) {
-		code, body := post(t, map[string]any{"node-type": "approval", "identifier": "gate-" + uuid.NewString()[:8], "extra-vars": ""}, nil)
+		code, body := post(t, map[string]any{"node-type": "approval", "identifier": "gate-" + uuid.NewString()[:8], "extra-vars": "", "approval-timeout": 0}, nil)
 		created := createdResource(t, code, body)
 		t.Cleanup(func() { f.db.Where("id = ?", created.ID).Delete(&models.AnsibleWorkflowNode{}) })
 

@@ -96,6 +96,7 @@ func NewRegistryProviderPublishingHandler(
 var (
 	errProviderPlatformExists      = errors.New("provider platform already exists")
 	errIncompleteProviderChecksums = errors.New("SHA256SUMS must list each published archive once, with its exact filename and recorded checksum")
+	errProviderSigningKeyDeleted   = errors.New("the signing key was deleted while publishing")
 )
 
 // publishFieldMeta names the input of a publish request that an error is about.
@@ -164,6 +165,10 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	arch := c.PostForm("arch")
 	// OS and architecture are path segments in the public download URL.
 	for _, input := range []struct{ field, value string }{{"os", platformOS}, {"arch", arch}} {
+		if len(input.value) > 50 {
+			providerPublishFieldError(c, http.StatusUnprocessableEntity, input.field, input.field+" must be at most 50 characters")
+			return
+		}
 		if !platformSegmentRE.MatchString(input.value) {
 			providerPublishFieldError(c, http.StatusUnprocessableEntity, input.field, input.field+" is required and must match [a-z0-9_]+")
 			return
@@ -311,6 +316,15 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 			Take(&parent, "id = ? AND organization_id = ?", provider.ID, org.ID).Error; err != nil {
 			return fmt.Errorf("locking the publishing provider: %w", err)
 		}
+		// The key used for verification must still be registered when the version is saved.
+		var signingKey models.GPGKey
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Take(&signingKey, "id = ? AND organization_id = ?", gpgKey.ID, org.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errProviderSigningKeyDeleted
+			}
+			return fmt.Errorf("locking the provider signing key: %w", err)
+		}
 		versions := repository.NewProviderVersionRepository(tx)
 		platforms := repository.NewProviderPlatformRepository(tx)
 		providerVersion, err := unpublishedProviderPlatform(versions, provider.ID, version, platformOS, arch)
@@ -374,6 +388,10 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	})
 	if errors.Is(err, errProviderPlatformExists) {
 		platformConflict()
+		return
+	}
+	if errors.Is(err, errProviderSigningKeyDeleted) {
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "key_id", err.Error())
 		return
 	}
 	if errors.Is(err, errIncompleteProviderChecksums) {

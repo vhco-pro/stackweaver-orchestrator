@@ -316,18 +316,18 @@ func (h *AdHocHandler) ListModules(c *gin.Context) {
 }
 
 // errNoDefaultProject refuses a command on an organization-scoped inventory whose organization has
-// no project named "default" and whose request names no project.
+// no default project and whose request names no project.
 var errNoDefaultProject = errors.New("project-id is required: this inventory is org-scoped and the organization has no default project")
 
 // adHocLaunchProject is the project a Run Command on inventory runs under when the request names
 // none: the inventory's own project, else, for an organization-scoped inventory, the organization's
-// project named "default", as inventory creation resolves one. The launch-pools read of an inventory
+// default project. The launch-pools read of an inventory
 // answers for the same project (#1376).
 func adHocLaunchProject(projectRepo *repository.ProjectRepository, inventory *models.AnsibleInventory) (uuid.UUID, error) {
 	if inventory.ProjectID != nil {
 		return *inventory.ProjectID, nil
 	}
-	project, err := projectRepo.GetByOrganizationAndName(inventory.OrganizationID, "default")
+	project, err := projectRepo.GetDefaultProject(inventory.OrganizationID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return uuid.Nil, errNoDefaultProject
 	}

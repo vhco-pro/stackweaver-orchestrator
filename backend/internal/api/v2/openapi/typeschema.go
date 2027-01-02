@@ -209,6 +209,10 @@ func collectFields(t reflect.Type, s *Schema, inProgress map[reflect.Type]bool) 
 		if doc := f.Tag.Get("doc"); doc != "" {
 			member.Description = doc
 		}
+		// `format:"date-time"`: a string that holds a timestamp, as jsonapi.FormatTime writes it.
+		if format := f.Tag.Get("format"); format != "" && member.Type == "string" {
+			member.Format = format
+		}
 		s.Properties[name] = member
 
 		if hasOption(f.Tag.Get("binding"), "required") {

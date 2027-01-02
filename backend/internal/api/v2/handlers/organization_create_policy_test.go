@@ -33,7 +33,7 @@ func TestOrganizationCreatePolicy(t *testing.T) {
 	projectRepo := repository.NewProjectRepository(f.db)
 	create := func(t *testing.T, setting platformadmin.OrganizationCreation, as identity) int {
 		t.Helper()
-		h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db),
+		h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db),
 			f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 		h.SetPlatformAdmin(f.service(platformadmin.Config{OrganizationCreation: setting}))
 		router := platformAdminRouter()

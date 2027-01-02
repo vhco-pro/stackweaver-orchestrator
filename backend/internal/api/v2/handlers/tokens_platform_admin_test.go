@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
@@ -59,6 +60,14 @@ func TestTokensPlatformAdmin(t *testing.T) {
 		}
 		return []string(k.Scopes)
 	}
+	t.Run("rejects a long description", func(t *testing.T) {
+		rec := platformAdminCall(t, router, http.MethodPost, "/api/v2/tokens", browserAs(f.owner),
+			`{"data":{"type":"tokens","attributes":{"description":"`+strings.Repeat("a", 256)+`"}}}`)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "description must be at most 255 characters") {
+			t.Errorf("mint = %d (%s), want 422 with the description maximum", rec.Code, rec.Body)
+		}
+	})
+
 	yes, no := true, false
 
 	code, attrs, id := mint(browserAs(f.admin), &yes)

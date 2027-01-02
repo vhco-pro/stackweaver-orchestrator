@@ -12,8 +12,13 @@
         "created-at": "\u003ctimestamp\u003e",
         "description": "Demo workflow chaining the first job template.",
         "extra-vars": "{}",
+        "graph-revision": "\u003crevision\u003e",
         "limit": "",
         "name": "patch-and-verify",
+        "permissions": {
+          "can-launch": true,
+          "can-update": true
+        },
         "survey-enabled": false,
         "updated-at": "\u003ctimestamp\u003e"
       },

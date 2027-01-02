@@ -35,6 +35,17 @@ func TestDeleteConflictsWithWorkspaceLocks(t *testing.T) {
 				teams := repository.NewTeamRepository(f.db)
 				projects := repository.NewProjectRepository(f.db)
 				workspaces := repository.NewWorkspaceRepository(f.db)
+				if resource == "project" {
+					// The first project is the organization's default and cannot be deleted on its own.
+					held := &models.Project{OrganizationID: org.ID, Name: "held-project"}
+					if err := projects.Create(held); err != nil {
+						t.Fatalf("creating the held project: %v", err)
+					}
+					if err := f.db.Model(ws).UpdateColumn("project_id", held.ID).Error; err != nil {
+						t.Fatalf("moving the held workspace: %v", err)
+					}
+					ws.ProjectID = held.ID
+				}
 				users := auth.NewService(repository.NewUserRepository(f.db))
 				h := terraform.NewWorkspaceHandlerV2(workspaces, projects, orgs, nil, teams, nil, nil, users, nil,
 					rbac.NewServiceWithTeams(orgs, teams, projects), nil, f.db)

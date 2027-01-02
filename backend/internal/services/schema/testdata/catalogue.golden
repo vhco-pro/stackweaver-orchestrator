@@ -1,5 +1,5 @@
-version: 79
-inputs: e8dcf19413be2bf967a8de2a8580bb6466d33f0316abf0befe0e215ce7724d41
+version: 81
+inputs: 9e4cf78c102ae4df7c2b1750a40ef938865955b6135206ee00a5cd33c3e97aa5
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -54,8 +54,10 @@ column ansible_credential_types.organization_id uuid nullable=NO
 column ansible_credential_types.updated_at timestamp with time zone nullable=YES
 column ansible_credentials.aws_access_key_id text nullable=YES
 column ansible_credentials.aws_secret_access_key text nullable=YES
+column ansible_credentials.aws_session_token text nullable=YES
 column ansible_credentials.azure_client_id character varying(100) nullable=YES
 column ansible_credentials.azure_client_secret text nullable=YES
+column ansible_credentials.azure_cloud_environment character varying(50) nullable=YES
 column ansible_credentials.azure_subscription_id character varying(100) nullable=YES
 column ansible_credentials.azure_tenant_id character varying(100) nullable=YES
 column ansible_credentials.become_method character varying(32) nullable=NO default ''::character varying
@@ -72,6 +74,7 @@ column ansible_credentials.password text nullable=YES
 column ansible_credentials.project_id uuid nullable=YES
 column ansible_credentials.secret_inputs jsonb nullable=YES
 column ansible_credentials.ssh_become_user character varying(100) nullable=YES default ''::character varying
+column ansible_credentials.ssh_certificate text nullable=YES
 column ansible_credentials.ssh_passphrase text nullable=YES
 column ansible_credentials.ssh_port bigint nullable=YES default 0
 column ansible_credentials.ssh_private_key text nullable=YES
@@ -415,6 +418,7 @@ column ansible_playbooks.published_snapshot_id uuid nullable=YES
 column ansible_playbooks.published_snapshot_sequence bigint nullable=NO default 0
 column ansible_playbooks.published_snapshot_source character varying(64) nullable=YES
 column ansible_playbooks.source_mode character varying(20) nullable=NO default 'cached'::character varying
+column ansible_playbooks.update_cache_timeout bigint nullable=NO default 0
 column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
@@ -945,6 +949,7 @@ column organizations.cost_estimation_enabled boolean nullable=NO
 column organizations.created_at timestamp with time zone nullable=YES
 column organizations.default_agent_pool_id uuid nullable=YES
 column organizations.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
+column organizations.default_project_id uuid nullable=YES
 column organizations.default_tofu_version character varying(50) nullable=YES
 column organizations.deleted_at timestamp with time zone nullable=YES
 column organizations.deleted_by uuid nullable=YES
@@ -2141,6 +2146,7 @@ index CREATE INDEX idx_organization_members_user_id ON public.organization_membe
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
 index CREATE UNIQUE INDEX organization_storage_snapshots_pkey ON public.organization_storage_snapshots USING btree (organization_id)
 index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
+index CREATE INDEX idx_organizations_default_project_id ON public.organizations USING btree (default_project_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
@@ -2560,6 +2566,7 @@ constraint organization_members organization_members_pkey PRIMARY KEY (id)
 constraint organization_member_sources fk_organization_member_sources_organization_member FOREIGN KEY (organization_member_id) REFERENCES organization_members(id) ON DELETE CASCADE
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
+constraint organizations fk_organizations_default_project FOREIGN KEY (default_project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint organization_storage_snapshots fk_organization_storage_snapshots_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_storage_snapshots organization_storage_snapshots_pkey PRIMARY KEY (organization_id)
@@ -2756,6 +2763,7 @@ trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DE
 trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step default_project
 step launch_prompts
 step workspace_names_in_organization
 step variable_sets_global
@@ -2825,8 +2833,10 @@ column ansible_credential_types.organization_id uuid nullable=NO
 column ansible_credential_types.updated_at timestamp with time zone nullable=YES
 column ansible_credentials.aws_access_key_id text nullable=YES
 column ansible_credentials.aws_secret_access_key text nullable=YES
+column ansible_credentials.aws_session_token text nullable=YES
 column ansible_credentials.azure_client_id character varying(100) nullable=YES
 column ansible_credentials.azure_client_secret text nullable=YES
+column ansible_credentials.azure_cloud_environment character varying(50) nullable=YES
 column ansible_credentials.azure_subscription_id character varying(100) nullable=YES
 column ansible_credentials.azure_tenant_id character varying(100) nullable=YES
 column ansible_credentials.become_method character varying(32) nullable=NO default ''::character varying
@@ -2843,6 +2853,7 @@ column ansible_credentials.password text nullable=YES
 column ansible_credentials.project_id uuid nullable=YES
 column ansible_credentials.secret_inputs jsonb nullable=YES
 column ansible_credentials.ssh_become_user character varying(100) nullable=YES default ''::character varying
+column ansible_credentials.ssh_certificate text nullable=YES
 column ansible_credentials.ssh_passphrase text nullable=YES
 column ansible_credentials.ssh_port bigint nullable=YES default 0
 column ansible_credentials.ssh_private_key text nullable=YES
@@ -3187,6 +3198,7 @@ column ansible_playbooks.published_snapshot_id uuid nullable=YES
 column ansible_playbooks.published_snapshot_sequence bigint nullable=NO default 0
 column ansible_playbooks.published_snapshot_source character varying(64) nullable=YES
 column ansible_playbooks.source_mode character varying(20) nullable=NO default 'cached'::character varying
+column ansible_playbooks.update_cache_timeout bigint nullable=NO default 0
 column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
@@ -3729,6 +3741,7 @@ column organizations.cost_estimation_enabled boolean nullable=NO
 column organizations.created_at timestamp with time zone nullable=YES
 column organizations.default_agent_pool_id uuid nullable=YES
 column organizations.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
+column organizations.default_project_id uuid nullable=YES
 column organizations.default_tofu_version character varying(50) nullable=YES
 column organizations.deleted_at timestamp with time zone nullable=YES
 column organizations.deleted_by uuid nullable=YES
@@ -4930,6 +4943,7 @@ index CREATE INDEX idx_organization_members_user_id ON public.organization_membe
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
 index CREATE UNIQUE INDEX organization_storage_snapshots_pkey ON public.organization_storage_snapshots USING btree (organization_id)
 index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
+index CREATE INDEX idx_organizations_default_project_id ON public.organizations USING btree (default_project_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
@@ -5350,6 +5364,7 @@ constraint organization_members organization_members_pkey PRIMARY KEY (id)
 constraint organization_member_sources fk_organization_member_sources_organization_member FOREIGN KEY (organization_member_id) REFERENCES organization_members(id) ON DELETE CASCADE
 constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
+constraint organizations fk_organizations_default_project FOREIGN KEY (default_project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint organization_storage_snapshots fk_organization_storage_snapshots_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_storage_snapshots organization_storage_snapshots_pkey PRIMARY KEY (organization_id)
@@ -5547,6 +5562,7 @@ trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DE
 trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step default_project
 step launch_prompts
 step workspace_names_in_organization
 step variable_sets_global

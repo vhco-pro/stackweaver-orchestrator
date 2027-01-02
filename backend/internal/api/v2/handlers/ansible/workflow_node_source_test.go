@@ -26,7 +26,53 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
 )
+
+func TestWorkflowLaunch_DisabledSourceReplyMatchesStoredRun(t *testing.T) {
+	base := setupNodeSource(t)
+	f := &runControlFixture{base.referentScopeFixture}
+	f.handler.engine = ansiblesvc.NewWorkflowEngineService(f.handler.workflowRepo, repository.NewAnsibleJobRepository(f.db), nil,
+		ansiblesvc.NewInventorySourceService(repository.NewAnsibleInventorySourceRepository(f.db), repository.NewAnsibleInventoryRepository(f.db),
+			repository.NewAnsibleCredentialRepository(f.db), nil),
+		ansiblesvc.NewWorkItemService(f.db, nil))
+	f.router.GET("/api/v2/ansible/workflow-jobs/:id", f.handler.GetWorkflowJob)
+	f.router.POST("/api/v2/ansible/workflow-jobs/:id/actions/relaunch", f.handler.RelaunchWorkflowJob)
+	workflow := f.newWorkflow(t)
+	f.create(t, "/ansible/workflows/"+workflow+"/nodes", "ansible-workflow-nodes",
+		map[string]any{"node-type": "inventory_sync", "identifier": "sync"}, map[string]string{"inventory-source": base.source})
+	f.must(t, f.db.Model(&models.AnsibleInventorySource{}).Where("id = ?", base.source).Update("enabled", false).Error)
+
+	check := func(t *testing.T, path string) string {
+		t.Helper()
+		var reply runDocument
+		if err := json.Unmarshal(f.call(t, f.admin, http.MethodPost, path, "", http.StatusCreated), &reply); err != nil {
+			t.Fatal(err)
+		}
+		stored, steps := f.readRun(t, f.admin, reply.Data.ID)
+		if text(stored.Attributes["status"]) != models.WorkflowRunFailed || string(stored.Attributes["finished-at"]) == "null" ||
+			text(stored.Attributes["finished-at"]) == "" || text(steps["sync"].Attributes["status"]) != string(models.WorkflowNodeJobFailed) {
+			t.Fatalf("GET returned run %v and step %v, want a finished run and a failed sync step", stored.Attributes, steps["sync"].Attributes)
+		}
+		for _, field := range []string{"status", "finished-at"} {
+			if got, want := string(reply.Data.Attributes[field]), string(stored.Attributes[field]); got != want {
+				t.Errorf("the 201 response has %s %s, the stored run has %s", field, got, want)
+			}
+		}
+		return reply.Data.ID
+	}
+
+	var original string
+	t.Run("launch", func(t *testing.T) {
+		original = check(t, "/ansible/workflows/"+workflow+"/launch")
+	})
+	if original != "" {
+		t.Run("relaunch", func(t *testing.T) {
+			check(t, "/ansible/workflow-jobs/"+original+"/actions/relaunch")
+		})
+	}
+}
 
 // nodeSourceFixture is the referent scope fixture with an inventory source in each organization,
 // and a second inventory of the first organization holding a source of its own.

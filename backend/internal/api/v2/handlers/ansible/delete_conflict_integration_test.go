@@ -95,6 +95,10 @@ func setupCredentialDelete(t *testing.T) *credentialDeleteFixture {
 	create(teamMember, func() { db.Delete(&models.TeamMember{}, "id = ?", teamMember.ID) })
 	project := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "creddel-proj-" + sfx}
 	create(project, func() { db.Delete(&models.Project{}, "id = ?", project.ID) })
+	// The repository makes an organization's first project its default; these rows are inserted directly.
+	if err := db.Model(org).UpdateColumn("default_project_id", project.ID).Error; err != nil {
+		t.Fatalf("making the project the default: %v", err)
+	}
 	inv := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, Name: "creddel-inv-" + sfx, Type: models.InventoryTypeStatic}
 	create(inv, func() { db.Delete(&models.AnsibleInventory{}, "id = ?", inv.ID) })
 	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "creddel-pb-" + sfx}

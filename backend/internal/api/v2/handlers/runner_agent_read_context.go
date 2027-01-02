@@ -48,9 +48,6 @@ func (h *RunnerAgentHandler) artifactReadContext(ctx context.Context) *RunnerAge
 	if h.vaultOIDCRepo != nil {
 		scoped.vaultOIDCRepo = h.vaultOIDCRepo.WithContext(ctx)
 	}
-	if h.inventoryService != nil {
-		scoped.inventoryService = h.inventoryService.WithContext(ctx)
-	}
 	if h.workItems != nil {
 		scoped.workItems = h.workItems.WithContext(ctx)
 	}

@@ -323,7 +323,7 @@ func TestAnsibleArtifacts_ManagedHostPorts(t *testing.T) {
 		}
 	}
 
-	renderedINI, err := f.inventories.GenerateInventoryINI(f.inventory)
+	renderedINI, err := f.inventories.GenerateInventoryINI(t.Context(), f.inventory)
 	if err != nil {
 		t.Fatalf("generating INI inventory: %v", err)
 	}

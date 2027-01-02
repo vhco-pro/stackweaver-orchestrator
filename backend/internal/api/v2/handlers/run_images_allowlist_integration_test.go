@@ -20,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 func TestRunImages_SaveRefusesARegistryOutsideTheAllowlist(t *testing.T) {
@@ -112,8 +113,8 @@ func TestRunImages_JobStartRefusesAnImageOutsideTheAllowlist(t *testing.T) {
 	}
 }
 
-// Deleting a workspace's own preparation image returns it to the tool's default image (D7, AC-10).
-func TestRunImages_DeleteClearsThePreparationImage(t *testing.T) {
+// Deletion can clear a preparation image when the tool provides a default.
+func TestRunImages_DeletePreservesRequiredPreparationImage(t *testing.T) {
 	f := setupPlatformAdminFixture(t)
 	orgs := repository.NewOrganizationRepository(f.db)
 	h := NewRunImageHandler(f.db, orgs, f.authSvc, rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
@@ -137,15 +138,130 @@ func TestRunImages_DeleteClearsThePreparationImage(t *testing.T) {
 		f.db.Where("id = ?", image.ID).Delete(&models.RunImage{})
 	})
 
-	rec := platformAdminCall(t, r, http.MethodDelete, "/api/v2/run-images/"+image.ID.String(), browserAs(f.owner), "")
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	path := "/api/v2/run-images/" + image.ID.String()
+	rec := platformAdminCall(t, r, http.MethodDelete, path, browserAs(f.owner), "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Choose a replacement preparation image") || !strings.Contains(rec.Body.String(), project.Name+"/"+ws.Name) {
+		t.Errorf("delete with custom preparation = %d %s, want conflict with replacement guidance", rec.Code, rec.Body.String())
 	}
 	var after models.Workspace
 	if err := f.db.Take(&after, "id = ?", ws.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.PreparationRunImageID != nil || after.PreparationCommand != "make" {
-		t.Errorf("after the deletion the image is %v and the command %q, want no image and the command kept", after.PreparationRunImageID, after.PreparationCommand)
+	if after.PreparationRunImageID == nil || *after.PreparationRunImageID != image.ID || after.PreparationCommand != "make" {
+		t.Fatalf("refused deletion changed preparation settings: image %v, command %q", after.PreparationRunImageID, after.PreparationCommand)
+	}
+
+	team := f.team(t, f.orgA, "image-managers", f.member)
+	access := &models.TeamOrganizationAccess{TeamID: team.ID, ManageAgentPools: true}
+	if err := f.db.Create(access).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, deleted := range []bool{false, true} {
+		if deleted {
+			workspaces := repository.NewWorkspaceRepository(f.db)
+			if removed, err := workspaces.Tombstone(ws.ID, f.owner.ID); err != nil || !removed {
+				t.Fatalf("deleting the workspace = %v, %v", removed, err)
+			}
+			rec := platformAdminCall(t, r, http.MethodDelete, path, browserAs(f.owner), "")
+			body := rec.Body.String()
+			if rec.Code != http.StatusConflict || !strings.Contains(body, project.Name+"/"+ws.Name) || !strings.Contains(body, "Recently deleted") || !strings.Contains(body, "purge") {
+				t.Errorf("delete with deleted workspace = %d %s, want conflict naming the workspace and recovery options", rec.Code, body)
+			}
+		}
+
+		rec := platformAdminCall(t, r, http.MethodDelete, path, browserAs(f.member), "")
+		body := rec.Body.String()
+		if rec.Code != http.StatusConflict || !strings.Contains(body, "1 workspace you cannot view here") || strings.Contains(body, ws.Name) || strings.Contains(body, project.Name) || strings.Contains(body, ws.ID) {
+			t.Errorf("delete without workspace access (deleted=%v) = %d %s, want conflict with only a count", deleted, rec.Code, body)
+		}
+	}
+	projects := repository.NewProjectRepository(f.db)
+	if removed, err := projects.Tombstone(project.ID, f.owner.ID); err != nil || !removed {
+		t.Fatalf("deleting the project = %v, %v", removed, err)
+	}
+	rec = platformAdminCall(t, r, http.MethodDelete, path, browserAs(f.owner), "")
+	if body := rec.Body.String(); rec.Code != http.StatusConflict || !strings.Contains(body, project.Name+"/"+ws.Name) ||
+		!strings.Contains(body, "Restore their projects from Recently deleted") || !strings.Contains(body, "restore any workspaces that are still deleted") {
+		t.Errorf("delete with deleted project = %d %s, want conflict with project and workspace recovery guidance", rec.Code, body)
+	}
+	if err := projects.Restore(project.ID, f.owner.ID, repository.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.NewWorkspaceRepository(f.db).Restore(ws.ID, f.owner.ID, repository.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// CDK Terrain has a default image when the workspace's override is cleared.
+	if err := f.db.Model(ws).Update("preparation_tool", "cdk-terrain").Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = platformAdminCall(t, r, http.MethodDelete, path, browserAs(f.owner), "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete with default available = %d %s", rec.Code, rec.Body.String())
+	}
+	var fallback models.Workspace
+	if err := f.db.Take(&fallback, "id = ?", ws.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if fallback.PreparationRunImageID != nil || fallback.PreparationCommand != "make" {
+		t.Errorf("after deletion image = %v, command = %q, want no image and the command kept", fallback.PreparationRunImageID, fallback.PreparationCommand)
+	}
+}
+
+func TestRunImages_DeleteClearsSelectionsOnRestore(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	orgs := repository.NewOrganizationRepository(f.db)
+	projects := repository.NewProjectRepository(f.db)
+	workspaces := repository.NewWorkspaceRepository(f.db)
+	h := NewRunImageHandler(f.db, orgs, f.authSvc, rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), projects))
+	r := platformAdminRouter()
+	r.DELETE("/api/v2/run-images/:id", h.Delete)
+
+	image := &models.RunImage{OrganizationID: f.orgA.ID, Name: "selected", Kind: models.RunImageKindTofu, Image: "registry.example.com/selected:1"}
+	inherited := &models.RunImage{OrganizationID: f.orgA.ID, Name: "inherited", Kind: models.RunImageKindTofu, Image: "registry.example.com/inherited:1"}
+	if err := f.db.Create([]*models.RunImage{image, inherited}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&models.RunImage{}, "id IN ?", []uuid.UUID{image.ID, inherited.ID}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	if err := f.db.Model(f.orgA).Update("tofu_run_image_id", inherited.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	project := &models.Project{OrganizationID: f.orgA.ID, Name: "image-selections", TofuRunImageID: &image.ID}
+	if err := f.db.Create(project).Error; err != nil {
+		t.Fatal(err)
+	}
+	ws := &models.Workspace{ProjectID: project.ID, Name: "image-selection", RunImageID: &image.ID}
+	if err := f.db.Create(ws).Error; err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := workspaces.Tombstone(ws.ID, f.owner.ID); err != nil || !removed {
+		t.Fatalf("deleting the workspace = %v, %v", removed, err)
+	}
+	if removed, err := projects.Tombstone(project.ID, f.owner.ID); err != nil || !removed {
+		t.Fatalf("deleting the project = %v, %v", removed, err)
+	}
+	rec := platformAdminCall(t, r, http.MethodDelete, "/api/v2/run-images/"+image.ID.String(), browserAs(f.owner), "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("deleting the run image = %d %s", rec.Code, rec.Body.String())
+	}
+	if err := projects.Restore(project.ID, f.owner.ID, repository.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspaces.Restore(ws.ID, f.owner.ID, repository.RestoreOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var restored models.Workspace
+	if err := f.db.Preload("Project.Organization").Take(&restored, "id = ?", ws.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if restored.RunImageID != nil || restored.Project.TofuRunImageID != nil {
+		t.Errorf("restored selections = workspace %v, project %v, want both cleared", restored.RunImageID, restored.Project.TofuRunImageID)
+	}
+	if resolved := settings.EffectiveWorkspaceRunImage(&restored); resolved.Level != settings.LevelOrganization || resolved.Value == nil || *resolved.Value != inherited.ID {
+		t.Errorf("restored workspace resolved %s image %v, want organization image %v", resolved.Level, resolved.Value, inherited.ID)
 	}
 }

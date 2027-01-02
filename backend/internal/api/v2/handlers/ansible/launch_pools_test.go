@@ -4,7 +4,7 @@
 // may use and which one it takes by default: the organization's hosted pool and every customer pool
 // that lets the project use it, never a pool of another organization or one that does not. For an
 // inventory it answers for the project a Run Command on that inventory runs under, which for an
-// organization-scoped inventory is the organization's project named "default". It needs launch,
+// organization-scoped inventory is the organization's default project. It needs launch,
 // ad hoc or template permission in the project, not pool management.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Cleanup is row-scoped. Run with:
@@ -113,8 +113,8 @@ func TestLaunchPools_ListsThePoolsAProjectMayUse(t *testing.T) {
 func TestLaunchPools_OrganizationScopedInventory(t *testing.T) {
 	f := setupLaunchPolicy(t)
 	f.mountLaunchPools(t)
-	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "default"}
-	if err := f.db.Create(defaultProject).Error; err != nil {
+	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "renamed"}
+	if err := repository.NewProjectRepository(f.db).Create(defaultProject); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -184,9 +184,9 @@ func TestLaunchPools_NeedsLaunchPermissionNotPoolManagement(t *testing.T) {
 	}
 
 	// The same user on an organization-scoped inventory, whose launch project is the organization's
-	// project named "default", where their team may also launch.
-	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "default"}
-	if err := f.db.Create(defaultProject).Error; err != nil {
+	// default project, where their team may also launch.
+	defaultProject := &models.Project{ID: uuid.New(), OrganizationID: f.org, Name: "renamed"}
+	if err := repository.NewProjectRepository(f.db).Create(defaultProject); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

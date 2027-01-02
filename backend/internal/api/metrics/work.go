@@ -36,7 +36,7 @@ var (
 		"Work of the whole installation that waits for a launcher, is reserved by one that has not started it, or runs.",
 		[]string{"kind", "state", "capacity"}, nil)
 	oldestWaitingDesc = prometheus.NewDesc("stackweaver_work_oldest_waiting_age_seconds",
-		"Age of the oldest work that waits for a launcher. Absent while nothing waits.",
+		"Age of the oldest work that waits for a launcher. A job or sync that came back to its pool counts from then. Absent while nothing waits.",
 		[]string{"kind", "capacity"}, nil)
 )
 

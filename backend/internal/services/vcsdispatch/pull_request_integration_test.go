@@ -132,6 +132,61 @@ func TestPullRequestPlansAtItsHead(t *testing.T) {
 	}
 }
 
+// A pull request run that is refused when it is created posts no pending check: one that arrived after
+// the failure would hide it, and nothing would post the failure again.
+func TestPullRequestPostsNoPendingStatusForARefusedRun(t *testing.T) {
+	db := testDB(t)
+	repo := "acme/dispatch-" + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	pool := models.AgentPool{OrganizationID: f.org.ID, Name: "offering"}
+	create(t, db, &pool)
+	binding := models.IdentityBinding{
+		OrganizationID: f.org.ID, AgentPoolID: pool.ID, Name: "deploy",
+		Mechanism: models.IdentityMechanismAWSIRSA, ServiceAccount: "sw-deploy",
+	}
+	create(t, db, &binding)
+	d := newDispatcher(db)
+	statuses, posted := githubStatuses(t)
+	d.GitHubStatus = statuses
+	deliver := func(commit string, bindingID *uuid.UUID, want models.RunStatus) {
+		t.Helper()
+		if err := db.Model(&f.workspace).Updates(map[string]any{"speculative_enabled": true, "identity_binding_id": bindingID}).Error; err != nil {
+			t.Fatal(err)
+		}
+		reached, ignored, err := d.PullRequest(t.Context(), PullRequestChange{
+			Targets: []Target{{Connection: f.conn}}, Provider: models.VCSProviderGitHub, Repository: repo,
+			BaseBranch: "main", HeadBranch: "feature", HeadCommit: commit, Number: 7, FetchRef: "refs/pull/7/head",
+			Files:  func(context.Context) Files { return Files{Paths: []string{"infra/main.tf"}, Complete: true} },
+			Source: models.VCSChangeSourcePoll,
+		})
+		if err != nil || ignored != "" || len(reached.Workspaces) != 1 {
+			t.Fatalf("reached %d workspaces, ignored %q, error %v; want one workspace", len(reached.Workspaces), ignored, err)
+		}
+		var run models.Run
+		if err := db.Joins("ConfigurationVersion").Take(&run, `runs.workspace_id = ? AND "ConfigurationVersion".commit_hash = ?`, f.workspace.ID, commit).Error; err != nil {
+			t.Fatal(err)
+		}
+		if run.Status != want {
+			t.Fatalf("run at %s = %s %q, want %s", commit, run.Status, run.ErrorMessage, want)
+		}
+	}
+	deliver(commitA, &binding.ID, models.RunStatusErrored)
+	select {
+	case s := <-posted:
+		t.Errorf("status = %+v, want none for the refused run", s)
+	case <-time.After(time.Second):
+	}
+	deliver(commitB, nil, models.RunStatusPending)
+	select {
+	case s := <-posted:
+		if s.commit != commitB || s.State != "pending" {
+			t.Errorf("status = %+v, want the waiting run's", s)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("no pending status was posted for the run that waits")
+	}
+}
+
 func TestPullRequestSaysWhyItPlannedNothing(t *testing.T) {
 	db := testDB(t)
 	repo := "acme/dispatch-" + uuid.NewString()[:8]

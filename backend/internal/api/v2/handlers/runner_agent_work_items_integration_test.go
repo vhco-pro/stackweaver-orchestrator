@@ -208,7 +208,7 @@ func TestInventoryChangeClaimKeepsOriginalSource(t *testing.T) {
 	}).Error)
 
 	replacement := "replacement.yml"
-	inventory, err := inventories.UpdateInventory(inventory.ID, nil, nil, nil, nil, nil, nil, nil, &replacement, ansible.IdentityChange{})
+	inventory, err := inventories.UpdateInventory(t.Context(), inventory.ID, nil, nil, nil, nil, nil, nil, nil, &replacement, ansible.IdentityChange{})
 	require.NoError(t, err)
 	f.applyInventoryCommit(t, inventory, "cccccccccccccccccccccccccccccccccccccccc", `{"ungrouped":{"hosts":["replacement-host"]}}`)
 

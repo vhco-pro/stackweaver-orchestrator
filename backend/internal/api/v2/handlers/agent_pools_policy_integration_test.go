@@ -196,6 +196,33 @@ func TestAgentPoolPolicy_FailedEditsLeaveThePool(t *testing.T) {
 	}
 }
 
+func TestAgentPoolPolicy_RejectsLimitsBeyondTheContainerRange(t *testing.T) {
+	f := setupPoolPolicyFixture(t)
+	pool := f.pool(t, true)
+	path := "/api/v2/agent-pools/" + pool.ID.String()
+
+	valid := `{"memory-limit":"9223372036854775807","cpu-limit":"9223372036.854775807"}`
+	if code, body := f.call(http.MethodPatch, path, patchBody(valid, "")); code != http.StatusOK {
+		t.Fatalf("saving the largest representable limits = %d, want 200: %s", code, body)
+	}
+	for attr, value := range map[string]string{"memory-limit": "8388608Ti", "cpu-limit": "9223372036.854775808"} {
+		t.Run(attr, func(t *testing.T) {
+			code, body := f.call(http.MethodPatch, path, patchBody(`{"`+attr+`":"`+value+`"}`, ""))
+			if code != http.StatusUnprocessableEntity || !strings.Contains(body, attr) {
+				t.Errorf("saving %s %s = %d, want 422 naming the attribute: %s", attr, value, code, body)
+			}
+		})
+	}
+
+	var stored models.AgentPool
+	if err := f.db.First(&stored, "id = ?", pool.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.MemoryLimit != "9223372036854775807" || stored.CPULimit != "9223372036.854775807" {
+		t.Errorf("rejected edits changed the stored memory and CPU limits to %q and %q", stored.MemoryLimit, stored.CPULimit)
+	}
+}
+
 func waitForPoolLockWaiters(t *testing.T, f *poolPolicyFixture, want int64) {
 	t.Helper()
 	for i := 0; i < 750; i++ {

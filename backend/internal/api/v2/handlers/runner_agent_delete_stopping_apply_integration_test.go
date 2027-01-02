@@ -85,7 +85,7 @@ func TestDelete_WaitsForACanceledApplyToStoreItsState(t *testing.T) {
 			api.POST("/api/v2/runs/:id/actions/cancel", runHandler.Cancel)
 			api.POST("/api/v2/workspaces/:id/actions/safe-delete", workspaceHandler.SafeDeleteByID)
 			api.DELETE("/api/v2/workspaces/:id", workspaceHandler.DeleteByID)
-			api.DELETE("/api/v2/organizations/:name", NewOrganizationHandlerV2(orgs, teams, projects, repository.NewAgentPoolRepository(f.db), users, nil, access, f.db).Delete)
+			api.DELETE("/api/v2/organizations/:name", NewOrganizationHandlerV2(orgs, teams, repository.NewAgentPoolRepository(f.db), users, nil, access, f.db).Delete)
 			var org models.Organization
 			if err := f.db.Take(&org, "id = ?", f.orgA).Error; err != nil {
 				t.Fatal(err)

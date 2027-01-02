@@ -1,0 +1,19 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/ansible/workflows/:id/graph",
+  "case": "value-not-taken",
+  "summary": "A node has a value that its job template does not ask for.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "limit needs ask-limit-on-launch on the job template",
+        "source": {
+          "pointer": "/data/relationships/nodes/data/2/attributes/limit"
+        },
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

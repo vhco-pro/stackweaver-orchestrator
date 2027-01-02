@@ -21,6 +21,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/executor/ansibleexec"
 	"github.com/michielvha/stackweaver/backend/internal/executor/syncexec"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/jsonexact"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -54,6 +55,7 @@ func TestJobArtifacts_ExactNumbersReachThePlaybookFile(t *testing.T) {
 	}
 	workflowJob := f.job(t, "workflow_job_id = ?", workflow.ID)
 	f.set(t, &models.AnsibleJobTemplate{}, f.template.ID, map[string]any{"job_slice_count": 2})
+	dbtest.InventoryHosts(t, f.db, f.template.InventoryID, 2)
 	firstSlice, _ := f.launch(t, vars)
 	first := f.job(t, "id = ?", firstSlice)
 	second := f.job(t, "slice_group_id = ? AND slice_number = 2", first.SliceGroupID)

@@ -133,6 +133,9 @@ func TestNotificationTestSend_RefusesNonPublicDestinations(t *testing.T) {
 				if !strings.Contains(string(body), "non-public address") {
 					t.Fatalf("test send was not refused by the address guard: %s", body)
 				}
+				if strings.Contains(string(body), "127.0.0.1") || strings.Contains(string(body), "://") {
+					t.Errorf("the answer of the test send names the address: %s", body)
+				}
 			})
 		}
 	}

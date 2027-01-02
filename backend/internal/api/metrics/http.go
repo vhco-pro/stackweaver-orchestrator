@@ -57,29 +57,33 @@ func (m *Metrics) MeasureHTTP(next http.Handler, skip ...string) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		method := r.Method
-		if !slices.Contains(httpMethods, method) {
-			method = otherMethod
-		}
-		sent := &measuredWriter{ResponseWriter: w, gone: r.Context().Err, route: unmatchedRoute}
+		method := Method(r)
+		sent := Watch(w, r)
 		start := time.Now()
 		// Deferred, because an answer that is broken off leaves the handler in a panic.
 		defer func() {
-			m.http.requests.WithLabelValues(method, sent.route, strconv.Itoa(sent.statusSent())).Inc()
-			m.http.duration.WithLabelValues(method, sent.route).Observe(time.Since(start).Seconds())
+			m.http.requests.WithLabelValues(method, sent.Route(), strconv.Itoa(sent.Status())).Inc()
+			m.http.duration.WithLabelValues(method, sent.Route()).Observe(time.Since(start).Seconds())
 		}()
 		next.ServeHTTP(sent, r)
-		sent.returned = true
+		sent.Returned()
 	})
 }
 
-// KeepRoute records the template of the route that took the request w answers. It does nothing when
-// the request is not measured.
+// Method is the method of r, or other for one the API does not know, which a caller can make up.
+func Method(r *http.Request) string {
+	if slices.Contains(httpMethods, r.Method) {
+		return r.Method
+	}
+	return otherMethod
+}
+
+// KeepRoute records the template of the route that took the request w answers, in every Answer around
+// it. It does nothing when the request is not watched.
 func KeepRoute(w http.ResponseWriter, template string) {
 	for w != nil {
-		if m, ok := w.(*measuredWriter); ok {
+		if m, ok := w.(*Answer); ok {
 			m.route = template
-			return
 		}
 		wrapped, ok := w.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
@@ -89,8 +93,8 @@ func KeepRoute(w http.ResponseWriter, template string) {
 	}
 }
 
-// measuredWriter remembers the route of a request and the status of its answer.
-type measuredWriter struct {
+// Answer is a response writer that remembers the route of a request and the status of its answer.
+type Answer struct {
 	http.ResponseWriter
 	// gone is the error of the request's context, which the server cancels when the client leaves.
 	gone     func() error
@@ -99,8 +103,19 @@ type measuredWriter struct {
 	returned bool
 }
 
+// Watch returns the Answer to r over w. Hand it to the handler, and call Returned once that returns.
+func Watch(w http.ResponseWriter, r *http.Request) *Answer {
+	return &Answer{ResponseWriter: w, gone: r.Context().Err, route: unmatchedRoute}
+}
+
+// Returned says the handler returned and did not panic.
+func (w *Answer) Returned() { w.returned = true }
+
+// Route is the template of the route that took the request, or unmatched.
+func (w *Answer) Route() string { return w.route }
+
 // keep remembers the first status that is written.
-func (w *measuredWriter) keep(status int) {
+func (w *Answer) keep(status int) {
 	if w.status != 0 {
 		return
 	}
@@ -110,7 +125,7 @@ func (w *measuredWriter) keep(status int) {
 	w.status = status
 }
 
-func (w *measuredWriter) WriteHeader(status int) {
+func (w *Answer) WriteHeader(status int) {
 	// An informational answer comes before the real one, except the switch to another protocol.
 	if status >= http.StatusOK || status == http.StatusSwitchingProtocols {
 		w.keep(status)
@@ -118,34 +133,34 @@ func (w *measuredWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w *measuredWriter) Write(b []byte) (int, error) {
+func (w *Answer) Write(b []byte) (int, error) {
 	w.keep(http.StatusOK)
 	return w.ResponseWriter.Write(b)
 }
 
 // Flush is what gin's writer looks for before it streams; flushing sends the header.
-func (w *measuredWriter) Flush() {
+func (w *Answer) Flush() {
 	w.keep(http.StatusOK)
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // Hijack and CloseNotify are here because gin's writer asserts them on the writer it wraps, and a
 // handler that uses one would otherwise panic only while metrics are on.
-func (w *measuredWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+func (w *Answer) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return http.NewResponseController(w.ResponseWriter).Hijack()
 }
 
-func (w *measuredWriter) CloseNotify() <-chan bool {
+func (w *Answer) CloseNotify() <-chan bool {
 	return w.ResponseWriter.(http.CloseNotifier).CloseNotify() //nolint:staticcheck // SA1019: gin's Context.Stream calls it
 }
 
 // Unwrap gives http.ResponseController the writer below.
-func (w *measuredWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w *Answer) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// statusSent is the status the client got, or clientLeft. The server sends 200 for a handler that
+// Status is the status the client got, or clientLeft. The server sends 200 for a handler that
 // returned without one. A handler that panicked before it sent anything has its connection closed without an
 // answer, and counts as a 500.
-func (w *measuredWriter) statusSent() int {
+func (w *Answer) Status() int {
 	switch {
 	case w.status != 0:
 		return w.status

@@ -4,6 +4,7 @@ package ansible
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,17 @@ func TestPlaybookNameCandidates_RequestedNameShortCircuits(t *testing.T) {
 	for _, c := range got {
 		if c == "deploy (playbooks)" {
 			t.Error("requested name must not fall back to derived candidates")
+		}
+	}
+}
+
+func TestPlaybookNameCandidates_LongNameKeepsCollisionSuffix(t *testing.T) {
+	stem := strings.Repeat("é", 255)
+	want := stem + "|" + strings.Repeat("é", 253) + "-2"
+	for _, requested := range []string{"", stem} {
+		names := playbookNameCandidates(stem+".yml", "", requested)
+		if got := strings.Join(names[:2], "|"); got != want {
+			t.Errorf("the first name should fit 255 characters and the second should reserve room for -2")
 		}
 	}
 }

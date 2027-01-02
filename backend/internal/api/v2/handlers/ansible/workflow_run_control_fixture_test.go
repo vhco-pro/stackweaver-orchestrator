@@ -55,6 +55,8 @@ func setupRunControl(t *testing.T) *runControlFixture {
 		t.Fatal(err)
 	}
 	h := f.handler
+	f.router.GET("/api/v2/ansible/workflows/:id", h.Get)
+	f.router.PUT("/api/v2/ansible/workflows/:id/graph", h.ReplaceGraph)
 	f.router.DELETE("/api/v2/ansible/workflows/:id", h.Delete)
 	f.router.DELETE("/api/v2/ansible/workflow-nodes/:id", h.DeleteNode)
 	f.router.DELETE("/api/v2/ansible/workflow-edges/:id", h.DeleteEdge)

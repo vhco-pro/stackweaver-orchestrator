@@ -97,7 +97,7 @@ func TestHostCreate_EnabledIsStoredAsSent(t *testing.T) {
 			}
 			assertStoredBool(t, "read back", read.Data.Attributes, "enabled", tc.want)
 
-			inventoryJSON, err := inventoryService.GenerateInventoryJSON(inventoryID)
+			inventoryJSON, err := inventoryService.GenerateInventoryJSON(t.Context(), inventoryID)
 			if err != nil {
 				t.Fatalf("generate inventory: %v", err)
 			}

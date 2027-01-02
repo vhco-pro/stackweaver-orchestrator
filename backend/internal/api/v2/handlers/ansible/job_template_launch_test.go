@@ -22,14 +22,17 @@ package ansible
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -206,6 +209,34 @@ func TestLaunchFromTemplate_OverridesReachTheJob(t *testing.T) {
 		})
 	}
 
+	t.Run("limit over 500 characters", func(t *testing.T) {
+		hosts := make([]string, 63)
+		for i := range hosts {
+			hosts[i] = fmt.Sprintf("web%04d", i+1)
+		}
+		before := jobCount(t)
+		code, body := storedAsSentCall(t, router, http.MethodPost, launchPath, f.owner.ID,
+			document(t, map[string]any{"limit": strings.Join(hosts, ",")}))
+		if code != http.StatusBadRequest || !strings.Contains(string(body), "limit must be at most 500 characters") {
+			t.Errorf("launch = %d (%s), want 400 with the limit maximum", code, body)
+		}
+		if jobCount(t) != before {
+			t.Error("rejected launch saved a job")
+		}
+	})
+
+	t.Run("saved template name fits the job", func(t *testing.T) {
+		name := strings.Repeat("a", 234)
+		if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", templateID).Update("name", name).Error; err != nil {
+			t.Fatalf("saving the template name: %v", err)
+		}
+
+		code, body := storedAsSentCall(t, router, http.MethodPost, launchPath, f.owner.ID, "")
+		if code != http.StatusCreated {
+			t.Errorf("launch = %d (%s), want 201", code, body)
+		}
+	})
+
 	refused := []struct {
 		name       string
 		body       string
@@ -258,9 +289,14 @@ func TestLaunchFromTemplate_OverridesReachTheJob(t *testing.T) {
 	// A sliced template fans one launch out into several jobs, and the response is only the
 	// first of them. Last, because it changes the template.
 	t.Run("every slice of a sliced launch carries the overrides", func(t *testing.T) {
-		if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", templateID).Update("job_slice_count", 3).Error; err != nil {
+		if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", templateID).Updates(map[string]any{"job_slice_count": 3, "name": strings.Repeat("é", 255)}).Error; err != nil {
 			t.Fatalf("slicing the template: %v", err)
 		}
+		var template models.AnsibleJobTemplate
+		if err := db.First(&template, "id = ?", templateID).Error; err != nil {
+			t.Fatalf("reading the template: %v", err)
+		}
+		dbtest.InventoryHosts(t, db, template.InventoryID, 3)
 		code, body := storedAsSentCall(t, router, http.MethodPost, launchPath, f.owner.ID,
 			document(t, map[string]any{"limit": "canary", "extra-vars": map[string]any{"from_launch": "yes"}}))
 		if code != http.StatusCreated {
@@ -284,6 +320,10 @@ func TestLaunchFromTemplate_OverridesReachTheJob(t *testing.T) {
 			t.Fatalf("the launch created %d slice(s), want 3", len(slices))
 		}
 		for _, slice := range slices {
+			suffix := fmt.Sprintf(" (slice %d/%d)", slice.SliceNumber, slice.SliceCount)
+			if !strings.HasSuffix(slice.Name, suffix) || !utf8.ValidString(slice.Name) || utf8.RuneCountInString(slice.Name) > 255 {
+				t.Errorf("slice %d/%d has an invalid job name %q", slice.SliceNumber, slice.SliceCount, slice.Name)
+			}
 			if slice.Limit != "canary" || slice.Tags != "template-tag" || slice.ExtraVars["from_launch"] != "yes" {
 				t.Errorf("slice %d/%d: limit %q, tags %q, extra vars %v; want limit canary, tags template-tag and from_launch among the vars",
 					slice.SliceNumber, slice.SliceCount, slice.Limit, slice.Tags, slice.ExtraVars)

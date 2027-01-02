@@ -264,6 +264,16 @@ func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Con
 	}
 
 	ctx := c.Request.Context()
+	first, err := h.spendState(ctx, "azure-devops-install", started.nonce)
+	if err != nil {
+		logger.Errorf("Recording an Azure DevOps connection state as used: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "The Azure DevOps connection could not be continued. Try again.")
+		return
+	}
+	if !first {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", azureDevOpsInstallStateRefusal)
+		return
+	}
 	tokenResult, err := h.azureDevOpsManager.ExchangeCode(ctx, code)
 	if err != nil {
 		logger.Warnf("Exchanging the Azure DevOps authorization code for organization %s: %v", org.Name, err)

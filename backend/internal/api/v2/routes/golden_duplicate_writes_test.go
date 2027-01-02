@@ -547,9 +547,10 @@ func TestGoldenDuplicateWrites(t *testing.T) {
 	})
 	t.Run("notification create database error", func(t *testing.T) {
 		w := &writeRun{t: t, router: f.router, token: f.tokens["owner"]["plain"], resolve: resolve, guard: newIdentityGuard()}
-		// PostgreSQL rejects names longer than the column allows without a uniqueness violation.
+		// PostgreSQL refuses a NUL byte in text without a uniqueness violation. A name that is too long
+		// no longer reaches the database: the handler refuses it with 422 (TestAnsibleWriteFieldLengths).
 		rec := w.send(w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/notification-templates"),
-			duplicateNotificationDocument(t, strings.Repeat("a", 256))))
+			duplicateNotificationDocument(t, "golden\x00channel")))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("notification create answered %d, want 500: %s", rec.Code, rec.Body.String())
 		}

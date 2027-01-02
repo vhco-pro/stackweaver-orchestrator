@@ -43,6 +43,7 @@ type SessionStore interface {
 	GetByID(id uuid.UUID) (*models.BrowserSession, error)
 	DeleteByID(id uuid.UUID) error
 	DeleteByZitadelSID(sid string) (int64, error)
+	DeleteByZitadelSubject(subject string) (int64, error)
 	Touch(id uuid.UUID, at, idleExpiresAt time.Time) error
 	ListExpired(now time.Time, limit int) ([]repository.ExpiredSession, error)
 	HasLiveSessionForSID(sid string, except uuid.UUID, now time.Time) (bool, error)
@@ -241,6 +242,16 @@ func (ss *Sessions) EndBySID(sid string) (int64, error) {
 	n, err := ss.store.DeleteByZitadelSID(sid)
 	if err != nil {
 		return 0, failure.Wrap("deleting the sessions of the Zitadel session", err)
+	}
+	return n, nil
+}
+
+// EndBySubject deletes every session of the Zitadel user subject and reports how many there were. A
+// back-channel logout that names a person and no session uses it.
+func (ss *Sessions) EndBySubject(subject string) (int64, error) {
+	n, err := ss.store.DeleteByZitadelSubject(subject)
+	if err != nil {
+		return 0, failure.Wrap("deleting the sessions of the Zitadel user", err)
 	}
 	return n, nil
 }

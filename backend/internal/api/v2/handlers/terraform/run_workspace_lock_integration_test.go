@@ -664,3 +664,60 @@ func TestRunPlacement_LockReasonLeavesOutSavedPlans(t *testing.T) {
 		})
 	}
 }
+
+// While a lost apply keeps the workspace, the workspace, the ended run and the run that waits name it, its
+// re-queue is refused, and a workspace admin, and nobody below, can end it.
+func TestEndedApply_IsExplainedUntilAnAdminForcesIt(t *testing.T) {
+	f := setupRunLockFixture(t)
+	gone := &models.Runner{ID: uuid.New(), Name: "gone-" + uuid.NewString()[:8], Status: models.RunnerStatusOffline, LastHeartbeatAt: new(time.Now().Add(-5 * time.Minute))}
+	if err := f.db.Create(gone).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(gone) })
+	ended := f.seedRun(t, map[string]any{
+		"status": models.RunStatusErrored, "error_message": repository.LostDuringApply, "holds_state": true, "runner_id": gone.ID,
+		"claimed_phase": "apply", "started_at": time.Now(), "apply_started_at": time.Now(), "completed_at": time.Now(), "apply_deadline": time.Now().Add(time.Hour),
+	})
+	waiting := f.seedRun(t, nil)
+	planOnly := f.seedRun(t, map[string]any{"operation": models.RunOperationPlanOnly})
+	says := func(path string) bool {
+		t.Helper()
+		rec := f.do(t, f.writer, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		body := rec.Body.String()
+		named := strings.Contains(body, `"queue-reason":"workspace_apply_ending"`) && strings.Contains(body, `"blocked-by-run":"`+ended+`"`) ||
+			strings.Contains(body, `"ending-apply":{"run-id":"`+ended+`"`)
+		if named && strings.Contains(body, `"recovery-required"`) {
+			t.Errorf("GET %s asks for a recovery of an apply without protection: %s", path, body)
+		}
+		if named && (!strings.Contains(body, `"launcher-silent-since":"`) || !strings.Contains(body, `"blocked-until":"`)) {
+			t.Errorf("GET %s names the run without its times: %s", path, body)
+		}
+		return named
+	}
+	paths := []string{"/workspaces/" + f.workspace, "/runs/" + ended + "/placement", "/runs/" + waiting + "/placement"}
+	for _, path := range paths {
+		if !says(path) {
+			t.Errorf("GET %s does not name the ended run", path)
+		}
+	}
+	if says("/runs/" + planOnly + "/placement") {
+		t.Error("a plan-only run says that it waits for the ended run")
+	}
+	if rec := f.do(t, f.admin, http.MethodPost, "/runs/"+ended+"/actions/apply", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "may still be running") {
+		t.Errorf("re-queue: %d %s, want 409 that says why", rec.Code, rec.Body)
+	}
+	if rec := f.do(t, f.writer, http.MethodPost, "/runs/"+ended+"/actions/force-cancel", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("force-cancel without admin access: %d, want 403", rec.Code)
+	}
+	if rec := f.do(t, f.admin, http.MethodPost, "/runs/"+ended+"/actions/force-cancel", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("force-cancel: %d %s", rec.Code, rec.Body)
+	}
+	for _, path := range paths {
+		if says(path) {
+			t.Errorf("GET %s still names the ended run after the force-cancel", path)
+		}
+	}
+}

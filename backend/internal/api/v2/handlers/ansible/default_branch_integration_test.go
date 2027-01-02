@@ -91,7 +91,9 @@ func setupDefaultBranch(t *testing.T) *defaultBranchFixture {
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo)
 	jobService := ansiblesvc.NewJobService(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, nil)
 
-	provider := &defaultBranchProvider{branches: map[string]string{"acme/develop-default": "develop", "acme/trunk-default": "trunk"}}
+	provider := &defaultBranchProvider{branches: map[string]string{
+		"acme/develop-default": "develop", "acme/trunk-default": "trunk", "acme/long-default": strings.Repeat("b", 256),
+	}}
 	playbooks := NewPlaybookHandler(
 		playbookRepo, templateRepo, jobRepo, repository.NewAnsibleScheduleRepository(db), projectRepo, orgRepo,
 		authService, rbacService, nil, nil, connectionRepo, jobService,
@@ -186,6 +188,27 @@ func refusedForBranch(t *testing.T, what string, kind defaultBranchKind, code in
 	t.Helper()
 	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), kind.branch) {
 		t.Errorf("%s: got %d %s, want 422 naming %s", what, code, raw, kind.branch)
+	}
+}
+
+// A default branch longer than the column is refused like one the caller sends, before anything is
+// stored, and never reaches the database as a failed write.
+func TestDefaultBranch_LongerThanItsColumn(t *testing.T) {
+	f := setupDefaultBranch(t)
+
+	for _, kind := range defaultBranchKinds() {
+		t.Run(kind.name, func(t *testing.T) {
+			code, raw := f.create(t, kind, "long", map[string]any{kind.repository: "acme/long-default"})
+			refusedForBranch(t, "created without a branch on a 256-character default", kind, code, raw)
+
+			named := f.created(t, kind, "long-named", map[string]any{kind.repository: "acme/long-default", kind.branch: "main"})
+			code, raw = f.call(t, http.MethodPatch, kind.item+named,
+				neighbourDocument(t, kind.resourceType, map[string]any{kind.branch: ""}, nil, nil))
+			refusedForBranch(t, "the branch cleared on a 256-character default", kind, code, raw)
+			if got := kind.stored(t, f, named); got != "main" {
+				t.Errorf("after the refused clear: stored %q, want main kept", got)
+			}
+		})
 	}
 }
 

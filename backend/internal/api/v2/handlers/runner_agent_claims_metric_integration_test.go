@@ -11,17 +11,208 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics/metricstest"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"gorm.io/gorm"
 )
 
 const claimsTotal = "stackweaver_work_claims_total"
+
+func TestRunQueueDurationOnFirstClaim(t *testing.T) {
+	f := setupClaimsFixture(t)
+	ws := &models.Workspace{
+		ProjectID: f.projectA, Name: "queue-metrics-" + uuid.NewString(),
+		ExecutionMode: "agent", AgentPoolID: &f.poolA,
+	}
+	if err := f.db.Create(ws).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", ws.ID).Delete(&models.Workspace{}) })
+	allowWorkspace(t, f.db, f.poolA, ws.ID)
+
+	for _, name := range []string{"since_creation", "since_queued_at"} {
+		t.Run(name, func(t *testing.T) {
+			// Give each case a fresh registry even though they use the same authenticated route.
+			f.metrics = metrics.New()
+			f.handler.SetMetrics(f.metrics)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			run := &models.Run{
+				WorkspaceID: ws.ID, Status: models.RunStatusPending,
+				Operation: models.RunOperationPlanOnly, CreatedAt: now.Add(-10 * time.Minute),
+			}
+			queued := run.CreatedAt
+			if name == "since_queued_at" {
+				queued = now.Add(-2 * time.Minute)
+				run.QueuedAt = &queued
+			}
+			if err := repository.NewRunRepository(f.db).Create(run); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				f.db.Where("workspace_id = ?", ws.ID).Delete(&models.StateLock{})
+				f.db.Where("id = ?", run.ID).Delete(&models.Run{})
+			})
+			if run.AgentPoolID == nil || *run.AgentPoolID != f.poolA {
+				t.Fatalf("new run pool = %v, want pool %s stamped at creation", run.AgentPoolID, f.poolA)
+			}
+
+			start := func(want int) {
+				t.Helper()
+				rec := f.do(t, f.token, http.MethodPost, "/jobs/"+run.ID+"/start", runnercontract.JobStartRequest{
+					RunnerID: f.runnerA1.ID.String(), Attempt: 1, Phase: "plan", RunType: "plan",
+				})
+				if rec.Code != want {
+					t.Fatalf("start: HTTP %d, want %d: %s", rec.Code, want, rec.Body)
+				}
+			}
+			f.handler.pauseRegistration = true
+			start(http.StatusServiceUnavailable)
+			f.handler.pauseRegistration = false
+			f.wantQueueSample(t, "tofu_run", 0, 0)
+			start(http.StatusOK)
+			var claimed models.Run
+			if err := f.db.Take(&claimed, "id = ?", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if claimed.DispatchedAt == nil {
+				t.Fatal("the successful claim has no dispatch time")
+			}
+			seconds := claimed.DispatchedAt.Sub(queued).Seconds()
+			f.wantQueueSample(t, "tofu_run", 1, seconds)
+			start(http.StatusOK)
+			f.wantQueueSample(t, "tofu_run", 1, seconds)
+		})
+	}
+}
+
+func TestClaimQueueDurationForAnsibleAndSync(t *testing.T) {
+	for _, kind := range claimKinds {
+		if kind.label == "tofu_run" {
+			continue
+		}
+		t.Run(kind.label, func(t *testing.T) {
+			f := setupClaimsFixture(t)
+			id, table := f.seedStart(t, kind.cfg)
+			queued := time.Now().UTC().Truncate(time.Microsecond).Add(-2 * time.Minute)
+			if err := f.db.Table(table).Where("id = ?", id).Update("queued_at", queued).Error; err != nil {
+				t.Fatal(err)
+			}
+			start := func(attempt int) int {
+				request := f.expected(kind.cfg)
+				request.Attempt = attempt
+				return f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/start", request).Code
+			}
+
+			restore := f.failCommitAfter(t, 0)
+			code := start(1)
+			restore()
+			if code != http.StatusInternalServerError {
+				t.Fatalf("start with failed commit: HTTP %d, want 500", code)
+			}
+			f.wantQueueSample(t, kind.label, 0, 0)
+			if code := start(1); code != http.StatusOK {
+				t.Fatalf("start: HTTP %d, want 200", code)
+			}
+			var stored struct{ StartedAt *time.Time }
+			if err := f.db.Table(table).Select("started_at").Where("id = ?", id).Take(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.StartedAt == nil {
+				t.Fatal("the successful claim has no start time")
+			}
+			seconds := stored.StartedAt.Sub(queued).Seconds()
+			f.wantQueueSample(t, kind.label, 1, seconds)
+			if code := start(1); code != http.StatusOK {
+				t.Fatalf("replayed start: HTTP %d, want 200", code)
+			}
+			f.wantQueueSample(t, kind.label, 1, seconds)
+
+			report := f.startupFailure(kind.cfg)
+			report.Unplaced = true
+			beforeReport := time.Now().Truncate(time.Microsecond)
+			f.complete(t, f.token, id, http.StatusOK, report)
+			var requeued struct{ QueuedAt *time.Time }
+			if err := f.db.Table(table).Select("queued_at").Where("id = ?", id).Take(&requeued).Error; err != nil {
+				t.Fatal(err)
+			}
+			if requeued.QueuedAt == nil || requeued.QueuedAt.Before(beforeReport) {
+				t.Errorf("queued_at after requeue = %v, want the time of the report", requeued.QueuedAt)
+			}
+			if code := start(2); code != http.StatusOK {
+				t.Fatalf("start after requeue: HTTP %d, want 200", code)
+			}
+			if err := f.db.Table(table).Select("started_at").Where("id = ?", id).Take(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.StartedAt == nil || requeued.QueuedAt == nil {
+				t.Fatal("the second claim has no start time or requeue time")
+			}
+			f.wantQueueSample(t, kind.label, 2, seconds+stored.StartedAt.Sub(*requeued.QueuedAt).Seconds())
+		})
+	}
+}
+
+func TestClaimQueueDurationAfterLostCapture(t *testing.T) {
+	f := setupClaimsFixture(t)
+	run, _ := f.seedStart(t, startRouteCases[2])
+	queued := time.Now().UTC().Truncate(time.Microsecond).Add(-2 * time.Minute)
+	item := models.WorkItem{
+		OrganizationID: f.orgA, AgentPoolID: &f.poolA, RunID: &run,
+		Kind: models.WorkItemConfigurationSnapshot, QueuedAt: &queued,
+	}
+	if err := f.db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", item.ID).Delete(&models.WorkItem{}) })
+
+	start := func(attempt int) models.WorkItem {
+		t.Helper()
+		request := f.expected(startRouteCases[1])
+		request.Attempt = attempt
+		if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+item.ID+"/start", request); rec.Code != http.StatusOK {
+			t.Fatalf("starting attempt %d: HTTP %d: %s", attempt, rec.Code, rec.Body)
+		}
+		var claimed models.WorkItem
+		if err := f.db.Take(&claimed, "id = ?", item.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if claimed.StartedAt == nil {
+			t.Fatal("the successful claim has no start time")
+		}
+		return claimed
+	}
+	first := start(1)
+	firstWait := first.StartedAt.Sub(queued).Seconds()
+	f.wantQueueSample(t, "work_item", 1, firstWait)
+
+	runner := f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID)
+	if err := runner.Update("status", models.RunnerStatusOffline).Error; err != nil {
+		t.Fatal(err)
+	}
+	out := f.settle(t)
+	if !slices.Contains(out.RedispatchedWorkItems, item.ID) {
+		t.Fatal("recovery did not return the capture to pending")
+	}
+	var recovered models.WorkItem
+	if err := f.db.Take(&recovered, "id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if recovered.QueuedAt == nil || !recovered.QueuedAt.After(queued) || !recovered.QueuedAt.Equal(recovered.UpdatedAt) {
+		t.Fatalf("queue time after recovery = %v, want the recovery time %v", recovered.QueuedAt, recovered.UpdatedAt)
+	}
+	if err := runner.Update("status", models.RunnerStatusOnline).Error; err != nil {
+		t.Fatal(err)
+	}
+	second := start(2)
+	f.wantQueueSample(t, "work_item", 2, firstWait+second.StartedAt.Sub(*recovered.QueuedAt).Seconds())
+}
 
 // claimsFixture is a claim fixture whose handler counts what it commits.
 type claimsFixture struct {
@@ -34,6 +225,28 @@ func setupClaimsFixture(t *testing.T) claimsFixture {
 	f := claimsFixture{setupClaimRouteFixture(t), metrics.New()}
 	f.handler.SetMetrics(f.metrics)
 	return f
+}
+
+func (f claimsFixture) wantQueueSample(t *testing.T, kind string, count uint64, seconds float64) {
+	t.Helper()
+	scrape := metricstest.Scrape(t, f.metrics.Handler())
+	for _, series := range scrape["stackweaver_work_queue_duration_seconds"].GetMetric() {
+		labels := series.GetLabel()
+		if len(labels) != 1 || labels[0].GetName() != "kind" {
+			t.Fatalf("queue duration labels = %v, want only kind", labels)
+		}
+		if labels[0].GetValue() != kind {
+			continue
+		}
+		h := series.GetHistogram()
+		if h.GetSampleCount() != count || h.GetSampleSum() != seconds {
+			t.Errorf("%s queue duration count = %d, sum = %v, want %d and %v", kind, h.GetSampleCount(), h.GetSampleSum(), count, seconds)
+		}
+		return
+	}
+	if count != 0 {
+		t.Errorf("queue duration has no histogram for %s, want %d sample(s)", kind, count)
+	}
 }
 
 // identifiers are the names and the IDs of what the fixture's reports are about. The guard finds a
@@ -94,17 +307,19 @@ func (f claimsFixture) complete(t *testing.T, token, id string, code int, report
 	}
 }
 
-// failCommits lets every transaction of the handler do its work and then fails its commit.
-func (f claimsFixture) failCommits(t *testing.T) (restore func()) {
+// failCommitAfter lets the handler commit the preceding transactions before injecting a rollback.
+func (f claimsFixture) failCommitAfter(t *testing.T, commitsBeforeFailure int) (restore func()) {
 	t.Helper()
 	original, seen := f.handler.db, false
 	scoped := original.Session(&gorm.Session{NewDB: true, Context: t.Context()})
-	scoped.Statement.ConnPool = &completionCommitPool{ConnPool: original.Statement.ConnPool, seen: &seen}
+	scoped.Statement.ConnPool = &completionCommitPool{
+		ConnPool: original.Statement.ConnPool, seen: &seen, commitsBeforeFailure: commitsBeforeFailure,
+	}
 	f.handler.db = scoped
 	return func() {
 		f.handler.db = original
 		if !seen {
-			t.Error("the report did not reach a commit")
+			t.Error("the handler did not reach a commit")
 		}
 	}
 }
@@ -267,7 +482,7 @@ func TestClaimsMetric_ARolledBackReportCountsNothing(t *testing.T) {
 			f := setupClaimsFixture(t)
 			id, _, token := f.startCompletion(t, kind.cfg)
 			report := runnercontract.JobCompleteRequest{Phase: kind.cfg.phase, Status: "failed"}
-			restore := f.failCommits(t)
+			restore := f.failCommitAfter(t, 0)
 			f.complete(t, token.Token, id, http.StatusInternalServerError, report)
 			restore()
 			f.want(t, "after the failed commit", map[string]float64{})
@@ -276,11 +491,40 @@ func TestClaimsMetric_ARolledBackReportCountsNothing(t *testing.T) {
 		})
 		t.Run(kind.label+" at startup", func(t *testing.T) {
 			f := setupClaimsFixture(t)
-			id, _ := f.seedStart(t, kind.cfg)
-			restore := f.failCommits(t)
-			f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", f.startupFailure(kind.cfg))
+			id, table := f.seedStart(t, kind.cfg)
+			queued := time.Now().UTC().Truncate(time.Microsecond).Add(-2 * time.Minute)
+			if err := f.db.Table(table).Where("id = ?", id).Update("queued_at", queued).Error; err != nil {
+				t.Fatal(err)
+			}
+			report := f.startupFailure(kind.cfg)
+			precedingCommits := 0
+			if kind.label != "work_item" {
+				// Ansible and OpenTofu settle stopped work in a separate transaction before claiming.
+				precedingCommits = 1
+			}
+			restore := f.failCommitAfter(t, precedingCommits)
+			f.complete(t, f.token, id, http.StatusInternalServerError, report)
 			restore()
 			f.want(t, "after the failed commit", map[string]float64{})
+			f.wantQueueSample(t, kind.label, 0, 0)
+
+			f.complete(t, f.token, id, http.StatusOK, report)
+			f.want(t, "after the retry", map[string]float64{kind.label + " failed": 1})
+			claimTime := "started_at"
+			if kind.label == "tofu_run" {
+				claimTime = "dispatched_at"
+			}
+			var stored struct{ ClaimedAt *time.Time }
+			if err := f.db.Table(table).Select(claimTime+" AS claimed_at").Where("id = ?", id).Take(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.ClaimedAt == nil {
+				t.Fatal("the successful startup failure report has no claim time")
+			}
+			seconds := stored.ClaimedAt.Sub(queued).Seconds()
+			f.wantQueueSample(t, kind.label, 1, seconds)
+			f.complete(t, f.token, id, http.StatusConflict, report)
+			f.wantQueueSample(t, kind.label, 1, seconds)
 		})
 	}
 }

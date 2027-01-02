@@ -44,7 +44,7 @@ func TestOrganizationCacheLimit_AboveTheDeploymentIsForAPlatformAdmin(t *testing
 	orgRepo := repository.NewOrganizationRepository(f.db)
 	teamRepo := repository.NewTeamRepository(f.db)
 	projectRepo := repository.NewProjectRepository(f.db)
-	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil,
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil,
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
 	h.SetPlatformAdmin(f.admins)
 	r := platformAdminRouter()

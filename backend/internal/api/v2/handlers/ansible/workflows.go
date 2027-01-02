@@ -133,46 +133,52 @@ type UpdateWorkflowRequest struct {
 	} `json:"data"`
 }
 
+// nodeWriteAttributes is what a request that creates a step says about it.
+type nodeWriteAttributes struct {
+	NodeType               string  `json:"node-type" doc:"Required. Omission returns 422. Use job_template, inventory_sync or approval."`
+	Identifier             string  `json:"identifier" doc:"Required. A blank identifier returns 422."`
+	PositionX              float64 `json:"position-x"`
+	PositionY              float64 `json:"position-y"`
+	ExtraVars              string  `json:"extra-vars"`
+	Limit                  string  `json:"limit"`
+	Tags                   string  `json:"tags"`
+	SkipTags               string  `json:"skip-tags"`
+	Verbosity              int     `json:"verbosity"`
+	AllParentsMustConverge bool    `json:"all-parents-must-converge"`
+	ApprovalTimeout        int     `json:"approval-timeout"`
+	ApprovalMessage        string  `json:"approval-message"`
+}
+
+// nodeWriteRelationships is what a step names in a request that creates it.
+type nodeWriteRelationships struct {
+	JobTemplate struct {
+		Data *struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	} `json:"job-template"`
+	Inventory struct {
+		Data *struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	} `json:"inventory"`
+	Credential struct {
+		Data *struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	} `json:"credential"`
+	// InventorySource is the source an inventory_sync node syncs (#1057).
+	InventorySource struct {
+		Data *struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	} `json:"inventory-source"`
+}
+
 type CreateNodeRequest struct {
 	Data *struct {
-		Type       string `json:"type" doc:"Send ansible-workflow-nodes. A missing or different type returns 400."`
-		Attributes struct {
-			NodeType               string  `json:"node-type" doc:"Required. Omission returns 422. Use job_template, inventory_sync or approval."`
-			Identifier             string  `json:"identifier" doc:"Required. A blank identifier returns 422."`
-			PositionX              float64 `json:"position-x"`
-			PositionY              float64 `json:"position-y"`
-			ExtraVars              string  `json:"extra-vars"`
-			Limit                  string  `json:"limit"`
-			Tags                   string  `json:"tags"`
-			SkipTags               string  `json:"skip-tags"`
-			Verbosity              int     `json:"verbosity"`
-			AllParentsMustConverge bool    `json:"all-parents-must-converge"`
-			ApprovalTimeout        int     `json:"approval-timeout"`
-			ApprovalMessage        string  `json:"approval-message"`
-		} `json:"attributes"`
-		Relationships struct {
-			JobTemplate struct {
-				Data *struct {
-					ID string `json:"id"`
-				} `json:"data"`
-			} `json:"job-template"`
-			Inventory struct {
-				Data *struct {
-					ID string `json:"id"`
-				} `json:"data"`
-			} `json:"inventory"`
-			Credential struct {
-				Data *struct {
-					ID string `json:"id"`
-				} `json:"data"`
-			} `json:"credential"`
-			// InventorySource is the source an inventory_sync node syncs (#1057).
-			InventorySource struct {
-				Data *struct {
-					ID string `json:"id"`
-				} `json:"data"`
-			} `json:"inventory-source"`
-		} `json:"relationships"`
+		Type          string                 `json:"type" doc:"Send ansible-workflow-nodes. A missing or different type returns 400."`
+		Attributes    nodeWriteAttributes    `json:"attributes"`
+		Relationships nodeWriteRelationships `json:"relationships"`
 	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
 }
 
@@ -237,6 +243,24 @@ func bindNodeWrite(c *gin.Context, req any) bool {
 		}
 	}
 	return nodeSourceModeAccepted(c, probe)
+}
+
+// bindWithProbe binds the request document into req and reads the same bytes into probe, for members the
+// API reference does not list. It writes the refusal itself and returns false.
+func bindWithProbe(c *gin.Context, req jsonapi.TypedDocument, resourceType string, probe any) bool {
+	var body bytes.Buffer
+	originalBody := c.Request.Body
+	c.Request.Body = io.NopCloser(io.TeeReader(originalBody, &body))
+	bound := jsonapi.BindDocument(c, req, resourceType)
+	c.Request.Body = originalBody
+	if !bound {
+		return false
+	}
+	if err := json.NewDecoder(&body).Decode(probe); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return false
+	}
+	return true
 }
 
 func nodeSourceModeAccepted(c *gin.Context, probe nodeSourceModeProbe) bool {
@@ -465,12 +489,11 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		// No project relationship: fall back to the org's default project
 		// (mirrors inventory creation). Without this the insert violates the
 		// project foreign key.
-		defaultProject, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
-		if err != nil {
+		if org.DefaultProjectID == nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "A project relationship is required (no default project exists)")
 			return
 		}
-		workflow.ProjectID = defaultProject.ID
+		workflow.ProjectID = *org.DefaultProjectID
 	}
 
 	if req.Data.Relationships.Inventory.Data != nil {
@@ -486,6 +509,10 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	// the project and the inventory the document names, which must be that organization's too:
 	// the workflow's own permissions are derived from its project.
 	if !referentsAccepted(c, h.engine.CheckWorkflowReferents(c.Request.Context(), workflow), "Failed to create workflow") {
+		return
+	}
+
+	if answeredRefusedFields(c, ansible.CheckLimitLength(workflow.Limit), attributePointer) {
 		return
 	}
 
@@ -512,11 +539,12 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 		return
 	}
 
-	workflow, edges, err := h.workflowRepo.GetByIDWithEdges(id)
+	stored, err := h.workflowRepo.ReadGraph(c.Request.Context(), id)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow not found")
+		jsonapi.WriteLookupError(c, err, "Workflow not found")
 		return
 	}
+	workflow := stored.Workflow
 
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -534,18 +562,49 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 		return
 	}
 
-	response := formatWorkflowResponse(workflow)
+	permissions, err := h.workflowPermissions(c.Request.Context(), user.ID, workflow)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	writeWorkflowGraph(c, stored, permissions)
+}
 
-	// Add nodes and edges
+// workflowPermissions is what the caller may do with the workflow.
+func (h *WorkflowHandler) workflowPermissions(ctx context.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow) (*WorkflowPermissions, error) {
+	var held WorkflowPermissions
+	for permission, into := range map[rbac.Permission]*bool{
+		rbac.PermissionAnsibleJobTemplateWrite: &held.CanUpdate,
+		rbac.PermissionAnsibleJobExecute:       &held.CanLaunch,
+	} {
+		allowed, err := h.checkWorkflowPermission(ctx, userID, workflow, permission)
+		if err != nil {
+			return nil, err
+		}
+		*into = allowed
+	}
+	return &held, nil
+}
+
+// writeWorkflowGraph answers with the workflow, its steps and links, what the caller may do with it, and
+// the revision a save of the whole graph names.
+func writeWorkflowGraph(c *gin.Context, stored *repository.StoredWorkflowGraph, permissions *WorkflowPermissions) {
+	workflow, edges := stored.Workflow, stored.Edges
+	response := formatWorkflowResponse(workflow)
+	response.Attributes.GraphRevision = ansible.GraphRevision(workflow.Nodes, edges)
+	response.Attributes.Permissions = permissions
+
 	nodesData := make([]jsonapi.Resource[WorkflowNodeAttributes], len(workflow.Nodes))
-	for i, node := range workflow.Nodes {
-		nodesData[i] = formatNodeResponse(&node)
+	for i := range workflow.Nodes {
+		node := &workflow.Nodes[i]
+		nodesData[i] = formatNodeResponse(node)
+		nodesData[i].Attributes.InventorySourceDeleted = node.InventorySourceID != nil && !stored.Sources[*node.InventorySourceID]
 	}
 	response.Relationships.Nodes = &WorkflowNodesRelationship{Data: nodesData}
 
 	edgesData := make([]jsonapi.Resource[WorkflowEdgeAttributes], len(edges))
-	for i, edge := range edges {
-		edgesData[i] = formatEdgeResponse(&edge)
+	for i := range edges {
+		edgesData[i] = formatEdgeResponse(&edges[i])
 	}
 	response.Relationships.Edges = &WorkflowEdgesRelationship{Data: edgesData}
 
@@ -775,21 +834,15 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	}
 
 	var req CreateNodeRequest
-	// Keep the bytes read by the binder so the source-mode check can read the same document.
-	var body bytes.Buffer
-	originalBody := c.Request.Body
-	c.Request.Body = io.NopCloser(io.TeeReader(originalBody, &body))
-	bound := jsonapi.BindDocument(c, &req, "ansible-workflow-nodes")
-	c.Request.Body = originalBody
-	if !bound {
-		return
-	}
 	var probe nodeSourceModeProbe
-	if err := json.NewDecoder(&body).Decode(&probe); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	if !bindWithProbe(c, &req, "ansible-workflow-nodes", &probe) {
 		return
 	}
 	if !nodeSourceModeAccepted(c, probe) {
+		return
+	}
+	if req.Data.Attributes.ApprovalTimeout < 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "approval-timeout", "approval-timeout must be zero or greater")
 		return
 	}
 	if req.Data.Attributes.NodeType == "" {
@@ -817,6 +870,11 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 			"node-type must be one of %s, %s, %s",
 			models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeInventorySync, models.WorkflowNodeTypeApproval,
 		))
+		return
+	}
+
+	if req.Data.Attributes.ApprovalTimeout > ansible.MaxApprovalTimeout {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "approval-timeout", fmt.Sprintf("approval-timeout can be at most %d seconds", ansible.MaxApprovalTimeout))
 		return
 	}
 

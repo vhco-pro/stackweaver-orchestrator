@@ -113,6 +113,32 @@ func TestHostPort_CreateUpdateReadAndRender(t *testing.T) {
 		})
 	}
 
+	t.Run("refuses long host names on create and update", func(t *testing.T) {
+		name := strings.Repeat("a", 256)
+		code, body := post(t, map[string]any{"name": name, "hostname": "192.0.2.10"})
+		if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "name must be at most 255 characters") {
+			t.Errorf("POST = %d (%s), want 422 with the name maximum", code, body)
+		}
+		code, body = patch(t, createdIDs["missing"], map[string]any{"name": name})
+		if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "name must be at most 255 characters") {
+			t.Errorf("PATCH = %d (%s), want 422 with the name maximum", code, body)
+		}
+	})
+
+	t.Run("refuses long host addresses on create and update", func(t *testing.T) {
+		address := strings.Repeat("a", 256)
+		code, body := post(t, map[string]any{"name": "short-host", "hostname": address})
+		t.Run("create", func(t *testing.T) {
+			assertStatus(t, "host create", code, body, http.StatusUnprocessableEntity)
+			assertPointers(t, "host create", body, "/data/attributes/hostname")
+		})
+		code, body = patch(t, createdIDs["missing"], map[string]any{"hostname": address})
+		t.Run("update", func(t *testing.T) {
+			assertStatus(t, "host update", code, body, http.StatusUnprocessableEntity)
+			assertPointers(t, "host update", body, "/data/attributes/hostname")
+		})
+	})
+
 	// 2. List returns null for none and the number for set ports.
 	listCode, listBody := storedAsSentCall(t, router, http.MethodGet, "/api/v2/ansible/inventories/"+f.inventoryID+"/hosts?page[size]=100", f.owner.ID, "")
 	if listCode != http.StatusOK {
@@ -135,7 +161,7 @@ func TestHostPort_CreateUpdateReadAndRender(t *testing.T) {
 	assertPortJSON(t, "LIST explicit-22", listedByID[createdIDs["explicit-22"]], "22")
 
 	// 3. Rendering: missing/null render without ansible_port; 22 and 2222 render with ansible_port.
-	asJSON, err := inventoryService.GenerateInventoryJSON(inventoryID)
+	asJSON, err := inventoryService.GenerateInventoryJSON(t.Context(), inventoryID)
 	if err != nil {
 		t.Fatalf("generating JSON inventory: %v", err)
 	}
@@ -159,7 +185,7 @@ func TestHostPort_CreateUpdateReadAndRender(t *testing.T) {
 		t.Errorf("port-2222 host rendered ansible_port = %v, want 2222", got)
 	}
 
-	asINI, err := inventoryService.GenerateInventoryINI(inventoryID)
+	asINI, err := inventoryService.GenerateInventoryINI(t.Context(), inventoryID)
 	if err != nil {
 		t.Fatalf("generating INI inventory: %v", err)
 	}

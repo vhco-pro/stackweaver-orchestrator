@@ -1,0 +1,19 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/ansible/workflows/:id/graph",
+  "case": "node-not-valid",
+  "summary": "A node is not valid, here because its time limit is too large.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "approval-timeout can be at most 2147483647 seconds",
+        "source": {
+          "pointer": "/data/relationships/nodes/data/2/attributes/approval-timeout"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

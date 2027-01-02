@@ -185,7 +185,7 @@ func TestGroupParent_OwnInventoryIsAccepted(t *testing.T) {
 	}
 
 	// The parent's inventory lists both as its children.
-	rendered, err := f.inventories.GenerateInventoryJSON(f.inventory)
+	rendered, err := f.inventories.GenerateInventoryJSON(t.Context(), f.inventory)
 	if err != nil {
 		t.Fatalf("rendering the inventory: %v", err)
 	}
@@ -202,11 +202,11 @@ func TestGroupParent_StoredRowIsNotTrusted(t *testing.T) {
 	f.exec(t, "UPDATE ansible_inventory_groups SET parent_id = ? WHERE id = ?", f.other.ID, f.own.ID)
 
 	t.Run("the rendered inventory does not list the group", func(t *testing.T) {
-		asJSON, err := f.inventories.GenerateInventoryJSON(f.otherInventory)
+		asJSON, err := f.inventories.GenerateInventoryJSON(t.Context(), f.otherInventory)
 		if err != nil {
 			t.Fatalf("rendering the other organization's inventory as JSON: %v", err)
 		}
-		asINI, err := f.inventories.GenerateInventoryINI(f.otherInventory)
+		asINI, err := f.inventories.GenerateInventoryINI(t.Context(), f.otherInventory)
 		if err != nil {
 			t.Fatalf("rendering the other organization's inventory as INI: %v", err)
 		}
@@ -266,5 +266,20 @@ func TestGroupParent_ADescendantIsRefused(t *testing.T) {
 	}
 	if got := f.parentOf(t, f.own.ID); got != "" {
 		t.Errorf("the group hangs under %q, want no parent", got)
+	}
+}
+
+func TestGroupNameLength_CreateAndUpdate(t *testing.T) {
+	f := setupGroupParents(t)
+	doc := neighbourDocument(t, "ansible-groups", map[string]any{"name": strings.Repeat("a", 256)}, nil, nil)
+	for _, write := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v2/ansible/inventories/" + f.inventoryID + "/groups"},
+		{http.MethodPatch, "/api/v2/ansible/groups/" + f.own.ID.String()},
+	} {
+		t.Run(write.method, func(t *testing.T) {
+			code, body := f.send(t, write.method, write.path, doc)
+			assertStatus(t, "group write", code, body, http.StatusUnprocessableEntity)
+			assertPointers(t, "group write", body, "/data/attributes/name")
+		})
 	}
 }

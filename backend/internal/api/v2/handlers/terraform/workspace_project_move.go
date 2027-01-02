@@ -168,11 +168,7 @@ func (h *WorkspaceHandlerV2) maybeMoveWorkspace(c *gin.Context, routed *models.W
 		if linked {
 			h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, moved), moved.VCSRepository)
 		}
-		if byName {
-			jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, moved))
-		} else {
-			jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, moved))
-		}
+		h.writeWorkspaceMutationResponse(c, http.StatusOK, moved, !byName)
 	case errors.Is(err, errWorkspaceMoveAnswered):
 	case errors.As(err, &gitSource):
 		writeInvalidGitSource(c, gitSource)

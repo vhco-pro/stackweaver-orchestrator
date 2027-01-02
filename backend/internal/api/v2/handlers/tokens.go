@@ -5,6 +5,7 @@ package handlers
 import (
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -96,6 +97,9 @@ func (h *TokenHandlerV2) Create(c *gin.Context) {
 		}
 		scopes = []string{apikey.PlatformAdminScope}
 	}
+	if tokenDescriptionTooLong(c, req.Description) {
+		return
+	}
 	apiKey, tokenString, err := h.apiKeyService.CreateUserTokenWithScopes(user.ID, req.Description, req.ExpiresAt, scopes)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create token")
@@ -115,6 +119,14 @@ func (h *TokenHandlerV2) Create(c *gin.Context) {
 			PlatformAdminToken: carriesPlatformAdmin(apiKey.Scopes),
 		},
 	})
+}
+
+func tokenDescriptionTooLong(c *gin.Context, description string) bool {
+	if utf8.RuneCountInString(description) <= 255 {
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", "description", "description must be at most 255 characters")
+	return true
 }
 
 // List lists all user-bound tokens for the authenticated user

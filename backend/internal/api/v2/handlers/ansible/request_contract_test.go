@@ -19,6 +19,7 @@ package ansible
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,7 +120,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	org := &models.Organization{ID: uuid.New(), Name: "reqc-" + sfx}
 	owner := &models.User{ID: uuid.New(), ZitadelSubject: "reqc-own-" + sfx, Email: "reqc-own-" + sfx + "@test.local"}
 	team := &models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: "owners"}
-	project := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "reqc-proj-" + sfx}
+	project := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "default"}
 	admin := "admin"
 	inventory := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project.ID, Name: "reqc-inv-" + sfx, Type: models.InventoryTypeStatic}
 	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inventory.ID, Name: "host"}
@@ -145,6 +146,10 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatalf("seeding %T: %v", row, err)
 		}
+	}
+
+	if err := db.Model(org).UpdateColumn("default_project_id", project.ID).Error; err != nil {
+		t.Fatalf("setting the fixture's default project: %v", err)
 	}
 
 	t.Cleanup(func() {
@@ -607,4 +612,170 @@ func TestAnsibleRequestContract(t *testing.T) {
 		f.refused(t, http.MethodPost, "/ansible/job-templates/"+f.templateID+"/vars",
 			`{"data":{"type":"variables","attributes":{"key":"k","value":"v"}}}`, wrongType("data", "vars", "variables"))
 	})
+}
+
+func TestAnsibleWriteFieldLengths(t *testing.T) {
+	f := setupRequestContract(t)
+	org := "/organizations/" + f.orgName + "/ansible"
+	inventory := "/ansible/inventories/" + f.inventoryID
+	template := "/ansible/job-templates/" + f.templateID
+	templateRefs := map[string]string{"playbook": f.playbookID, "inventory": f.inventoryID}
+	project := map[string]string{"project": f.projectID}
+	otherName := map[string]any{"name": "length-test-" + f.orgName}
+	constructed := one(t, f.accepted(t, http.MethodPost, org+"/inventories",
+		neighbourDocument(t, "ansible-inventories", map[string]any{
+			"name": "constructed-" + f.orgName, "inventory-type": "constructed", "input-inventory-ids": []string{f.inventoryID},
+		}, project, nil), http.StatusCreated), "ansible-inventories")
+	t.Cleanup(func() {
+		if err := f.db.Where("id = ?", constructed.ID).Delete(&models.AnsibleInventory{}).Error; err != nil {
+			t.Errorf("cleaning up the constructed inventory: %v", err)
+		}
+	})
+
+	longName := strings.Repeat("x", 256)
+	long500, long255, long100 := strings.Repeat("x", 501), strings.Repeat("x", 256), strings.Repeat("x", 101)
+	sources := "/ansible/inventories/" + f.inventoryID + "/sources"
+	newSource := map[string]any{"name": "long-option-" + f.orgName, "source-type": "aws"}
+	azure := map[string]any{"name": "long-azure-" + f.orgName, "credential-type": "azure"}
+	discovery := org + "/playbooks/actions/"
+	registration := map[string]any{
+		"project-id": f.projectID, "vcs-connection-id": f.connectionID,
+		"repository": "acme/infra", "branch": "main", "path": "site.yml", "source-mode": "cached",
+	}
+	bulkImport := map[string]any{
+		"project-id": f.projectID, "vcs-connection-id": f.connectionID,
+		"repository": "acme/infra", "branch": "main", "source-mode": "cached",
+		"playbooks": []map[string]string{{"path": "site.yml"}},
+	}
+	notification := map[string]any{
+		"name": longName, "notification-type": "webhook", "config": map[string]string{"url": "https://example.test/hook"},
+	}
+	for _, tc := range []struct {
+		name, method, path, kind, field, value string
+		attrs                                  map[string]any
+		refs                                   map[string]string
+	}{
+		{"template name on create", http.MethodPost, org + "/job-templates", "ansible-job-templates", "name", longName, nil, templateRefs},
+		{"template name on update", http.MethodPatch, template, "ansible-job-templates", "name", longName, nil, nil},
+		{"schedule name on update", http.MethodPatch, "/ansible/schedules/" + f.scheduleID, "schedules", "name", longName, nil, nil},
+		{"playbook name on create", http.MethodPost, org + "/playbooks", "ansible-playbooks", "name", longName, nil, project},
+		{"playbook name on update", http.MethodPatch, "/ansible/playbooks/" + f.playbookID, "ansible-playbooks", "name", longName, nil, nil},
+		{"inventory name on create", http.MethodPost, org + "/inventories", "ansible-inventories", "name", longName, nil, project},
+		{"inventory name on update", http.MethodPatch, inventory, "ansible-inventories", "name", longName, nil, nil},
+		{"credential name on create", http.MethodPost, org + "/credentials", "ansible-credentials", "name", longName, map[string]any{"credential-type": "ssh"}, project},
+		{"credential name on update", http.MethodPatch, "/ansible/credentials/" + f.credentialID, "ansible-credentials", "name", longName, nil, nil},
+		{"inventory source name on update", http.MethodPatch, "/ansible/inventory-sources/" + f.sourceID, "inventory-sources", "name", longName, nil, nil},
+		{"constructed limit on create", http.MethodPost, org + "/inventories", "ansible-inventories", "constructed-limit", strings.Repeat("x", 501), map[string]any{"name": "long-limit-" + f.orgName, "inventory-type": "constructed", "input-inventory-ids": []string{f.inventoryID}}, project},
+		{"constructed limit on update", http.MethodPatch, "/ansible/inventories/" + constructed.ID, "ansible-inventories", "constructed-limit", strings.Repeat("x", 501), nil, nil},
+		{"notification name on create", http.MethodPost, org + "/notification-templates", "ansible-notification-templates", "name", longName, notification, nil},
+		{"notification name on update", http.MethodPatch, "/ansible/notification-templates/" + f.channelID, "ansible-notification-templates", "name", longName, nil, nil},
+		{"credential username on create", http.MethodPost, org + "/credentials", "ansible-credentials", "username", long255, map[string]any{"name": "long-user-" + f.orgName, "credential-type": "ssh"}, project},
+		{"credential username on update", http.MethodPatch, "/ansible/credentials/" + f.credentialID, "ansible-credentials", "username", long255, nil, nil},
+		{"credential tenant on create", http.MethodPost, org + "/credentials", "ansible-credentials", "azure-tenant-id", long100, azure, project},
+		{"credential tenant on update", http.MethodPatch, "/ansible/credentials/" + f.credentialID, "ansible-credentials", "azure-tenant-id", long100, nil, nil},
+		{"credential client on create", http.MethodPost, org + "/credentials", "ansible-credentials", "azure-client-id", long100, azure, project},
+		{"credential client on update", http.MethodPatch, "/ansible/credentials/" + f.credentialID, "ansible-credentials", "azure-client-id", long100, nil, nil},
+		{"source tag grouping on create", http.MethodPost, sources, "inventory-sources", "group-by-tag", long255, newSource, nil},
+		{"source tag grouping on update", http.MethodPatch, "/ansible/inventory-sources/" + f.sourceID, "inventory-sources", "group-by-tag", long255, nil, nil},
+		{"source address on create", http.MethodPost, sources, "inventory-sources", "hostname-var", long100, newSource, nil},
+		{"source address on update", http.MethodPatch, "/ansible/inventory-sources/" + f.sourceID, "inventory-sources", "hostname-var", long100, nil, nil},
+		{"playbook repository on create", http.MethodPost, org + "/playbooks", "ansible-playbooks", "vcs-repository", long500, otherName, project},
+		{"playbook repository on update", http.MethodPatch, "/ansible/playbooks/" + f.playbookID, "ansible-playbooks", "vcs-repository", long500, nil, nil},
+		{"playbook branch on create", http.MethodPost, org + "/playbooks", "ansible-playbooks", "vcs-branch", long255, otherName, project},
+		{"playbook branch on update", http.MethodPatch, "/ansible/playbooks/" + f.playbookID, "ansible-playbooks", "vcs-branch", long255, nil, nil},
+		{"playbook path on create", http.MethodPost, org + "/playbooks", "ansible-playbooks", "playbook-path", long500, otherName, project},
+		{"playbook path on update", http.MethodPatch, "/ansible/playbooks/" + f.playbookID, "ansible-playbooks", "playbook-path", long500, nil, nil},
+		{"inventory repository on create", http.MethodPost, org + "/inventories", "ansible-inventories", "vcs-repository", long500, otherName, project},
+		{"inventory repository on update", http.MethodPatch, inventory, "ansible-inventories", "vcs-repository", long500, nil, nil},
+		{"inventory branch on create", http.MethodPost, org + "/inventories", "ansible-inventories", "vcs-branch", long255, otherName, project},
+		{"inventory branch on update", http.MethodPatch, inventory, "ansible-inventories", "vcs-branch", long255, nil, nil},
+		{"inventory path on create", http.MethodPost, org + "/inventories", "ansible-inventories", "inventory-path", long500, otherName, project},
+		{"inventory path on update", http.MethodPatch, inventory, "ansible-inventories", "inventory-path", long500, nil, nil},
+		{"registered repository on find or create", http.MethodPost, discovery + "find-or-create", "ansible-playbooks", "repository", long500, registration, nil},
+		{"registered branch on find or create", http.MethodPost, discovery + "find-or-create", "ansible-playbooks", "branch", long255, registration, nil},
+		{"registered path on find or create", http.MethodPost, discovery + "find-or-create", "ansible-playbooks", "path", long500, registration, nil},
+		{"registered repository on bulk import", http.MethodPost, discovery + "bulk-import", "ansible-playbooks", "repository", long500, bulkImport, nil},
+		{"registered branch on bulk import", http.MethodPost, discovery + "bulk-import", "ansible-playbooks", "branch", long255, bulkImport, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attrs := make(map[string]any)
+			for k, v := range tc.attrs {
+				attrs[k] = v
+			}
+			attrs[tc.field] = tc.value
+			code, _, body := f.call(t, tc.method, tc.path, neighbourDocument(t, tc.kind, attrs, tc.refs, nil))
+			assertStatus(t, tc.name, code, body, http.StatusUnprocessableEntity)
+			assertPointers(t, tc.name, body, "/data/attributes/"+tc.field)
+			if want := fmt.Sprintf("must be at most %d characters", len(tc.value)-1); !strings.Contains(answeredErrors(t, tc.name, body)[0].Detail, want) {
+				t.Errorf("the error should include %q: %s", want, body)
+			}
+		})
+	}
+}
+
+func TestPlaybookImportRefusesLongRequestedName(t *testing.T) {
+	f := setupRequestContract(t)
+	path := "/organizations/" + f.orgName + "/ansible/playbooks/actions/"
+	attrs := map[string]any{
+		"project-id": f.projectID, "vcs-connection-id": f.connectionID,
+		"repository": "acme/infra", "branch": "main", "source-mode": "cached",
+	}
+	const detail = "name must be at most 255 characters"
+	longName := strings.Repeat("x", 256)
+
+	t.Run("find or create", func(t *testing.T) {
+		attrs["path"] = "site.yml"
+		attrs["name"] = longName
+		code, _, body := f.call(t, http.MethodPost, path+"find-or-create", neighbourDocument(t, "ansible-playbooks", attrs, nil, nil))
+		assertStatus(t, "find or create", code, body, http.StatusUnprocessableEntity)
+		assertPointers(t, "find or create", body, "/data/attributes/name")
+		if got := answeredErrors(t, "find or create", body)[0].Detail; got != detail {
+			t.Errorf("name error = %q, want %q", got, detail)
+		}
+		delete(attrs, "path")
+		delete(attrs, "name")
+	})
+
+	t.Run("bulk import", func(t *testing.T) {
+		attrs["playbooks"] = []map[string]string{{"path": "site.yml", "name": longName}, {"path": "deploy.yml"}}
+		doc := f.accepted(t, http.MethodPost, path+"bulk-import", neighbourDocument(t, "ansible-playbooks", attrs, nil, nil), http.StatusOK)
+		var meta BulkImportMeta
+		raw, err := json.Marshal(doc.Meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			t.Fatal(err)
+		}
+		if meta.Created != 1 || meta.Failed != 1 || len(meta.FailedRows) != 1 ||
+			meta.FailedRows[0] != (BulkImportFailure{Path: "site.yml", Error: detail}) {
+			t.Errorf("bulk import meta = %+v, want one created and one named length error", meta)
+		}
+	})
+}
+
+// A bulk import row whose path no playbook could store fails alone, naming the limit; the other rows
+// are still registered.
+func TestPlaybookImportRefusesLongPath(t *testing.T) {
+	f := setupRequestContract(t)
+	longPath := strings.Repeat("x", 501)
+	attrs := map[string]any{
+		"project-id": f.projectID, "vcs-connection-id": f.connectionID,
+		"repository": "acme/infra", "branch": "main", "source-mode": "cached",
+		"playbooks": []map[string]string{{"path": longPath}, {"path": "deploy.yml"}},
+	}
+	path := "/organizations/" + f.orgName + "/ansible/playbooks/actions/bulk-import"
+	doc := f.accepted(t, http.MethodPost, path, neighbourDocument(t, "ansible-playbooks", attrs, nil, nil), http.StatusOK)
+	var meta BulkImportMeta
+	raw, err := json.Marshal(doc.Meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	want := BulkImportFailure{Path: longPath, Error: "path must be at most 500 characters"}
+	if meta.Created != 1 || meta.Failed != 1 || len(meta.FailedRows) != 1 || meta.FailedRows[0] != want {
+		t.Errorf("bulk import meta = %+v, want one created and one named length error", meta)
+	}
 }

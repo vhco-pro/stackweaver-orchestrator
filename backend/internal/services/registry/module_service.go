@@ -102,7 +102,7 @@ func (s *ModuleService) GetModuleVersion(namespace, name, provider, version stri
 // The caller closes it. The archive is the one that row names, whatever is published at the
 // version's address by the time it is read.
 func (s *ModuleService) OpenArchiveOf(ctx context.Context, moduleVersion *models.ModuleVersion) (io.ReadCloser, error) {
-	if moduleVersion.TarballPath == "" {
+	if moduleVersion.TarballPath == "" || s.storage == nil {
 		return nil, ErrModuleVersionNotAvailable
 	}
 	archive, err := s.storage.GetStream(ctx, moduleVersion.TarballPath)

@@ -233,7 +233,7 @@ func (r *dbOrgResolver) ByPreparationID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByRunTriggerID(id string) (uuid.UUID, error) {
-	rt, err := r.runTrigger.GetByID(id)
+	rt, err := r.runTrigger.GetStoredByID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}

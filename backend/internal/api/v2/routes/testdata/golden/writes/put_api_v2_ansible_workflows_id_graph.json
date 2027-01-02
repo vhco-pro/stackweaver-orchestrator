@@ -1,0 +1,527 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/ansible/workflows/:id/graph",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "graph-revision": "44e1d2876edcb066bfe21d3186573fa555d8336a715e34aaa4c1e2549f01c454"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "edges": {
+            "data": [
+              {
+                "attributes": {
+                  "condition": "on_success"
+                },
+                "relationships": {
+                  "source-node": {
+                    "data": {
+                      "id": "\u003cuuid\u003e",
+                      "type": "ansible-workflow-nodes"
+                    }
+                  },
+                  "target-node": {
+                    "data": {
+                      "lid": "gate",
+                      "type": "ansible-workflow-nodes"
+                    }
+                  }
+                },
+                "type": "ansible-workflow-edges"
+              }
+            ]
+          },
+          "nodes": {
+            "data": [
+              {
+                "attributes": {
+                  "all-parents-must-converge": false,
+                  "approval-message": "",
+                  "approval-timeout": 0,
+                  "created-at": "\u003ctimestamp\u003e",
+                  "extra-vars": "{}",
+                  "identifier": "patch",
+                  "job-template-name": "patch-linux-fleet",
+                  "limit": "",
+                  "node-type": "job_template",
+                  "position-x": 0,
+                  "position-y": 0,
+                  "skip-tags": "",
+                  "tags": "",
+                  "verbosity": 0
+                },
+                "id": "\u003cuuid\u003e",
+                "relationships": {
+                  "job-template": {
+                    "data": {
+                      "id": "\u003cuuid\u003e",
+                      "type": "ansible-job-templates"
+                    }
+                  },
+                  "workflow": {
+                    "data": {
+                      "id": "\u003cuuid\u003e",
+                      "type": "ansible-workflows"
+                    }
+                  }
+                },
+                "type": "ansible-workflow-nodes"
+              },
+              {
+                "attributes": {
+                  "all-parents-must-converge": false,
+                  "approval-message": "",
+                  "approval-timeout": 0,
+                  "created-at": "\u003ctimestamp\u003e",
+                  "extra-vars": "{}",
+                  "identifier": "refresh-inventory",
+                  "limit": "",
+                  "node-type": "inventory_sync",
+                  "position-x": 0,
+                  "position-y": 0,
+                  "skip-tags": "",
+                  "tags": "",
+                  "verbosity": 0
+                },
+                "id": "\u003cuuid\u003e",
+                "relationships": {
+                  "inventory-source": {
+                    "data": {
+                      "id": "\u003cuuid\u003e",
+                      "type": "inventory-sources"
+                    }
+                  },
+                  "workflow": {
+                    "data": {
+                      "id": "\u003cuuid\u003e",
+                      "type": "ansible-workflows"
+                    }
+                  }
+                },
+                "type": "ansible-workflow-nodes"
+              },
+              {
+                "attributes": {
+                  "approval-message": "Continue?",
+                  "approval-timeout": 3600,
+                  "identifier": "gate",
+                  "node-type": "approval"
+                },
+                "lid": "gate",
+                "type": "ansible-workflow-nodes"
+              }
+            ]
+          }
+        },
+        "type": "ansible-workflows"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "graph-revision": {
+                  "type": "string",
+                  "description": "Required. The graph-revision of the workflow as it was read. One that is no longer stored returns 409 and changes nothing."
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "description": "A nonempty ID must identify the workflow selected by the URL."
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "edges": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Required. At most 2,000 links. A stored link that is not listed is deleted.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "condition": {
+                                "type": "string",
+                                "description": "One of on_success, on_failure and always. Omission means on_success."
+                              }
+                            }
+                          },
+                          "relationships": {
+                            "type": "object",
+                            "properties": {
+                              "source-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "lid": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "target-node": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "lid": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string",
+                            "description": "Send ansible-workflow-edges."
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "nodes": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "description": "Required. At most 500 steps. A stored step that is not listed is deleted.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "attributes": {
+                            "type": "object",
+                            "properties": {
+                              "all-parents-must-converge": {
+                                "type": "boolean"
+                              },
+                              "approval-message": {
+                                "type": "string"
+                              },
+                              "approval-timeout": {
+                                "type": "integer"
+                              },
+                              "extra-vars": {
+                                "type": "string"
+                              },
+                              "identifier": {
+                                "type": "string",
+                                "description": "Required. A blank identifier returns 422."
+                              },
+                              "limit": {
+                                "type": "string"
+                              },
+                              "node-type": {
+                                "type": "string",
+                                "description": "Required. Omission returns 422. Use job_template, inventory_sync or approval."
+                              },
+                              "position-x": {
+                                "type": "number"
+                              },
+                              "position-y": {
+                                "type": "number"
+                              },
+                              "skip-tags": {
+                                "type": "string"
+                              },
+                              "tags": {
+                                "type": "string"
+                              },
+                              "verbosity": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "id": {
+                            "type": "string",
+                            "description": "The ID of a stored step. Send id or lid, not both."
+                          },
+                          "lid": {
+                            "type": "string",
+                            "description": "A name of your choice for a new step, which links in the same request use."
+                          },
+                          "relationships": {
+                            "type": "object",
+                            "properties": {
+                              "credential": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "inventory": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "inventory-source": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              "job-template": {
+                                "type": "object",
+                                "properties": {
+                                  "data": {
+                                    "type": "object",
+                                    "nullable": true,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "type": {
+                            "type": "string",
+                            "description": "Send ansible-workflow-nodes."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string",
+              "description": "Send ansible-workflows. A missing or different type returns 400."
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "ansible.ReplaceWorkflowGraphRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "allow-simultaneous": false,
+        "ask-inventory-on-launch": false,
+        "ask-limit-on-launch": false,
+        "ask-variables-on-launch": true,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "Demo workflow chaining the first job template.",
+        "extra-vars": "{}",
+        "graph-revision": "\u003crevision\u003e",
+        "limit": "",
+        "name": "patch-and-verify",
+        "permissions": {
+          "can-launch": true,
+          "can-update": true
+        },
+        "survey-enabled": false,
+        "updated-at": "\u003ctimestamp\u003e"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "edges": {
+          "data": [
+            {
+              "attributes": {
+                "condition": "on_success",
+                "created-at": "\u003ctimestamp\u003e"
+              },
+              "id": "\u003cuuid\u003e",
+              "relationships": {
+                "source-node": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflow-nodes"
+                  }
+                },
+                "target-node": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflow-nodes"
+                  }
+                },
+                "workflow": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflows"
+                  }
+                }
+              },
+              "type": "ansible-workflow-edges"
+            }
+          ]
+        },
+        "nodes": {
+          "data": [
+            {
+              "attributes": {
+                "all-parents-must-converge": false,
+                "approval-message": "",
+                "approval-timeout": 0,
+                "created-at": "\u003ctimestamp\u003e",
+                "extra-vars": "{}",
+                "identifier": "patch",
+                "job-template-name": "patch-linux-fleet",
+                "limit": "",
+                "node-type": "job_template",
+                "position-x": 0,
+                "position-y": 0,
+                "skip-tags": "",
+                "tags": "",
+                "verbosity": 0
+              },
+              "id": "\u003cuuid\u003e",
+              "relationships": {
+                "job-template": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-job-templates"
+                  }
+                },
+                "workflow": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflows"
+                  }
+                }
+              },
+              "type": "ansible-workflow-nodes"
+            },
+            {
+              "attributes": {
+                "all-parents-must-converge": false,
+                "approval-message": "",
+                "approval-timeout": 0,
+                "created-at": "\u003ctimestamp\u003e",
+                "extra-vars": "{}",
+                "identifier": "refresh-inventory",
+                "limit": "",
+                "node-type": "inventory_sync",
+                "position-x": 0,
+                "position-y": 0,
+                "skip-tags": "",
+                "tags": "",
+                "verbosity": 0
+              },
+              "id": "\u003cuuid\u003e",
+              "relationships": {
+                "inventory-source": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "inventory-sources"
+                  }
+                },
+                "workflow": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflows"
+                  }
+                }
+              },
+              "type": "ansible-workflow-nodes"
+            },
+            {
+              "attributes": {
+                "all-parents-must-converge": false,
+                "approval-message": "Continue?",
+                "approval-timeout": 3600,
+                "created-at": "\u003ctimestamp\u003e",
+                "extra-vars": "{}",
+                "identifier": "gate",
+                "limit": "",
+                "node-type": "approval",
+                "position-x": 0,
+                "position-y": 0,
+                "skip-tags": "",
+                "tags": "",
+                "verbosity": 0
+              },
+              "id": "\u003cuuid\u003e",
+              "relationships": {
+                "workflow": {
+                  "data": {
+                    "id": "\u003cuuid\u003e",
+                    "type": "ansible-workflows"
+                  }
+                }
+              },
+              "type": "ansible-workflow-nodes"
+            }
+          ]
+        },
+        "organization": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "ansible-workflows"
+    }
+  }
+}

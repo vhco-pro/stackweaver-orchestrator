@@ -36,6 +36,9 @@ var (
 	errCompletionAnswered = errors.New("completion refusal already answered")
 	errCompletionMissing  = errors.New("completion execution absent")
 	errCompletionDeleted  = errors.New("completion job deleted")
+	// errCompletionAfterEnd: the run ended after this request signed in and still holds its workspace, so the
+	// report is handled like one with an expired job token (answerEndedJob).
+	errCompletionAfterEnd = errors.New("completion of an apply whose run is over")
 )
 
 // completedClaim captures the phase whose SQL outcome won. External finalization
@@ -416,7 +419,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 	}
 	now := time.Now()
 	effect.template = job.TemplateID
-	columns := []string{"finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count"}
+	columns := []string{"finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "has_warnings", "warnings_count"}
 	if effect.cancelMarker {
 		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", EventData: map[string]any{"msg": jobCancelMarker}, Stdout: jobCancelMarker}); err != nil {
 			return err
@@ -448,9 +451,6 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 			job.Status = models.AnsibleJobStatusFailed
 			if req.ErrorMessage != "" {
 				job.ErrorMessage = req.ErrorMessage
-			}
-			if job.HostsFailed == 0 && job.HostsUnreachable == 0 {
-				job.HostsFailed = 1
 			}
 		case "canceled":
 			job.Status = models.AnsibleJobStatusCanceled
@@ -584,6 +584,10 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 			return errCompletionDeleted
 		}
 		return err
+	}
+	ended := run.Status == models.RunStatusErrored || run.Status == models.RunStatusCancelled && run.DispatchedAt == nil
+	if ended && run.HoldsState && run.ClaimedPhase == "apply" && max(run.Attempt, 1) == principal.Attempt && reportsApplyEnd(principal, req) {
+		return errCompletionAfterEnd
 	}
 	if !authorizeJobPrincipal(c, principal, effect.kind, effect.id, run.RunnerID, run.Attempt, false) || !h.authorizeRunnerForRunReport(c, &run) {
 		return errCompletionAnswered
@@ -908,11 +912,22 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		}
 		autoApply = !held
 	}
+	// The plan can miss what the apply before it did. A person decides then, and is told so.
+	undelivered := false
+	if op != models.RunOperationPlanOnly && (hasChanges || emptyApply) {
+		if undelivered, err = runs.ApplyUndelivered(ctx, run.WorkspaceID, run.ID); err != nil {
+			return err
+		}
+		autoApply = autoApply && !undelivered
+	}
 	var workspace models.Workspace
 	if err := h.db.WithContext(ctx).Select("auto_apply_policy", "plan_expiry_hours").Take(&workspace, "id = ?", run.WorkspaceID).Error; err != nil {
 		return fmt.Errorf("reading the workspace plan settings: %w", err)
 	}
 	run.StatusDetail = ""
+	if undelivered {
+		run.StatusDetail = repository.UndeliveredApplyDetail
+	}
 	if autoApply && hasChanges && !run.AutoApplyExplicit {
 		if policy := workspace.AutoApplyPolicy; policy != autoapply.AllChanges {
 			counts := autoapply.Classify(run.PlanOutput)
